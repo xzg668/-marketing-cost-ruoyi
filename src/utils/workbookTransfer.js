@@ -103,11 +103,47 @@ export function createWorkbook(XLSX, definition, rows, template = false) {
   help['!cols'] = [{ wch: 30 }, { wch: 95 }, { wch: 38 }]
   XLSX.utils.book_append_sheet(book, help, '填写说明')
   book.Workbook = { ...(book.Workbook || {}), CalcPr: { calcMode: 'auto', fullCalcOnLoad: true } }
+  if (template && definition.templateRequiredHeaders) book.requiredHeaders = definition.templateRequiredHeaders
   return book
 }
 
-export function saveWorkbook(XLSX, book, filename) {
+export function writeWorkbook(XLSX, book) {
   const bytes = XLSX.write(book, { type: 'array', bookType: 'xlsx' })
+  if (!book.requiredHeaders) return bytes
+
+  // SheetJS Community writes values and number formats, but does not write cell fills.
+  const zip = XLSX.CFB ?? XLSX.default.CFB
+  const archive = zip.read(new Uint8Array(bytes), { type: 'array' })
+  const decoder = new TextDecoder(), encoder = new TextEncoder()
+  const updateXml = (path, update) => {
+    const entry = zip.find(archive, path)
+    entry.content = encoder.encode(update(decoder.decode(entry.content)))
+  }
+  let headerStyle
+  updateXml('/xl/styles.xml', xml => {
+    let fillId
+    const fill = '<fill><patternFill patternType="solid"><fgColor rgb="FFFFEB9C"/><bgColor indexed="64"/></patternFill></fill>'
+    return xml.replace(/<fills count="(\d+)">(.*?)<\/fills>/s, (_, count, entries) => {
+      fillId = Number(count)
+      return `<fills count="${fillId + 1}">${entries}${fill}</fills>`
+    }).replace(/<cellXfs count="(\d+)">(.*?)<\/cellXfs>/s, (_, count, entries) => {
+      headerStyle = Number(count)
+      const style = `<xf numFmtId="0" fontId="0" fillId="${fillId}" borderId="0" xfId="0" applyFill="1"/>`
+      return `<cellXfs count="${headerStyle + 1}">${entries}${style}</cellXfs>`
+    })
+  })
+  for (const [sheetName, addresses] of Object.entries(book.requiredHeaders)) {
+    const sheetNumber = book.SheetNames.indexOf(sheetName) + 1
+    const headers = new Set(addresses)
+    updateXml(`/xl/worksheets/sheet${sheetNumber}.xml`, xml =>
+      xml.replace(/<c r="([A-Z]+\d+)"(?: s="\d+")?/g, (tag, address) =>
+        headers.has(address) ? `<c r="${address}" s="${headerStyle}"` : tag))
+  }
+  return zip.write(archive, { type: 'array', fileType: 'zip', compression: true })
+}
+
+export function saveWorkbook(XLSX, book, filename) {
+  const bytes = writeWorkbook(XLSX, book)
   const url = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
   const link = document.createElement('a')
   link.href = url; link.download = filename; document.body.appendChild(link); link.click(); link.remove()

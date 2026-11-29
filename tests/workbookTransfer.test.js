@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as XLSX from 'xlsx'
-import { collectExportRows, createWorkbook, excelCell } from '../src/utils/workbookTransfer.js'
+import { collectExportRows, createWorkbook, excelCell, writeWorkbook } from '../src/utils/workbookTransfer.js'
 import { workbookDefinitions as definitions } from '../src/utils/workbookCatalog.js'
 import { parseManufactureRateRows } from '../src/pages/manufactureRateImportUtils.js'
 import { parseDepartmentFundRateRows } from '../src/pages/departmentFundRateImportUtils.js'
@@ -95,7 +95,7 @@ test('sample identities and percentages use their normal Excel types', () => {
  assert.equal(sheet.C12.w, '40%')
 })
 test('linked-price template uses the native purchase workbook with an editable Excel formula', () => {
- const book = roundtrip(createWorkbook(XLSX,definitions.linked,[],true))
+ const book = XLSX.read(writeWorkbook(XLSX, createWorkbook(XLSX, definitions.linked, [], true)), { cellStyles: true, cellNF: true })
  assert.deepEqual(book.SheetNames,['ImportData','影响因素10','填写说明'])
  assert.deepEqual(rows(book)[0],['组织','来源','供应商名称','供应商代码','采购分类','物料名称','物料代码','规格型号','单位','联动公式','下料重','净重','加工费','代理费','单价','是否含税','生效日期','失效日期','订单类型'])
  const sheet = book.Sheets.ImportData, factors = book.Sheets.影响因素10
@@ -108,6 +108,13 @@ test('linked-price template uses the native purchase workbook with an editable E
  assert.equal(sheet.N2.v,0)
  assert.equal(factors.E2.v,100)
  assert.equal(factors.E3.v,60)
+ assert.equal(factors.E4.v,52)
+ assert.deepEqual([sheet.F2.v, sheet.F3.v], ['示例1：铜件', '示例2：黄铜件'])
+ assert.deepEqual([sheet.C2.v, sheet.C3.v, sheet.D3.v, sheet.G3.v], ['', '', '', ''])
+ assert.deepEqual([sheet.D3.z, sheet.G3.z], ['@', '@'])
+ assert.equal(sheet.O3.f, "((K3*'影响因素10'!$E$3-(K3-L3)*'影响因素10'!$E$4)/1000+M3+N3)/1.13")
+ assert.ok(Math.abs(sheet.O3.v - 7.64 / 1.13) < 1e-10)
+ assert.deepEqual([factors.G2.v, factors.G3.v, factors.G4.v], ['ImportData!O2', 'ImportData!O2、O3', 'ImportData!O3'])
  const exported = roundtrip(createWorkbook(XLSX,definitions.linked,[{materialCode:'001234',sourceFormulaExpr:sheet.O2.f}]))
  assert.deepEqual(exported.SheetNames,['ImportData','填写说明'])
  assert.equal(exported.Sheets.ImportData.B2.v,'001234')
@@ -115,6 +122,15 @@ test('linked-price template uses the native purchase workbook with an editable E
  const expression = exported.Sheets.ImportData[XLSX.utils.encode_cell({r:1,c:expressionColumn})]
  assert.equal(expression.v,sheet.O2.f)
  assert.equal(expression.f,undefined)
+})
+test('linked-price template visibly marks required headers without changing the data export', () => {
+ const read = template => XLSX.read(writeWorkbook(XLSX, createWorkbook(XLSX, definitions.linked, [], template)), { cellStyles: true })
+ const book = read(true)
+ const yellowHeaders = sheet => Object.keys(sheet).filter(cell => sheet[cell].s?.fgColor?.rgb === 'FFEB9C')
+ assert.deepEqual(yellowHeaders(book.Sheets.ImportData), ['A1', 'C1', 'D1', 'G1', 'I1', 'O1', 'P1'])
+ assert.deepEqual(yellowHeaders(book.Sheets.影响因素10), ['C1', 'D1', 'E1', 'F1'])
+ assert.match(book.Sheets.填写说明.B4.v, /供应商名称（C列）和代码（D列）至少填一项/)
+ assert.deepEqual(yellowHeaders(read(false).Sheets.ImportData), [])
 })
 test('product property workbook includes each row year and annual usage in ten thousands', () => {
  const data = [

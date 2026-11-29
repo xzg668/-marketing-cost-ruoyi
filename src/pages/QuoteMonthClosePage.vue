@@ -9,11 +9,11 @@
             :label="`${entry.periodMonth}（已结账）`" :value="entry.periodMonth" />
         </el-select>
         <el-button @click="load">刷新</el-button>
-        <el-button v-if="view && !view.close && view.periodMonth === view.activeMonth"
+        <el-button v-if="canOperate && view && !view.close && view.periodMonth === view.activeMonth"
           type="primary" :loading="confirming" :disabled="loading" @click="confirmClose">
           结账
         </el-button>
-        <el-button v-if="view?.canRevoke" type="warning" plain
+        <el-button v-if="canOperate && view?.canRevoke" type="warning" plain
           :loading="confirming" :disabled="loading" @click="revokeClose">
           撤销结账
         </el-button>
@@ -72,8 +72,11 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { confirmQuoteMonthClose, fetchQuoteMonthClose, fetchQuoteMonthCloseHistory, revokeQuoteMonthClose } from '../api/quoteMonthClose'
 import { exportQuoteCostRunVersion } from '../api/quoteRequests'
+import { useUserStore } from '../store/modules/user'
 
 const router = useRouter()
+const user = useUserStore()
+const canOperate = computed(() => user.roles.some(role => ['admin', 'bu_director'].includes(String(role).toLowerCase())))
 const selectedMonth = ref('')
 const search = ref('')
 const loading = ref(false)
@@ -122,7 +125,7 @@ async function load() {
 
 async function confirmClose() {
   const current = view.value
-  if (!current || current.close || current.periodMonth !== current.activeMonth || confirming.value) return
+  if (!canOperate.value || !current || current.close || current.periodMonth !== current.activeMonth || confirming.value) return
   const summary = `${current.periodMonth} · ${current.orderCount} 张 OA 单 · ${current.readyCount} 条可结账产品`
   if (!current.canConfirm) {
     const message = current.readyCount
@@ -153,7 +156,7 @@ async function confirmClose() {
 
 async function revokeClose() {
   const current = view.value
-  if (!current?.canRevoke || !current.close || confirming.value) return
+  if (!canOperate.value || !current?.canRevoke || !current.close || confirming.value) return
   const request = generation
   let reason
   try {

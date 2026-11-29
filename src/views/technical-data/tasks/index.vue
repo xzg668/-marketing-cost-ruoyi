@@ -5,6 +5,7 @@
         <h2>补录工作台</h2>
         <p class="viewer">当前查看：{{ user.nickName || user.username }}</p>
         <p>{{ canViewSupplementOverview ? (isEntry ? '查看本单技术员已提交的资料。' : '分派资料缺口，查看技术员已提交的内容和任务进度，需要调整时退回原负责人。') : '补齐本人负责的资料，提交给本人部门领导审批。' }}</p>
+        <p v-if="canAdminDirect">正常补录请分派给技术员；管理员可补录未分派产品，提交后直接生效用于核算，无需 OA 审批。</p>
       </div>
       <div class="actions">
         <el-button :loading="loading" :disabled="submissionBusy" @click="load">刷新</el-button>
@@ -55,8 +56,8 @@
             <el-button v-if="row.taskNo && !isUnassigned(row)" link type="primary" @click="open(row)">{{ row.taskNo }}</el-button>
             <small v-else-if="row.taskNo">{{ row.taskNo }}</small>
             <small class="scope">{{ isUnassigned(row) ? (row.product.modules.some(module => module.required) ? (canManage ? '勾选产品后，在上方统一分派' : '等待分派') : '已有资料，无需重复补录') : scopeLabel(row) }}</small>
-            <el-button v-if="canAdminDirect && isUnassigned(row) && row.product.modules.some(module => module.required)" type="primary" size="small"
-              :loading="adminStarting" @click="startAdmin(row)">补录</el-button>
+            <el-button v-if="adminEntryAvailable(row)" type="primary" plain size="small"
+              :loading="adminStarting === adminEntryKey(row)" :disabled="!!adminStarting" @click="startAdmin(row)">补录</el-button>
             <el-button v-if="!isUnassigned(row)" :type="row.editableModules.length ? 'primary' : ''" size="small"
               @click="open(row)">
               {{ productAction(row) }}
@@ -64,28 +65,37 @@
           </div>
         </template>
       </el-table-column>
-      <el-table-column v-for="module in TECHNICAL_WORKBENCH_COLUMNS" :key="module.code" :label="module.label" :min-width="module.code === 'BOM' ? 185 : 122">
+      <el-table-column v-for="module in TECHNICAL_WORKBENCH_COLUMNS" :key="module.code" :label="module.label" :min-width="module.code === 'BOM' ? 185 : module.code === 'PRICE' ? 190 : 122">
         <template #default="{ row }">
+          <div class="module-cell">
           <template v-if="module.code === 'BOM'">
             <div v-for="item in bomModuleStates(row, canViewSupplementOverview)" :key="item.code" class="bom-module-state">
               <el-tooltip :content="moduleReason(row, item.code)"><span>{{ item.label }}：<el-tag :type="item.state.type" size="small">{{ item.state.label }}</el-tag></span></el-tooltip>
               <small v-if="item.module?.assigneeName">{{ item.module.assigneeName }}负责</small>
             </div>
-            <el-button v-if="bomEntryModule(row, canViewSupplementOverview) && moduleAction(row, bomEntryModule(row, canViewSupplementOverview))" link type="primary" @click="openBom(row)">{{ (row.editableModules || []).some(isBomModule) ? '补录BOM' : '查看BOM' }}</el-button>
           </template>
           <el-tooltip v-else-if="!canViewSupplementOverview && !row.assignedModules.includes(module.code) && !findModule(row.product, module.code)?.requirementReasonCode?.startsWith('SHARED_MODULE_')" :content="moduleReason(row, module.code)" placement="top">
             <el-tag :type="unassignedModulePresentation(row.product, module.code).type" size="small">{{ unassignedModulePresentation(row.product, module.code).label }}</el-tag>
           </el-tooltip>
           <el-tooltip v-else :content="moduleReason(row, module.code)" placement="top" :show-after="250">
-            <button type="button" class="module-button" :disabled="!moduleAction(row, module.code)" :class="{ owned: row.assignedModules.includes(module.code), muted: !findModule(row.product, module.code)?.required }" @click="open(row, module.code)">
+            <div class="module-summary" :class="{ owned: row.assignedModules.includes(module.code), muted: !findModule(row.product, module.code)?.required }">
               <el-tag :type="modulePresentation(row.product, module.code, row.taskStatus).type" size="small">{{ modulePresentation(row.product, module.code, row.taskStatus).label }}</el-tag>
               <b v-if="!isTechnicalModuleStatusOnly(row.product, module.code)">{{ technicalModuleSummary(row.product, module.code) }}</b>
               <small v-if="findModule(row.product, module.code)?.assigneeName">{{ findModule(row.product, module.code).assigneeName }}负责</small>
-              <span v-if="moduleAction(row, module.code)" class="module-action">{{ moduleAction(row, module.code) }}</span>
-            </button>
+            </div>
           </el-tooltip>
-          <el-button v-if="module.code === 'PRICE' && !canViewSupplementOverview && row.editableModules.some(code => ['MANUFACTURING','PACKAGE','SOLDER','PRICE'].includes(code))" link type="primary" :loading="rechecking" @click="recheckBomPrices(row)">检查价格</el-button>
-          <el-button v-if="module.code === 'PRICE' && canManage && findModule(row.product, 'PRICE')?.required" link type="primary" @click="priceGapRow = row">查看缺价明细</el-button>
+          <div class="module-actions">
+            <el-button v-if="adminEntryAvailable(row, module.code)" type="primary" plain size="small"
+              :loading="adminStarting === adminEntryKey(row, module.code)" :disabled="!!adminStarting"
+              @click="startAdmin(row, module.code)">补录</el-button>
+            <div class="module-secondary-actions">
+              <el-button v-if="module.code === 'BOM' && bomEntryModule(row, canViewSupplementOverview) && moduleAction(row, bomEntryModule(row, canViewSupplementOverview))" link type="primary" size="small" @click="openBom(row)">{{ !isUnassigned(row) && (row.editableModules || []).some(isBomModule) ? '补录BOM' : '查看BOM' }}</el-button>
+              <el-button v-else-if="module.code !== 'BOM' && moduleAction(row, module.code)" link type="primary" size="small" @click="open(row, module.code)">{{ moduleAction(row, module.code) }}</el-button>
+              <el-button v-if="module.code === 'PRICE' && !canViewSupplementOverview && row.editableModules.some(code => ['MANUFACTURING','PACKAGE','SOLDER','PRICE'].includes(code))" link type="primary" size="small" :loading="rechecking" @click="recheckBomPrices(row)">检查价格</el-button>
+              <el-button v-if="module.code === 'PRICE' && canManage && findModule(row.product, 'PRICE')?.required" link type="primary" size="small" @click="priceGapRow = row">查看缺价明细</el-button>
+            </div>
+          </div>
+          </div>
         </template>
       </el-table-column>
       <el-table-column label="状态" width="140" fixed="right">
@@ -139,7 +149,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 import { useTechnicalDataIdentity } from '../../../composables/useTechnicalDataIdentity'
-import { fetchTechnicalDataProducts, checkTechnicalDataSources, fetchTechnicalDataTask, fetchTechnicalDataWorkflow, fetchTechnicalDataDocument, startAdminTechnicalDataEntry, checkTechnicalDataBomPrices } from '../../../api/technicalDataTasks'
+import { fetchTechnicalDataProducts, checkTechnicalDataSources, fetchTechnicalDataTask, fetchTechnicalDataWorkflow, fetchTechnicalDataDocument, startAdminTechnicalDataEntry, checkTechnicalDataBomPrices, previewTechnicalData } from '../../../api/technicalDataTasks'
 import TechnicalDataProductEditor from '../../../components/technical-data/TechnicalDataProductEditor.vue'
 import TechnicalDataDocumentSubmit from '../../../components/technical-data/TechnicalDataDocumentSubmit.vue'
 import { submittedDocumentRows } from '../../../utils/technicalDataDocument'
@@ -148,6 +158,7 @@ import TechnicalDataReturnDialog from '../../../components/technical-data/Techni
 import TechnicalDataPersonSelect from '../../../components/technical-data/TechnicalDataPersonSelect.vue'
 import TechnicalDataPriceGapDialog from '../../../components/technical-data/TechnicalDataPriceGapDialog.vue'
 import TechnicalDataEntryPreviewDialog from '../../../components/technical-data/TechnicalDataEntryPreviewDialog.vue'
+import { currentTechnicalModule, startTechnicalSourceRefresh } from '../../../utils/technicalDataCurrentSources'
 import { showErrorOnce } from '../../../utils/errorHandler'
 import { findModule, moduleName, unassignedModulePresentation, modulePresentation, technicalModuleSummary, isTechnicalModuleStatusOnly, taskStatusLabel, taskStatusType, workbenchRowKey, canDispatchWorkbenchRow, workbenchDispatchRow, needsBomPriceCheck } from '../../../utils/technicalDataWorkbench'
 
@@ -163,7 +174,7 @@ const editorTaskId = computed(() => String(route.query.supplement || (route.quer
 const isEntry = computed(() => Boolean(route.meta.technicalDataEntry))
 const canManage = computed(() => canViewSupplementOverview.value && !fixedSubmission.value && !isEntry.value)
 const canAdminDirect = computed(() => canManage.value && (user.permissions?.some(value => ['*:*:*', 'technical:data:admin:operate'].includes(value)) || user.roles?.includes('admin')))
-const adminStarting = ref(false)
+const adminStarting = ref('')
 const personalDocuments = ref([]), documentError = ref(''), submissionBusy = ref(false)
 const storageKey = computed(() => `technical-data-product-workbench-state:${user.userId}:${user.businessUnitType}${scopedItemId.value ? `:${scopedOaNo.value}:${scopedItemId.value}:${scopedMonth.value}` : ''}`)
 const filters = reactive({ taskStatus: '', accountingMonth: '', keyword: '', current: 1 })
@@ -237,11 +248,6 @@ async function load(autoCheck = true) {
         return
       }
     }
-    if (autoCheck !== false && !result.canViewSupplementOverview) {
-      const pending = result.records.filter(row => needsBomPriceCheck(row.product, row.editableModules))
-      for (const row of pending) await checkTechnicalDataBomPrices(row.product.id)
-      if (pending.length) return load(false)
-    }
     records.value = result.records; total.value = result.total; summary.value = result.summary
     canViewSupplementOverview.value = Boolean(result.canViewSupplementOverview)
     selected.value = []
@@ -260,7 +266,7 @@ async function load(autoCheck = true) {
     records.value = []; total.value = 0; summary.value = emptySummary(); personalDocuments.value = []
     if ([401, 403].includes(Number(error?.resultCode))) accessDenied.value = true
     else showErrorOnce(error, '补录工作台加载失败')
-  } finally { if (request === generation) loading.value = false }
+  } finally { if (request === generation) { loading.value = false; void sourceRefresh.check() } }
 }
 async function recheckBomPrices(row) {
   rechecking.value = true
@@ -293,14 +299,14 @@ function scopeLabel(row) {
   return `${canViewSupplementOverview.value ? '本次' : '我负责'}：${modules.map(moduleName).join('、') || '无需补录'}`
 }
 function isUnassigned(row) { return !row.taskId || row.taskStatus === 'UNASSIGNED' }
-function moduleReason(row, code) { return findModule(row.product, code)?.requirementReason || '尚未取得本模块的检查结论' }
+function moduleReason(row, code) { return currentTechnicalModule(row.product, code)?.message || findModule(row.product, code)?.requirementReason || '尚未取得本模块的检查结论' }
 function moduleAction(row, code) {
   if (findModule(row.product, code)?.sourceReference?.startsWith('TECH_SHARED:')) return '查看原资料'
   if (!canViewSupplementOverview.value && !row.assignedModules.includes(code)) return ''
   if (canManage.value && code === 'DRAWING_BOM' && ['DRAWING_SOURCE_AVAILABLE', 'DRAWING_SOURCE_PENDING'].includes(findModule(row.product, code)?.requirementReasonCode)) return '查看图库 BOM'
   if (isTechnicalModuleStatusOnly(row.product, code)) return ''
   if (code === 'MANUFACTURING' && !row.editableModules.includes(code)) return '查看明细'
-  if (isUnassigned(row)) return code === 'SALARY' && canAdminDirect.value && findModule(row.product, code)?.required ? '补录工资' : findModule(row.product, code)?.required ? '查看缺口' : '查看来源'
+  if (isUnassigned(row)) return findModule(row.product, code)?.required ? '查看缺口' : '查看来源'
   if (row.editableModules.includes(code)) return findModule(row.product, code)?.moduleStatus === 'READY' ? '查看 / 修改' : ({ DRAWING_BOM: '登记 / 检查', MANUFACTURING: '填写原材料', PACKAGE: '引用 / 新增', AUXILIARY: '参考 / 上传', SOLDER: '参考 / 新增', SALARY: '参考 / 上传', NET_LOSS: '参考 / 填写', PRICE: '补录价格' })[code] || '填写'
   return '查看'
 }
@@ -309,15 +315,22 @@ function productAction(row) {
   if (row.editableModules.length) return '继续补录'
   return '查看资料'
 }
+function adminEntryAvailable(row, module) {
+  if (!canAdminDirect.value || !row || !isUnassigned(row)) return false
+  return row.product.modules.some(item => item.required
+    && (!module || (module === 'BOM' ? isBomModule(item.moduleType) : item.moduleType === module))
+    && !item.sourceReference?.startsWith('TECH_SHARED:'))
+}
+function adminEntryKey(row, module = '') { return `${row.product.oaFormItemId}:${row.accountingMonth}:${module}` }
 async function startAdmin(row, module) {
-  if (!canAdminDirect.value || !isUnassigned(row) || adminStarting.value) return
-  adminStarting.value = true
+  if (!adminEntryAvailable(row, module) || adminStarting.value || submissionBusy.value) return
+  adminStarting.value = adminEntryKey(row, module)
   try {
     const task = await startAdminTechnicalDataEntry(row.product.oaFormItemId, row.accountingMonth)
-    await load()
     await openPanel(task.id, module)
+    void load(false)
   } catch (cause) { showErrorOnce(cause, '直接补录暂不可用，请刷新产品状态') }
-  finally { adminStarting.value = false }
+  finally { adminStarting.value = '' }
 }
 async function openBom(row) {
   const module = bomEntryModule(row, canViewSupplementOverview.value)
@@ -337,7 +350,6 @@ async function open(row, module) {
     return router.push({ path: `/ingest/quote-requests/${encodeURIComponent(row.oaNo)}/items/${row.product.oaFormItemId}/costing`, query: { tab: 'PRODUCT_DETAIL', drawingBom: '1' } })
   }
   if (isUnassigned(row)) {
-    if (module === 'SALARY' && canAdminDirect.value && findModule(row.product, module)?.required) return startAdmin(row, module)
     if (canViewSupplementOverview.value && findModule(row.product, module)?.required && ['PROFILE', 'DRAWING_BOM', 'MANUFACTURING', 'PACKAGE', 'AUXILIARY', 'SOLDER', 'SALARY', 'NET_LOSS', 'PRICE'].includes(module)) {
       entryPreview.value = { row, module }; return
     }
@@ -380,6 +392,30 @@ async function recheck(row) {
   } catch (error) { showErrorOnce(error, '资料检查失败') }
   finally { rechecking.value = false }
 }
+async function refreshCurrentSources(listGeneration = generation) {
+  if (fixedSubmission.value || editorTaskId.value) return
+  const rows = [...records.value]
+  let next = 0
+  async function readNext() {
+    while (next < rows.length) {
+      const row = rows[next++]
+      if (!row.product.oaFormItemId || !row.accountingMonth) continue
+      try {
+        const checked = await previewTechnicalData(row.product.oaFormItemId, { accountingMonth: row.accountingMonth })
+        if (listGeneration !== generation || fixedSubmission.value) return
+        const current = records.value.find(value => value.product.oaFormItemId === row.product.oaFormItemId && value.accountingMonth === row.accountingMonth)
+        if (current) { current.product.currentCheck = checked; current.product.currentCheckError = false }
+      } catch {
+        if (listGeneration === generation) {
+          const current = records.value.find(value => value.product.oaFormItemId === row.product.oaFormItemId && value.accountingMonth === row.accountingMonth)
+          if (current) current.product.currentCheckError = true
+        }
+      }
+    }
+  }
+  await Promise.all([readNext(), readNext()])
+}
+const sourceRefresh = startTechnicalSourceRefresh(() => refreshCurrentSources(), () => !loading.value && !submissionBusy.value && !fixedSubmission.value && !editorTaskId.value)
 onMounted(() => {
   try { const saved = JSON.parse(sessionStorage.getItem(storageKey.value) || '{}'); for (const key of Object.keys(filters)) if (key in saved) filters[key] = saved[key] }
   catch { sessionStorage.removeItem(storageKey.value) }
@@ -387,7 +423,7 @@ onMounted(() => {
   load()
 })
 watch(() => [route.query.oaNo, scopedItemId.value, scopedMonth.value, route.params.formId, route.params.taskId, fixedSubmission.value], () => { resolvedOaNo.value = ''; personalDocuments.value = []; reset() })
-onBeforeUnmount(() => { generation++; persistState() })
+onBeforeUnmount(() => { sourceRefresh.stop(); generation++; persistState() })
 </script>
 
 <style scoped>
@@ -423,15 +459,19 @@ p, small, .footer { color: #7d8999; }
 .product-cell > b { color: #44536a; font-size: 13px; }
 .product-cell small { line-height: 1.6; }
 .product-cell .el-button { margin: 4px 0 0; }
-.module-button { display: flex; align-items: flex-start; flex-direction: column; gap: 7px; width: 100%; padding: 8px 3px; border: 0; background: transparent; text-align: left; color: #526174; cursor: pointer; line-height: 1.5; }
-.module-button.muted b { font-weight: 400; color: #8c98a8; }
-.module-button.muted .module-action { color: #8095ad; }
-.module-button:not(:disabled):hover { background: #f2f7ff; border-radius: 4px; }
-.module-button:disabled { cursor: default; }
-.module-button b { font-size: 12px; font-weight: 500; }
-.module-button .module-action { color: #409eff; font-size: 12px; }
-.module-button small { font-size: 11px; }
-.module-button.owned b { color: #306eae; }
+.module-cell, .module-summary, .module-actions { display: flex; flex-direction: column; align-items: flex-start; }
+.module-cell { gap: 10px; padding: 8px 3px; }
+.module-summary { gap: 7px; color: #526174; line-height: 1.5; }
+.module-summary.muted b { font-weight: 400; color: #8c98a8; }
+.module-summary b { font-size: 12px; font-weight: 500; }
+.module-summary small { font-size: 11px; }
+.module-summary.owned b { color: #306eae; }
+.module-actions { gap: 8px; }
+.module-actions:has(.module-secondary-actions:empty):not(:has(> .el-button)) { display: none; }
+.module-secondary-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
+.module-secondary-actions:empty { display: none; }
+.module-actions .el-button { margin: 0; font-size: 12px; font-weight: 400; }
+.module-secondary-actions .el-button { padding: 0; min-height: 22px; line-height: 22px; }
 .not-assigned { color: #a1aab8; }
 .empty-hint { font-size: 13px; }
 .footer { justify-content: space-between; margin-top: 16px; font-size: 13px; }

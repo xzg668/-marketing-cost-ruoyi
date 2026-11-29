@@ -25,7 +25,7 @@
     </template>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <el-alert v-if="issues.length" type="warning" :closable="false" title="请修正以下内容后重新上传或选择参考BOM">
-      <ul class="issues"><li v-for="(issue, index) in issues" :key="index">{{ issue.lineNo ? `第${issue.lineNo}行：` : '' }}{{ issue.message }}</li></ul>
+      <ul class="issues"><li v-for="(issue, index) in issues" :key="index">{{ issue.lineNo ? `第${issue.lineNo}行 · ` : '' }}{{ issue.field ? `${issue.field}：` : '' }}{{ issue.message }}</li></ul>
     </el-alert>
     <template v-if="rows.length || preview">
       <div v-if="rows.length" class="bom-source"><b>{{ mode === 'REFERENCE' ? '参考来源' : '上传文件' }}：</b>
@@ -89,7 +89,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { technicalBomQuantity } from '../../utils/technicalBomQuantity.js'
-import { searchTechnicalBomReferences, fetchTechnicalBomReference, checkTechnicalBomReference, searchTechnicalBomReplacements, searchQuoteBomPreviewReplacements, searchQuoteBomPreviewReferences, fetchQuoteBomPreviewReference, checkQuoteBomPreviewReference, uploadQuoteBomPreview, downloadQuoteBomPreviewTemplate, previewTechnicalBomUpload, saveTechnicalBom, downloadTechnicalBom } from '../../api/technicalDataTasks'
+import { discardTemporaryTechnicalAttachment, searchTechnicalBomReferences, fetchTechnicalBomReference, checkTechnicalBomReference, searchTechnicalBomReplacements, searchQuoteBomPreviewReplacements, searchQuoteBomPreviewReferences, fetchQuoteBomPreviewReference, checkQuoteBomPreviewReference, uploadQuoteBomPreview, downloadQuoteBomPreviewTemplate, previewTechnicalBomUpload, saveTechnicalBom, downloadTechnicalBom } from '../../api/technicalDataTasks'
 const props = defineProps({ productId: Number, state: { type: Object, required: true }, allowed: Boolean, preview: Boolean, previewContext: Object })
 const emit = defineEmits(['dirty', 'busy', 'saved'])
 const mode = ref(''), rows = ref([]), product = ref(null), reference = ref(null), file = ref(null), issues = ref([]), error = ref('')
@@ -120,11 +120,17 @@ async function allowDiscard() {
   try { await ElMessageBox.confirm('当前BOM修改尚未保存，是否放弃？', '未保存的BOM', { confirmButtonText: '放弃修改', cancelButtonText: '继续填写', type: 'warning' }); return true }
   catch { return false }
 }
+function releaseTemporary(nextHash) {
+  const hash = file.value?.sha256
+  if (props.preview || !props.productId || !hash || hash === nextHash || hash === props.state.bom?.upload?.sha256) return
+  void discardTemporaryTechnicalAttachment(props.productId, hash).catch(() => {})
+}
 async function choose(next) {
   if (mode.value === next || !await allowDiscard()) return
+  releaseTemporary()
   replacements.value = {}; replacementVisible.value = false; replacementSearched.value = false
   generation++; mode.value = next; rows.value = []; reference.value = null; file.value = null; error.value = ''; issues.value = []
-  searched.value = false; saved.value = false; previewChecked.value = false; emit('dirty', false)
+  searched.value = false; saved.value = false; previewChecked.value = false; emit('dirty', !props.preview)
 }
 async function run(action) {
   if (busy.value) return
@@ -154,7 +160,7 @@ async function selectReference(row) {
     const result = canPreviewInputs.value
       ? await fetchQuoteBomPreviewReference(props.previewContext.itemId, props.previewContext.accountingMonth, row.code)
       : await fetchTechnicalBomReference(props.productId, row.code)
-    if (current()) { replacements.value = {}; applyPreview(result) }
+    if (current()) { releaseTemporary(); replacements.value = {}; applyPreview(result) }
   })
 }
 async function upload(value) {
@@ -163,7 +169,11 @@ async function upload(value) {
     const result = canPreviewInputs.value
       ? await uploadQuoteBomPreview(props.previewContext.itemId, props.previewContext.accountingMonth, value.raw)
       : await previewTechnicalBomUpload(props.productId, value.raw)
-    if (current()) { applyPreview(result); previewChecked.value = props.preview }
+    if (current()) {
+      if (result.issues?.length) { issues.value = result.issues; previewChecked.value = false; return }
+      releaseTemporary(result.upload?.sha256)
+      applyPreview(result); previewChecked.value = props.preview
+    }
   })
 }
 async function searchExamples() {
@@ -257,7 +267,11 @@ async function save(next = false) {
   })
   return completed
 }
-defineExpose({ save, canSave })
+function getPreviewInputs() {
+  if (mode.value === 'REFERENCE' && reference.value) return { bomReference: referenceInputs() }
+  return { bom: rows.value.map(row => ({ ...row })) }
+}
+defineExpose({ getPreviewInputs, save, canSave })
 onBeforeUnmount(() => { generation++ })
 </script>
 

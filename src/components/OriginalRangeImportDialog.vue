@@ -44,6 +44,7 @@
             <el-table-column type="expand">
               <template #default="{ row }">
                 <p>主表 {{ row.rule.sheet }} 第 {{ row.rule.row }} 行；矩阵 {{ row.rule.matrixSheet }} 第 {{ row.rule.matrixRow }} 行。</p>
+                <p>原稿重量 · {{ row.quoteWeightBasis || '未取得可核实的重量' }}</p>
                 <el-table :data="row.rule.bands" max-height="260" size="small">
                   <el-table-column label="原始档位" min-width="180"><template #default="{ row: band }">{{ band.header.rawValue }}</template></el-table-column>
                   <el-table-column label="来源格" width="110"><template #default="{ row: band }">{{ band.address.cell }}</template></el-table-column>

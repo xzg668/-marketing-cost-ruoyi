@@ -70,7 +70,7 @@
 <script setup>
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { fetchTechnicalDataAuxiliary, fetchTechnicalDataAuxiliaryReferences, previewTechnicalDataAuxiliaryUpload, saveTechnicalDataAuxiliary, downloadTechnicalDataAuxiliary } from '../../api/technicalDataTasks'
+import { discardTemporaryTechnicalAttachment, fetchTechnicalDataAuxiliary, fetchTechnicalDataAuxiliaryReferences, previewTechnicalDataAuxiliaryUpload, saveTechnicalDataAuxiliary, downloadTechnicalDataAuxiliary } from '../../api/technicalDataTasks'
 import { emptyAuxiliary, auxiliaryAmountText, auxiliaryFromCms, auxiliaryFromUpload, auxiliaryPayload, auxiliaryTotal } from '../../utils/technicalDataAuxiliary'
 import { showErrorOnce } from '../../utils/errorHandler'
 
@@ -125,7 +125,12 @@ async function upload(event) {
   try {
     const parsed = await previewTechnicalDataAuxiliaryUpload(props.productId, file)
     uploadIssues.value = parsed.issues
-    if (!parsed.issues.length) buffers.UPLOAD = auxiliaryFromUpload(parsed)
+    if (!parsed.issues.length) {
+      const previous = buffers.UPLOAD.upload?.fileSha256
+      buffers.UPLOAD = auxiliaryFromUpload(parsed)
+      if (previous && previous !== parsed.fileSha256 && previous !== savedFile.value?.fileSha256)
+        void discardTemporaryTechnicalAttachment(props.productId, previous).catch(() => {})
+    }
   } catch (error) { uploadIssues.value = [{ message: error.message || '上传失败，请重新选择辅料表' }]; showErrorOnce(error, '辅料上传失败，原输入已保留') }
   finally { uploading.value = false; event.target.value = '' }
 }
@@ -148,7 +153,7 @@ async function save(next) {
 }
 
 // The workbench owns the shared footer; validation and saving stay in this form.
-defineExpose({ save, canSave: computed(() => canEdit.value && !busy.value) })
+defineExpose({ getPreviewInputs: () => ({ auxiliary: auxiliaryPayload(mode.value, form.value, workspace.value.expectedVersion) }), save, canSave: computed(() => canEdit.value && !busy.value) })
 </script>
 
 <style scoped>

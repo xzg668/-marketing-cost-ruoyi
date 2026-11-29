@@ -26,16 +26,20 @@ function component(sources = [reference()]) {
   return { key: 'packaging-structure', materialNo: '9830000025710', name: '包装组件', sources }
 }
 
-async function mount(components) {
-  const sent = [], messages = []
+async function mount(components, options = {}) {
+  const sent = [], messages = [], priceCalls = []
   const workspace = { editable: true, expectedVersion: 1, packaging: null, items: [], issues: [] }
   const dependencies = {
     ...Vue, ...packaging,
     ElMessage: { warning: text => messages.push(text), success: text => messages.push(text) },
     showErrorOnce: error => messages.push(error.message),
     fetchTechnicalDataPackage: async () => workspace,
-    fetchTechnicalDataPackageReferences: async () => ({ components }),
-    fetchTechnicalDataPackageChildren: async () => [],
+    fetchTechnicalDataPackageReferences: async () => {
+      if (options.failedSearch) throw new Error('包装来源读取失败')
+      return { components }
+    },
+    previewPackagePrices: async (...args) => { priceCalls.push(args); return { items: [], issues: [] } },
+    fetchTechnicalDataPackageMaterials: async () => options.materials ?? [],
     saveTechnicalDataPackage: async (id, payload) => {
       sent.push({ id, payload })
       if (payload.entryMode === 'REFERENCE' && (!payload.referenceParentNodeId || !payload.referenceFingerprint)) {
@@ -49,13 +53,83 @@ async function mount(components) {
   }
   const form = new Function(...Object.keys(dependencies), script)(...Object.values(dependencies))
   form.render = () => null
-  const app = renderer.createApp(form, { productId: 6, editable: true })
+  const app = renderer.createApp(form, { productId: 6, editable: true, priceInspection: options.priceInspection })
   const instance = app.mount({}).$
   await Promise.resolve(); await Vue.nextTick()
   instance.setupState.mode = 'REFERENCE'
   instance.setupState.keyword = '9830000025710'
-  return { app, state: instance.setupState, sent, messages }
+  return { app, state: instance.setupState, sent, messages, priceCalls }
 }
+
+test('自行录入从档案按料号选垫板，用量由用户填写并按料号查价和保存', async () => {
+  const screen = await mount([], { materials: [{ materialNo: '250030015', name: '垫板',
+    model: 'FDF2A-027901', specification: 'FDF2A-027901', unit: '块' }] })
+  try {
+    screen.state.mode = 'MANUAL'
+    screen.state.childKeyword = '250030015'
+    await screen.state.searchChildren()
+    assert.equal(screen.state.childOptions.length, 1)
+    screen.state.selectChild(screen.state.childOptions[0])
+    const row = screen.state.form.items[0]
+    assert.equal(row.quantity, '')
+    assert.equal(row.componentName, '垫板')
+    assert.equal(row.unit, '块')
+    assert.equal(screen.state.form.parentBaseQuantity, '')
+    screen.state.form.parentBaseQuantity = '150'
+    row.quantity = '3'
+    await new Promise(resolve => setTimeout(resolve, 280))
+    assert.deepEqual(screen.priceCalls, [[6, ['250030015']]])
+    await screen.state.save(false)
+    const saved = screen.sent[0].payload.items[0]
+    assert.equal(saved.componentMaterialNo, '250030015')
+    assert.equal(saved.componentModel, 'FDF2A-027901')
+    assert.equal(saved.sourceNodeId, null)
+    assert.equal(saved.quantity, '3')
+  } finally { screen.app.unmount() }
+})
+
+test('同型号不同规格按当前用价身份分别显示，编辑或失败时不显示旧单价', async () => {
+  const priceInspection = Vue.reactive({ demands: [
+    { input: { purpose: 'PACKAGE', materialCode: '', specification: 'A', unit: '只', basisQuantity: 0.01 }, status: 'AVAILABLE', unitPrice: '3.5' },
+    { input: { purpose: 'PACKAGE', materialCode: '', specification: 'B', unit: '只', basisQuantity: 0.02 }, status: 'MISSING' },
+  ], pending: false, checking: false, error: '' })
+  const screen = await mount([], { priceInspection })
+  try {
+    screen.state.mode = 'MANUAL';screen.state.form.parentBaseQuantity = '100'
+    const a = packaging.packageRow({ componentModel: 'BOX', componentSpec: 'A', quantity: 1, unit: '只' })
+    const b = packaging.packageRow({ componentModel: 'BOX', componentSpec: 'B', quantity: 2, unit: '只' })
+    screen.state.form.items.push(a, b);await Vue.nextTick()
+    assert.equal(screen.state.priceLabel(a), '3.5 元/只');assert.equal(screen.state.priceLabel(b), '缺价格')
+    priceInspection.pending = true;assert.equal(screen.state.priceLabel(a), '填写完成后检查')
+    priceInspection.pending = false;priceInspection.error = '失败';assert.equal(screen.state.priceLabel(a), '查价失败，请重新检查')
+    await new Promise(resolve => setTimeout(resolve, 280));assert.equal(screen.priceCalls.length, 0)
+  } finally { screen.app.unmount() }
+})
+
+test('查询包装失败保留最后合法来源、底数和修改过的用量', async () => {
+  const options = {};const screen = await mount([component()], options)
+  try {
+    await screen.state.searchReferences();screen.state.form.parentBaseQuantity = '200';screen.state.form.items[0].quantity = '3'
+    const before = JSON.stringify(screen.state.form);options.failedSearch = true
+    await screen.state.searchReferences();assert.equal(JSON.stringify(screen.state.form), before)
+    assert.ok(screen.messages.includes('包装来源读取失败'))
+  } finally { screen.app.unmount() }
+})
+
+test('原取价合并同料用量后仍显示对应单位单价，不将其他单位的同规格串用', async () => {
+  const priceInspection = { demands: [
+    { input: { purpose: 'PACKAGE', materialCode: 'HAS', unit: '只', basisQuantity: 2.001 }, status: 'AVAILABLE', unitPrice: '2.5' },
+    { input: { purpose: 'PACKAGE', materialCode: '', specification: 'A', unit: '只', basisQuantity: 1 }, status: 'AVAILABLE', unitPrice: '3.5' },
+    { input: { purpose: 'PACKAGE', materialCode: '', specification: 'A', unit: '张', basisQuantity: 1 }, status: 'MISSING' },
+  ], pending: false, checking: false, error: '' }
+  const screen = await mount([], { priceInspection })
+  try {
+    screen.state.mode = 'MANUAL';screen.state.form.parentBaseQuantity = '1000'
+    assert.equal(screen.state.priceLabel(packaging.packageRow({ componentModel: 'HAS', quantity: 1, unit: '只' })), '2.5 元/只')
+    assert.equal(screen.state.priceLabel(packaging.packageRow({ componentModel: 'BOX', componentSpec: 'A', quantity: 1000, unit: '只' })), '3.5 元/只')
+    assert.equal(screen.state.priceLabel(packaging.packageRow({ componentModel: 'BOX', componentSpec: 'A', quantity: 1000, unit: '张' })), '缺价格')
+  } finally { screen.app.unmount() }
+})
 
 test('查询到唯一包装来源后自动带出母件底数与子件，并以完整来源保存', async () => {
   const screen = await mount([component()])

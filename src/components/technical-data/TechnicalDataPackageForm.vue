@@ -54,12 +54,12 @@
           <thead><tr><th>子件料号</th><th>名称 <em>*</em></th><th>型号／图号</th><th>规格</th><th>子件原始用量 <em>*</em></th><th>单位 <em>*</em></th><th>每产品用量</th><th v-if="canEdit">本月单价</th><th v-if="canEdit">操作</th></tr></thead>
           <tbody>
             <tr v-for="(row, index) in form.items" :key="row.sourceNodeId ? `source-${row.sourceParentNodeId}-${row.sourceNodeId}` : `manual-${index}`">
-              <td>{{ row.sourceNodeId ? row.componentMaterialNo : row.componentModel || '随型号自动填写' }}</td>
-              <td><input v-if="canEdit && !row.sourceNodeId" v-model="row.componentName" :aria-label="`第${index + 1}行名称`" :disabled="!canEdit || busy" maxlength="255" /><span v-else>{{ row.componentName || '未提供' }}</span></td>
-              <td><input v-if="canEdit && !row.sourceNodeId" v-model="row.componentModel" :aria-label="`第${index + 1}行型号`" :disabled="!canEdit || busy" maxlength="64" placeholder="型号即料号" /><span v-else>{{ row.componentModel || '未提供' }}</span></td>
-              <td><input v-if="canEdit && !row.sourceNodeId" v-model="row.componentSpec" :aria-label="`第${index + 1}行规格`" :disabled="!canEdit || busy" maxlength="255" /><span v-else>{{ row.componentSpec || '未提供' }}</span></td>
+              <td>{{ packageCode(row) || '随型号自动填写' }}</td>
+              <td><input v-if="canEdit && !hasSource(row)" v-model="row.componentName" :aria-label="`第${index + 1}行名称`" :disabled="!canEdit || busy" maxlength="255" /><span v-else>{{ row.componentName || '未提供' }}</span></td>
+              <td><input v-if="canEdit && !hasSource(row)" v-model="row.componentModel" :aria-label="`第${index + 1}行型号`" :disabled="!canEdit || busy" maxlength="64" placeholder="型号即料号" /><span v-else>{{ row.componentModel || '未提供' }}</span></td>
+              <td><input v-if="canEdit && !hasSource(row)" v-model="row.componentSpec" :aria-label="`第${index + 1}行规格`" :disabled="!canEdit || busy" maxlength="255" /><span v-else>{{ row.componentSpec || '未提供' }}</span></td>
               <td><input v-model="row.quantity" :aria-label="`第${index + 1}行子件用量`" type="number" step="any" min="0" :disabled="!canEdit || busy" /></td>
-              <td><input v-if="canEdit && !row.sourceNodeId" v-model="row.unit" :aria-label="`第${index + 1}行单位`" :disabled="!canEdit || busy" maxlength="32" placeholder="如只、张" /><span v-else>{{ row.unit || '未提供' }}</span></td>
+              <td><input v-if="canEdit && !hasSource(row)" v-model="row.unit" :aria-label="`第${index + 1}行单位`" :disabled="!canEdit || busy" maxlength="32" placeholder="如只、张" /><span v-else>{{ row.unit || '未提供' }}</span></td>
               <td>{{ totalQuantity(row) }}</td>
               <td v-if="canEdit">{{ priceLabel(row) }}</td>
               <td v-if="canEdit"><el-button link type="danger" :disabled="!canEdit || busy" @click="form.items.splice(index, 1)">删除</el-button></td>
@@ -73,13 +73,12 @@
     </template>
     <el-dialog v-model="childDialog" title="选择已有包装子件" width="980px" append-to-body>
       <div class="search-bar"><el-input v-model="childKeyword" placeholder="子件料号 / 型号 / 规格" @keyup.enter="searchChildren" /><el-button :loading="searchingChildren" @click="searchChildren">查询子件</el-button></div>
-      <el-table :data="childOptions" border class="child-options">
-        <el-table-column prop="child.materialNo" label="子件料号" min-width="140" />
-        <el-table-column prop="child.name" label="名称" min-width="110" />
-        <el-table-column prop="child.model" label="型号／图号" min-width="130" />
-        <el-table-column prop="child.specification" label="规格" min-width="120" />
-        <el-table-column prop="source.topProductCode" label="来源成品" min-width="140" />
-        <el-table-column prop="source.parentMaterialNo" label="包装母件" min-width="140" />
+      <el-table :data="childOptions" empty-text="暂无匹配料品" border class="child-options">
+        <el-table-column prop="materialNo" label="子件料号" min-width="140" />
+        <el-table-column prop="name" label="名称" min-width="110" />
+        <el-table-column prop="model" label="型号／图号" min-width="130" />
+        <el-table-column prop="specification" label="规格" min-width="120" />
+        <el-table-column prop="unit" label="单位" width="85" />
         <el-table-column label="操作" width="70"><template #default="{ row }"><el-button link type="primary" @click="selectChild(row)">选择</el-button></template></el-table-column>
       </el-table>
       <template #footer><el-button @click="childDialog = false">取消</el-button></template>
@@ -90,11 +89,11 @@
 <script setup>
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { fetchTechnicalDataPackage, fetchTechnicalDataPackageReferences, fetchTechnicalDataPackageChildren, previewPackagePrices, saveTechnicalDataPackage } from '../../api/technicalDataTasks'
+import { fetchTechnicalDataPackage, fetchTechnicalDataPackageReferences, fetchTechnicalDataPackageMaterials, previewPackagePrices, saveTechnicalDataPackage } from '../../api/technicalDataTasks'
 import { emptyPackage, packagePayload, packageRow, packageSourceRow, packageQuantityPerProduct } from '../../utils/technicalDataPackage'
 import { showErrorOnce } from '../../utils/errorHandler'
 
-const props = defineProps({ productId: Number, editable: Boolean, versionId: Number, previewData: Object })
+const props = defineProps({ productId: Number, editable: Boolean, versionId: Number, previewData: Object, priceInspection: Object })
 const emit = defineEmits(['dirty', 'busy', 'saved'])
 const workspace = ref(null), loading = ref(false), saving = ref(false), searching = ref(false)
 const mode = ref('MANUAL'), buffers = reactive({ MANUAL: emptyPackage(), REFERENCE: emptyPackage() })
@@ -109,13 +108,14 @@ watch(busy, value => emit('busy', value))
 watch(() => JSON.stringify(form.value), value => emit('dirty', value !== originals[mode.value]))
 
 const priceRows = ref(new Map()), priceIssues = ref([]), checkingPrices = ref(false)
-const packageCode = row => String((row.sourceNodeId ? row.componentMaterialNo : row.componentModel) || '').trim()
+const hasSource = row => row.fromMaterialMaster || row.sourceNodeId != null
+const packageCode = row => String((hasSource(row) ? row.componentMaterialNo : row.componentModel) || '').trim()
 const codesKey = computed(() => JSON.stringify([...new Set(form.value.items.map(packageCode).filter(Boolean))].sort()))
-watch([canEdit, () => props.productId, codesKey], ([editable, productId, key], _, onCleanup) => {
+watch([canEdit, () => props.productId, codesKey, () => props.priceInspection !== undefined], ([editable, productId, key, inspected], _, onCleanup) => {
   priceRows.value = new Map()
   priceIssues.value = []
   const codes = JSON.parse(key)
-  checkingPrices.value = Boolean(editable && productId && codes.length)
+  checkingPrices.value = Boolean(!inspected && editable && productId && codes.length)
   if (!checkingPrices.value) return
   let current = true
   const timer = setTimeout(async () => {
@@ -134,6 +134,22 @@ watch([canEdit, () => props.productId, codesKey], ([editable, productId, key], _
 }, { immediate: true })
 
 function priceLabel(row) {
+  if (props.priceInspection !== undefined) {
+    const inspection = props.priceInspection
+    if (inspection.error) return '查价失败，请重新检查'
+    if (inspection.checking) return '查价中'
+    if (inspection.pending) return '填写完成后检查'
+    const specification = String(row.componentSpec || row.componentModel || '').trim()
+    const matching = inspection.demands.filter(item => item.input.purpose === 'PACKAGE'
+      && (item.input.materialCode ? item.input.materialCode === packageCode(row)
+        : !row.fromMaterialMaster && item.input.specification === specification)
+      && item.input.unit === String(row.unit || '').trim())
+    if (matching.length !== 1) return '待核实'
+    const item = matching[0]
+    if (item.status === 'AVAILABLE') return `${item.unitPrice} 元/${item.input.unit}`
+    if (item.status === 'MISSING') return '缺价格'
+    return item.message || '待核实'
+  }
   const code = packageCode(row)
   if (!code) return '待填料号'
   if (checkingPrices.value) return '查价中'
@@ -168,9 +184,9 @@ async function searchReferences() {
   if (!canEdit.value) return
   if (!keyword.value.trim()) return ElMessage.warning('请输入查询条件')
   searching.value = true
-  components.value = []; selectedComponent.value = null; buffers.REFERENCE = emptyPackage(); searched.value = true
   try {
-    components.value = (await fetchTechnicalDataPackageReferences(props.productId, keyword.value.trim())).components
+    const found = await fetchTechnicalDataPackageReferences(props.productId, keyword.value.trim())
+    components.value = found.components; selectedComponent.value = null; buffers.REFERENCE = emptyPackage(); searched.value = true
     if (components.value.length === 1) selectComponent(components.value[0])
   }
   catch (error) { showErrorOnce(error, '包装查询失败') }
@@ -193,15 +209,22 @@ function selectSource(source) {
     source: source.evidence, items: source.children.map(child => packageSourceRow(source.evidence, child)) }
 }
 async function searchChildren() {
+  if (!canEdit.value || searchingChildren.value) return
   if (!childKeyword.value.trim()) return ElMessage.warning('请输入子件查询条件')
   searchingChildren.value = true; childOptions.value = []
-  try { childOptions.value = await fetchTechnicalDataPackageChildren(props.productId, childKeyword.value.trim()) }
+  try { childOptions.value = await fetchTechnicalDataPackageMaterials(props.productId, childKeyword.value.trim()) }
   catch (error) { showErrorOnce(error, '包装子件查询失败') }
   finally { searchingChildren.value = false }
 }
 function selectChild(option) {
-  if (buffers.MANUAL.items.some(row => row.sourceNodeId === option.child.sourceNodeId)) return ElMessage.warning('该子件已选入')
-  buffers.MANUAL.items.push(packageSourceRow(option.source, option.child)); childDialog.value = false
+  if (buffers.MANUAL.items.some(row => hasSource(row) && row.componentMaterialNo === option.materialNo)) {
+    return ElMessage.warning('该子件已选入')
+  }
+  buffers.MANUAL.items.push(packageRow({
+    componentMaterialNo: option.materialNo, componentName: option.name, componentModel: option.model,
+    componentSpec: option.specification, unit: option.unit, evidence: { kind: 'MATERIAL_MASTER' },
+  }))
+  childDialog.value = false
 }
 async function save(next) {
   if (!canEdit.value || busy.value) return
@@ -227,7 +250,7 @@ function totalQuantity(row) {
 }
 
 // The workbench owns the shared footer; validation and saving stay in this form.
-defineExpose({ save, canSave: computed(() => canEdit.value && !busy.value) })
+defineExpose({ getPreviewInputs: () => ({ packaging: packagePayload(mode.value, form.value, workspace.value.expectedVersion) }), save, canSave: computed(() => canEdit.value && !busy.value) })
 </script>
 
 <style scoped>

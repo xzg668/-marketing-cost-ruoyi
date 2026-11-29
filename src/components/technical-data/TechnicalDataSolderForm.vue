@@ -35,7 +35,7 @@
             <el-button v-if="canEdit && mode === 'MANUAL' && row.lookupStatus === 'ERROR'" link type="primary" :disabled="!canEdit || busy" @click="lookup(row)">重试</el-button>
           </template></el-table-column>
           <el-table-column label="用量 / 单件产品 *" min-width="210"><template #default="{ row, $index }">
-            <input v-model="row.quantityPerProduct" :aria-label="`第${$index + 1}行焊料用量`" type="number" min="0" step="any" placeholder="如 0.0001" :disabled="!canEdit || busy" />
+            <input :value="row.quantityPerProduct" @input="row.quantityPerProduct = $event.target.value" :aria-label="`第${$index + 1}行焊料用量`" type="number" min="0" step="any" placeholder="如 0.0001" :disabled="!canEdit || busy" />
             <small v-if="row.evidence?.sourceQuantityKg != null">参考用量：{{ solderQuantityText(row.evidence.sourceQuantityKg) }} kg</small>
           </template></el-table-column>
           <el-table-column label="计量单位" width="120"><template #default>公斤（kg）</template></el-table-column>
@@ -44,7 +44,7 @@
         </el-table>
       </template>
       <el-empty v-else description="选中参考成品后，自动带出焊料明细、图号及用量" />
-      <p v-if="workspace.priceRequirements.some(row => row.status === 'OK')" class="hint">已有可用价格的焊料无需重复补价。</p>
+      <p v-if="priceRequirements.some(row => row.status === 'OK')" class="hint">已有可用价格的焊料无需重复补价。</p>
       <el-alert v-if="priceMessage" type="warning" :closable="false" :title="priceMessage" />
       <el-alert v-if="workspace.issues.length" type="warning" :closable="false" :title="workspace.issues.join('；')" />
     </template>
@@ -58,7 +58,7 @@ import { fetchTechnicalDataSolder, fetchTechnicalDataSolderReferences, fetchTech
 import { emptySolder, solderRow, solderPayload, solderQuantityText } from '../../utils/technicalDataSolder'
 import { showErrorOnce } from '../../utils/errorHandler'
 
-const props = defineProps({ productId: Number, editable: Boolean, versionId: Number, previewData: Object })
+const props = defineProps({ productId: Number, editable: Boolean, versionId: Number, previewData: Object, priceInspection: Object })
 const emit = defineEmits(['dirty', 'busy', 'saved'])
 const workspace = ref(null), mode = ref('REFERENCE'), loading = ref(false), searching = ref(false), saving = ref(false)
 const keyword = ref(''), searched = ref(false), references = ref([])
@@ -69,12 +69,27 @@ let disposed = false, loadGeneration = 0
 const form = computed(() => buffers[mode.value])
 const canEdit = computed(() => !props.previewData && props.editable && workspace.value?.editable)
 const busy = computed(() => loading.value || searching.value || saving.value)
+const priceRequirements = computed(() => {
+  const inspection = props.priceInspection
+  if (inspection === undefined) return workspace.value?.priceRequirements || []
+  if (inspection.pending || inspection.checking || inspection.error) return []
+  const codes = new Set(form.value.items.map(row => row.materialNo.trim()))
+  return inspection.demands.filter(row => row.input.purpose === 'MATERIAL' && codes.has(row.input.materialCode))
+    .map(row => ({ materialNo: row.input.materialCode, status: row.status === 'AVAILABLE' ? 'OK' : row.status, message: row.message }))
+})
 const priceMessage = computed(() => {
-  const requirements = workspace.value?.priceRequirements || []
+  const inspection = props.priceInspection
+  if (inspection?.error) return '本次焊料取价查询失败，请重新检查'
+  if (inspection?.checking) return '正在检查本次焊料价格…'
+  if (inspection?.pending) return '本次焊料填写待检查'
+  const requirements = priceRequirements.value
   const errors = requirements.filter(row => row.status === 'ERROR').map(row => row.materialNo)
-  if (errors.length) return `取价查询失败，请重新检查：${errors.join('、')}`
-  const missing = requirements.filter(row => row.status !== 'OK').map(row => row.materialNo)
-  return missing.length ? `以下焊料暂无可用价格，需在价格模块处理：${missing.join('、')}` : ''
+  const missing = requirements.filter(row => inspection === undefined
+    ? !['OK', 'ERROR'].includes(row.status) : row.status === 'MISSING').map(row => row.materialNo)
+  const waiting = inspection === undefined ? [] : requirements.filter(row => !['OK', 'MISSING', 'ERROR'].includes(row.status)).map(row => row.message).filter(Boolean)
+  return [...(errors.length ? [`取价查询失败，请重新检查：${[...new Set(errors)].join('、')}`] : []),
+    ...(missing.length ? [`以下焊料暂无可用价格，需在价格模块处理：${[...new Set(missing)].join('、')}`] : []),
+    ...new Set(waiting)].join('；')
 })
 watch(busy, value => emit('busy', value))
 watch(() => JSON.stringify(form.value), value => emit('dirty', value !== originals[mode.value]))
@@ -167,7 +182,7 @@ async function save(next) {
 onBeforeUnmount(() => { disposed = true; timers.forEach(clearTimeout); timers.clear(); generations.clear() })
 
 // The workbench owns the shared footer; validation and saving stay in this form.
-defineExpose({ save, canSave: computed(() => canEdit.value && !busy.value) })
+defineExpose({ getPreviewInputs: () => ({ solder: solderPayload(mode.value, form.value, workspace.value.expectedVersion) }), save, canSave: computed(() => canEdit.value && !busy.value) })
 </script>
 
 <style scoped>

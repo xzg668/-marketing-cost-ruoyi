@@ -34,6 +34,7 @@
                 <template #default="{ row }">
                   <div class="row-detail">
                     <p>{{ row.sourceSheetName }}!{{ row.sourceCell }} · {{ row.taxIncluded ? '原格含税' : '原格未税' }}</p>
+                    <p>原稿重量 · {{ row.quoteWeightBasis || '未取得可核实的重量' }}</p>
                     <p class="formula"><span>原稿公式</span><code>{{ row.sourceFormula }}</code></p>
                     <p class="formula"><span>计算公式</span><code>{{ row.systemFormula }}</code></p>
                     <el-table :data="row.originalFactors" size="small" max-height="230">

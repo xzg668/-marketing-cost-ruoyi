@@ -35,7 +35,7 @@ import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { saveTechnicalDataProfile, fetchTechnicalDataTask } from '../../api/technicalDataTasks'
 import { PRODUCT_PROPERTY_OPTIONS, validateTechnicalDataProfile } from '../../utils/technicalDataWorkbench'
-import { PLATE_MATERIAL_OPTIONS, profileDraft, validatePlateMaterial, refreshProfilePlateMaterial } from '../../utils/technicalDataPlateMaterial'
+import { PLATE_MATERIAL_OPTIONS, profileDraft, technicalProfilePayload, validatePlateMaterial, refreshProfilePlateMaterial } from '../../utils/technicalDataPlateMaterial'
 import { showErrorOnce } from '../../utils/errorHandler'
 
 const props = defineProps({ product: { type: Object, required: true }, taskId: [String, Number], editable: Boolean })
@@ -91,7 +91,7 @@ async function save(next) {
 }
 
 // The workbench owns the shared footer; validation and saving stay in this form.
-defineExpose({ save, canSave: computed(() => props.editable && !busy.value && !needsRefresh.value) })
+defineExpose({ getPreviewInputs: () => ({ profile: technicalProfilePayload(draft.value) }), save, canSave: computed(() => props.editable && !busy.value && !needsRefresh.value) })
 </script>
 
 <style scoped>

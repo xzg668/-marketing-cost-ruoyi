@@ -2,34 +2,94 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
 import { parse, babelParse } from '@vue/compiler-sfc'
+import { isBomModule } from '../src/utils/technicalBomWorkbench.js'
 const ref = value => ({ value })
 function functions(path, names) {
   const source = parse(readFileSync(new URL(path, import.meta.url), 'utf8')).descriptor.scriptSetup.content
   const body = babelParse(source, { sourceType: 'module' }).program.body
   return names.map(name => { const node = body.find(node => node.type === 'FunctionDeclaration' && node.id.name === name); return source.slice(node.start, node.end) }).join('\n')
 }
-const entry = functions('../src/views/technical-data/tasks/index.vue', ['isUnassigned', 'startAdmin'])
-function startHarness(allowed = true) {
+const entry = functions('../src/views/technical-data/tasks/index.vue', ['isUnassigned', 'adminEntryAvailable', 'adminEntryKey', 'startAdmin'])
+function startHarness(allowed = true, overrides = {}) {
   const calls = []
-  const deps = { canAdminDirect: ref(allowed), adminStarting: ref(false),
+  const deps = { canAdminDirect: ref(allowed), adminStarting: ref(false), submissionBusy: ref(false), isBomModule,
     startAdminTechnicalDataEntry: async (...args) => { calls.push(['start', ...args]); return { id: 25 } },
-    load: async () => calls.push(['load']), openPanel: async id => calls.push(['open', id]),
-    showErrorOnce: error => calls.push(['error', error.message]) }
-  return { calls, start: new Function(...Object.keys(deps), `${entry}; return startAdmin`)(...Object.values(deps)) }
+    load: async () => calls.push(['load']), openPanel: async (id, module) => calls.push(module ? ['open', id, module] : ['open', id]),
+    showErrorOnce: error => calls.push(['error', error.message]), ...overrides }
+  return { calls, deps, ...new Function(...Object.keys(deps), `${entry}; return { start: startAdmin, available: adminEntryAvailable }`)(...Object.values(deps)) }
 }
-const product = { taskId: null, taskStatus: 'UNASSIGNED', product: { oaFormItemId: 10 }, accountingMonth: '2026-10' }
+const product = { taskId: null, taskStatus: 'UNASSIGNED', product: { oaFormItemId: 10,
+  modules: [{ moduleType: 'PROFILE', required: true }] }, accountingMonth: '2026-10' }
 test('admin directly starts an unassigned product, with no switch or OA dispatch', async () => {
   const h = startHarness(); await h.start(product)
-  assert.deepEqual(h.calls, [['start', 10, '2026-10'], ['load'], ['open', 25]])
+  assert.deepEqual(h.calls, [['start', 10, '2026-10'], ['open', 25], ['load']])
 })
 test('finance and assigned products cannot enter the admin path', async () => {
   const finance = startHarness(false); await finance.start(product); assert.deepEqual(finance.calls, [])
   const admin = startHarness(); await admin.start({ ...product, taskId: 11, taskStatus: 'PENDING' }); assert.deepEqual(admin.calls, [])
 })
+test('each missing module opens the technician form at the selected module for an unassigned admin product', async () => {
+  for (const module of ['PROFILE', 'DRAWING_BOM', 'MANUFACTURING', 'PACKAGE', 'AUXILIARY', 'SOLDER', 'SALARY', 'NET_LOSS', 'PRICE']) {
+    const h = startHarness(), row = { ...product, product: { ...product.product, modules: [{ moduleType: module, required: true }] } }
+    const entryModule = isBomModule(module) ? 'BOM' : module
+    assert.equal(h.available(row, entryModule), true)
+    await h.start(row, entryModule)
+    assert.deepEqual(h.calls, [['start', 10, '2026-10'], ['open', 25, entryModule], ['load']])
+  }
+})
+test('opening the form does not wait for the list refresh', async () => {
+  let release
+  const pendingList = new Promise(resolve => { release = resolve })
+  const h = startHarness(true, { load: () => pendingList })
+  const opening = h.start(product, 'PROFILE')
+  await new Promise(resolve => setImmediate(resolve))
+  try { assert.ok(h.calls.some(call => call[0] === 'open'), 'form must open while the list request is pending') }
+  finally { release(); await opening }
+})
+test('loading belongs to the clicked product and module, and prevents duplicate starts', async () => {
+  let release
+  const response = new Promise(resolve => { release = resolve })
+  const h = startHarness(true, { startAdminTechnicalDataEntry: () => response })
+  const opening = h.start(product, 'PROFILE')
+  try {
+    assert.equal(h.deps.adminStarting.value, '10:2026-10:PROFILE')
+    await h.start(product, 'PROFILE')
+    assert.equal(h.calls.length, 0)
+  } finally { release({ id: 25 }); await opening }
+  assert.equal(h.deps.adminStarting.value, '')
+  assert.equal(h.calls.filter(call => call[0] === 'open').length, 1)
+})
+test('failed entry clears loading and keeps the list without opening a form', async () => {
+  const h = startHarness(true, { startAdminTechnicalDataEntry: async () => { throw new Error('已有其他人分派') } })
+  await h.start(product, 'PROFILE')
+  assert.equal(h.deps.adminStarting.value, '')
+  assert.deepEqual(h.calls, [['error', '已有其他人分派']])
+})
+test('available and shared modules retain their view path without creating a direct-entry task', async () => {
+  for (const module of [{ moduleType: 'PROFILE', required: false },
+    { moduleType: 'PROFILE', required: true, sourceReference: 'TECH_SHARED:42::' }]) {
+    const h = startHarness(), row = { ...product, product: { ...product.product, modules: [module] } }
+    assert.equal(h.available(row), false)
+    assert.equal(h.available(row, 'PROFILE'), false)
+    await h.start(row, 'PROFILE')
+    assert.deepEqual(h.calls, [])
+  }
+})
+test('direct entry is currently granted to admin, not the business director or ordinary technician', () => {
+  const source = parse(readFileSync(new URL('../src/views/technical-data/tasks/index.vue', import.meta.url), 'utf8')).descriptor.scriptSetup.content
+  const node = babelParse(source, { sourceType: 'module' }).program.body
+    .flatMap(statement => statement.declarations || []).find(declaration => declaration.id.name === 'canAdminDirect').init
+  const allowed = (roles, permissions, canManage = true) => new Function('user', 'canManage', 'computed', `return ${source.slice(node.start, node.end)}`)(
+    { roles, permissions }, ref(canManage), fn => fn())
+  assert.equal(allowed(['admin'], ['*:*:*']), true)
+  assert.equal(allowed(['admin'], ['*:*:*'], false), false)
+  assert.equal(allowed(['bu_director'], ['ingest:quote:cost-run:execute']), false)
+  assert.equal(allowed(['technician'], ['technical:data:task:edit']), false)
+})
 const after = functions('../src/components/technical-data/TechnicalDataProductEditor.vue', ['afterSave'])
 function saveHarness(direct, result) {
   const calls = [], validation = ref(null)
-  const deps = { dirty: ref(true), load: async () => {}, emit: (...args) => calls.push(args),
+  const deps = { sourceRefresh: { check: async () => {} }, dirty: ref(true), load: async () => {}, emit: (...args) => calls.push(args),
     task: ref({ id: 25 }), product: ref({ rowVersion: 3 }), nextModule: ref(null), activeModule: ref('MANUFACTURING'),
     props: { adminDirect: direct }, directEntry: ref(direct), adminSalaryEntry: ref(false), validation, confirmationReady: ref(false),
     saveAdminTechnicalDataForQuote: async (...args) => { calls.push(['direct', ...args]); return result },

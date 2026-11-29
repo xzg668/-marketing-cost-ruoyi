@@ -13,6 +13,7 @@
     <template v-else>
     <el-alert v-if="bomState?.source?.state === 'UNCONFIRMED'" :title="bomState.source.message" type="warning" :closable="false" />
     <TechnicalDataDrawingForm ref="drawingForm" :product-id="productId" :oa-no="oaNo"
+      :source-revision="!historical && !dirtyParts.manufacturing && !dirtyParts.complete ? sourceRevision : undefined"
       :editable="drawingEditable && !activeNodeId" :version-id="drawingVersionId" integrated
       :expanded-node-id="activeNodeId" @loaded="drawingLoaded" @dirty="setDirty('drawing', $event)"
       @busy="setBusy('drawing', $event)" @saved="saved">
@@ -45,7 +46,7 @@ import TechnicalDataManufacturingForm from './TechnicalDataManufacturingForm.vue
 import TechnicalCompleteBomForm from './TechnicalCompleteBomForm.vue'
 
 const props = defineProps({ productId: Number, oaNo: String, drawingEditable: Boolean, manufacturingEditable: Boolean,
-  drawingVersionId: Number, manufacturingVersionId: Number, historical: Boolean, priceEditable: Boolean, previewContext: Object })
+  drawingVersionId: Number, manufacturingVersionId: Number, historical: Boolean, priceEditable: Boolean, previewContext: Object, sourceRevision: String })
 const emit = defineEmits(['dirty', 'busy', 'saved', 'open-price'])
 const drawingForm = ref(null), manufacturingForm = ref(null), activeNodeId = ref(null)
 const completeForm = ref(null), bomState = ref(null), loading = ref(false), sourceError = ref('')
@@ -110,7 +111,7 @@ async function toggle(row) {
 async function saved(result) { setDirty('drawing', false); setDirty('manufacturing', false); await drawingForm.value?.refresh(); emit('saved', result) }
 function completeSaved(result) { bomState.value = result; setDirty('complete', false); emit('saved', result) }
 const activeForm = computed(() => technicalPath.value ? completeForm.value : activeNodeId.value == null ? drawingForm.value : manufacturingForm.value)
-defineExpose({ save: next => activeForm.value?.save(next), canSave: computed(() => !busy.value && activeForm.value?.canSave) })
+defineExpose({ getPreviewInputs: () => activeForm.value?.getPreviewInputs?.() || {}, save: next => activeForm.value?.save(next), canSave: computed(() => !busy.value && activeForm.value?.canSave) })
 onBeforeUnmount(() => { generation++; entryGeneration++ })
 </script>
 

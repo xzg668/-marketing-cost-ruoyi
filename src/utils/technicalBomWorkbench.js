@@ -22,12 +22,15 @@ export function bomEntryModule(row, canViewAll = false) {
 }
 
 export function bomModuleStates(row, canViewAll = false) {
-  return BOM_MODULE_CODES.filter(code => code !== 'MANUFACTURING' || !hasCompleteBom(row.product)).map(code => ({ code, module: findModule(row.product, code),
-    label: code === 'DRAWING_BOM' ? 'BOM明细' : '图库制造件',
-    state: !canViewAll && !(row.assignedModules || []).includes(code)
+  return BOM_MODULE_CODES.filter(code => code !== 'MANUFACTURING' || !hasCompleteBom(row.product)).map(code => {
+    const module = findModule(row.product, code)
+    const state = !canViewAll && !(row.assignedModules || []).includes(code)
       ? unassignedModulePresentation(row.product, code)
-      : modulePresentation(row.product, code, row.taskStatus),
-  }))
+      : modulePresentation(row.product, code, row.taskStatus)
+    return { code, module, label: code === 'DRAWING_BOM' ? 'BOM明细' : '图库制造件',
+      state: !module?.required && module?.sourceAvailability === 'AVAILABLE' && state.label === '无需补录'
+        ? { ...state, label: '已有资料' } : state }
+  })
 }
 
 // Compare node identities as strings; material codes can occur under different parents.

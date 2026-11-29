@@ -63,11 +63,12 @@ const loading = ref(false), searching = ref(false), saving = ref(false), origina
 const canEdit = computed(() => !props.previewData && props.editable && workspace.value?.editable)
 const busy = computed(() => loading.value || searching.value || saving.value)
 const signature = computed(() => JSON.stringify({ mode: mode.value, value: mode.value === 'REFERENCE' ? reference.value?.fingerprint ?? null : percent.value }))
-let disposed = false, generation = 0
+let disposed = false, generation = 0, searchGeneration = 0
 watch(busy, value => emit('busy', value))
 watch(signature, value => emit('dirty', value !== original.value))
 watch([searchBy, keyword], () => {
-  reference.value = null; references.value = []; searched.value = false; referenceIssue.value = ''
+  searchGeneration++; searching.value = false
+  references.value = []; searched.value = false; referenceIssue.value = ''
 }, { flush: 'sync' })
 
 function restore(data) {
@@ -81,6 +82,7 @@ function restore(data) {
 }
 watch(() => [props.productId, props.versionId, props.previewData], async () => {
   const current = ++generation
+  searchGeneration++; searching.value = false
   loading.value = true
   try { const result = props.previewData || await fetchTechnicalDataNetLoss(props.productId, props.versionId); if (!disposed && current === generation) restore(result) }
   catch (error) { if (!disposed && current === generation) showErrorOnce(error, '净损失率加载失败') }
@@ -90,10 +92,11 @@ watch(() => [props.productId, props.versionId, props.previewData], async () => {
 async function search() {
   if (!canEdit.value) return
   if (!keyword.value.trim()) return ElMessage.warning('请输入成品料号或型号')
-  reference.value = null; referenceIssue.value = ''; references.value = []; searched.value = true; searching.value = true
-  try { const result = await fetchTechnicalDataNetLossReferences(props.productId, searchBy.value, keyword.value.trim()); if (!disposed) references.value = result }
-  catch (error) { showErrorOnce(error, '净损失率查询失败，请重试') }
-  finally { if (!disposed) searching.value = false }
+  const current = ++searchGeneration
+  referenceIssue.value = ''; references.value = []; searched.value = true; searching.value = true
+  try { const result = await fetchTechnicalDataNetLossReferences(props.productId, searchBy.value, keyword.value.trim()); if (!disposed && current === searchGeneration) references.value = result }
+  catch (error) { if (!disposed && current === searchGeneration) showErrorOnce(error, '净损失率查询失败，请重试') }
+  finally { if (!disposed && current === searchGeneration) searching.value = false }
 }
 function choose(value) {
   reference.value = null
@@ -111,10 +114,10 @@ async function save(next) {
   } catch (error) { showErrorOnce(error, '净损失率保存失败，本次输入已保留') }
   finally { saving.value = false }
 }
-onBeforeUnmount(() => { disposed = true; generation++ })
+onBeforeUnmount(() => { disposed = true; generation++; searchGeneration++ })
 
 // The workbench owns the shared footer; validation and saving stay in this form.
-defineExpose({ save, canSave: computed(() => canEdit.value && !busy.value) })
+defineExpose({ getPreviewInputs: () => ({ netLoss: netLossPayload(mode.value, reference.value, percent.value, workspace.value.expectedVersion) }), save, canSave: computed(() => canEdit.value && !busy.value) })
 </script>
 
 <style scoped>

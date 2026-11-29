@@ -1,3 +1,4 @@
+import { currentTechnicalModule, currentTechnicalPresentation } from './technicalDataCurrentSources.js'
 import { plateMaterialSummary } from './technicalDataPlateMaterial.js'
 
 export const TECHNICAL_DATA_MODULES = Object.freeze([
@@ -58,6 +59,8 @@ export function modulePresentation(product, moduleType, taskStatus) {
     RETURNED: { label: '已退回', type: 'danger' },
   }
   if (states[module.moduleStatus]) return states[module.moduleStatus]
+  const current = currentTechnicalPresentation(currentTechnicalModule(product, moduleType))
+  if (current) return current
   if (['PRICE_SHARED_SAVED', 'TECHNICAL_BOM_PRICE_SHARED', 'SHARED_MODULE_SAVED', 'SHARED_MODULE_SUBMITTED'].includes(module.requirementReasonCode)) return { label: '已有资料', type: 'success' }
   if (module.sourceAvailability === 'ERROR') return { label: '检查失败', type: 'danger' }
   if (module.sourceAvailability === 'UNCONFIRMED') return { label: '待检查', type: 'warning' }
@@ -74,7 +77,7 @@ export function modulePresentation(product, moduleType, taskStatus) {
 export function unassignedModulePresentation(product, code) {
   const module = findModule(product, code)
   const state = modulePresentation(product, code)
-  if (!module || ['ERROR', 'UNCONFIRMED'].includes(module.sourceAvailability)) return state
+  if (currentTechnicalModule(product, code) || !module || ['ERROR', 'UNCONFIRMED'].includes(module.sourceAvailability)) return state
   if (isCompleteBomCovered(module)) return state
   if (module.required && module.sourceAvailability === 'MISSING') {
     return { label: module.assigneeUserId ? '其他人员负责' : '待分派补录', type: 'warning' }
@@ -83,6 +86,8 @@ export function unassignedModulePresentation(product, code) {
 }
 
 export function technicalModuleSummary(product, code) {
+  const current = currentTechnicalModule(product, code)
+  if (current) return current.message
   const module = findModule(product, code)
   if (!module) return '尚未检查本项资料'
   if (isCompleteBomCovered(module)) return '材料及用量随完整BOM核算，无需重复填写'

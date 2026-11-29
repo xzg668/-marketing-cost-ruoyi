@@ -9,7 +9,7 @@
         <el-input v-model="materialKeyword" clearable placeholder="查找料号 / 名称" size="small" />
         <div class="price-material-list">
         <button v-for="row in filteredRows" :key="row.itemKey" type="button" :class="{ active: selectedKey === row.itemKey }" @click="select(row)">
-          <b>{{ row.materialNo }}</b><span>{{ row.name || '未提供名称' }}</span>
+          <b>{{ row.materialNo || row.specification }}</b><span>{{ row.name || '未提供名称' }}</span>
           <small>{{ row.status === 'AVAILABLE' ? `已有价格 ${row.unitPrice}` : row.status === 'ERROR' ? row.message : ownerLabel(row) }}</small>
           <em v-if="drafts[row.itemKey] && ['MISSING', 'REVISION'].includes(row.status)">{{ PRICE_MODES[drafts[row.itemKey].entryMode] }}</em>
         </button>
@@ -17,13 +17,17 @@
         </div>
       </aside>
       <div v-if="selected && draft" class="price-editor">
-        <h3>{{ selected.materialNo }} · {{ selected.name || '价格资料' }}</h3>
-        <el-alert v-if="publication" :type="publication.status === 'AVAILABLE' ? 'success' : 'warning'" :closable="false" :title="publication.message" />
+        <h3>{{ selected.materialNo || selected.specification }} · {{ selected.name || '价格资料' }}</h3>
+        <el-alert v-if="publication && selected.status !== 'AVAILABLE'" :type="publication.status === 'AVAILABLE' ? 'success' : 'warning'" :closable="false" :title="publication.message" />
         <el-button v-if="canEdit && publication && ['FAILED','UNPUBLISHED'].includes(publication.status)" :disabled="busy" @click="recheck">重新检查补录价格</el-button>
         <p>不含税价格 · {{ selected.unit }} · {{ selected.organizationCode }}</p>
         <template v-if="selected.status === 'AVAILABLE'">
           <h3>已有不含税单价：{{ selected.unitPrice }} 元/{{ selected.unit }}</h3>
           <el-alert type="success" :closable="false" title="已有可用价格，本项无需补录" />
+          <p class="hint">{{ selected.message }}</p>
+        </template>
+        <template v-else-if="selected.status === 'WAIT_FINANCE_RATIO'">
+          <el-alert type="warning" :closable="false" title="已有价格资料，待财务补齐供货比率" />
           <p class="hint">{{ selected.message }}</p>
         </template>
         <el-alert v-else-if="selected.status === 'ERROR'" type="error" :closable="false" :title="selected.message || '取价失败，请重新检查价格来源'" />
@@ -64,7 +68,7 @@
       <el-alert v-if="workspace.issues.length" type="warning" :closable="false" :title="workspace.issues.join('；')" />
       <el-dialog v-model="referenceOpen" title="参考联动公式" width="1000px" append-to-body>
         <div class="search-bar"><el-select v-model="searchBy" aria-label="查询方式"><el-option value="CODE" label="料号" /><el-option value="MODEL" label="型号" /></el-select><el-input v-model="keyword" aria-label="参考查询条件" placeholder="输入料号或型号" @keyup.enter="search" /><el-button :loading="searching" @click="search">查询</el-button></div>
-        <el-table :data="references" border><el-table-column prop="materialNo" label="料号" min-width="130" /><el-table-column prop="model" label="型号" min-width="130" /><el-table-column prop="supplierName" label="原供应商" min-width="140" /><el-table-column prop="formulaText" label="公式" min-width="200" /><el-table-column label="操作" width="75"><template #default="{ row }"><el-button link type="primary" @click="choose(row)">选择</el-button></template></el-table-column></el-table>
+        <el-table :data="references" border><el-table-column prop="materialNo" label="料号" min-width="130" /><el-table-column prop="model" label="型号" min-width="130" /><el-table-column prop="supplierName" label="原供应商" min-width="140" /><el-table-column prop="month" label="月份" width="100" /><el-table-column label="公式" min-width="200"><template #default="{ row }">{{ row.formulaText || row.formula }}</template></el-table-column><el-table-column label="操作" width="75"><template #default="{ row }"><el-button link type="primary" @click="choose(row)">选择</el-button></template></el-table-column></el-table>
       </el-dialog>
     </template>
   </section>
@@ -85,7 +89,7 @@ const workspace = ref(null), drafts = ref({}), selectedKey = ref(''), original =
 const modeDrafts = ref({})
 const loading = ref(false), saving = ref(false), searching = ref(false), referenceOpen = ref(false)
 const materialKeyword = ref('')
-const filteredRows = computed(() => rows.value.filter(row => `${row.materialNo} ${row.name || ''}`.toLowerCase().includes(materialKeyword.value.trim().toLowerCase())))
+const filteredRows = computed(() => rows.value.filter(row => `${row.materialNo || ''} ${row.name || ''} ${row.model || ''} ${row.specification || ''}`.toLowerCase().includes(materialKeyword.value.trim().toLowerCase())))
 const searchBy = ref('CODE'), keyword = ref(''), references = ref([])
 const parameterLabels = { blankWeight: '下料重', netWeight: '净重', processFee: '加工费', agentFee: '代理费' }
 const canEdit = computed(() => !props.previewData && props.editable && workspace.value?.editable)
@@ -96,29 +100,38 @@ const rows = computed(() => workspace.value?.historical
 const selected = computed(() => rows.value.find(row => row.itemKey === selectedKey.value))
 const draft = computed(() => drafts.value[selectedKey.value])
 const publication = computed(() => workspace.value?.publications?.find(row => row.itemKey === selectedKey.value))
-const owner = row => workspace.value?.owners.find(value => value.materialNo === row.materialNo)
+const owner = row => workspace.value?.owners.find(value => value.itemKey ? value.itemKey === row.itemKey : !!row.materialNo && value.materialNo === row.materialNo)
 const itemEditable = computed(() => canEdit.value && ['MISSING', 'REVISION'].includes(selected.value?.status) && (!owner(selected.value) || owner(selected.value).productId === props.productId))
 const signature = computed(() => JSON.stringify(drafts.value))
-let disposed = false, generation = 0
+let disposed = false, generation = 0, searchGeneration = 0
+watch([searchBy, keyword], () => { searchGeneration++; searching.value = false; references.value = [] }, { flush: 'sync' })
 watch(busy, value => emit('busy', value))
 watch(signature, value => emit('dirty', value !== original.value))
-const ownerLabel = row => row.status === 'SHARED' ? '已有资料' : row.status === 'ASSIGNED' ? '原任务办理中' : row.status === 'REVISION' ? '修改原补录来源' : row.status === 'RECORDED' ? '已提交资料' : owner(row) ? `${owner(row).assigneeName || '原技术员'}办理 · ${['SUBMITTED', 'APPROVED'].includes(owner(row).moduleStatus) ? '已提交，待可用性检查' : '等待原资料完成'}` : '需要补价'
+const ownerLabel = row => row.status === 'MISSING' && row.message ? row.message : row.status === 'WAIT_FINANCE_RATIO' ? '待财务补齐供货比率' : row.status === 'SHARED' ? '已有资料' : row.status === 'ASSIGNED' ? '原任务办理中' : row.status === 'REVISION' ? '修改原补录来源' : row.status === 'RECORDED' ? '已提交资料' : owner(row) ? `${owner(row).assigneeName || '原技术员'}办理 · ${['SUBMITTED', 'APPROVED'].includes(owner(row).moduleStatus) ? '已提交，待可用性检查' : '等待原资料完成'}` : '需要补价'
 function viewOriginal() {
   const source = selected.value && owner(selected.value)
   if (source) router.push({ query: { ...route.query, supplement: String(source.taskId), module: 'PRICE' } })
 }
 
-function restore(data) {
+function restore(data, keepDrafts = false) {
+  const previous = drafts.value, buffers = modeDrafts.value
   workspace.value = data
   modeDrafts.value = {}
   const saved = Object.fromEntries((data.content?.items || []).map(row => [row.itemKey, row]))
   drafts.value = Object.fromEntries(rows.value.map(row => [row.itemKey, priceDraft(saved[row.itemKey])]))
   if (!rows.value.some(row => row.itemKey === selectedKey.value)) selectedKey.value = rows.value.find(row => ['MISSING', 'REVISION'].includes(row.status))?.itemKey || rows.value[0]?.itemKey || ''
   original.value = signature.value
-  emit('dirty', false)
+  if (keepDrafts) {
+    for (const row of rows.value) if (previous[row.itemKey]) {
+      drafts.value[row.itemKey] = previous[row.itemKey]
+      if (buffers[row.itemKey]) modeDrafts.value[row.itemKey] = buffers[row.itemKey]
+    }
+  }
+  emit('dirty', signature.value !== original.value)
 }
 watch(() => [props.productId, props.versionId, props.previewData], async ([id, , preview]) => {
   const current = ++generation
+  searchGeneration++
   loading.value = true
   workspace.value = null; referenceOpen.value = false; references.value = []; searching.value = false
   try {
@@ -135,15 +148,15 @@ function changeMode(mode) {
 }
 async function search() {
   if (!keyword.value.trim()) return ElMessage.warning('请输入料号或型号')
-  const current = generation
+  const current = ++searchGeneration
   searching.value = true; references.value = []
-  try { const data = await fetchTechnicalDataPriceReferences(props.productId, searchBy.value, keyword.value.trim()); if (!disposed && generation === current) references.value = data }
-  catch (error) { if (!disposed && generation === current) showErrorOnce(error, '参考公式查询失败') }
-  finally { if (!disposed && generation === current) searching.value = false }
+  try { const data = await fetchTechnicalDataPriceReferences(props.productId, searchBy.value, keyword.value.trim()); if (!disposed && searchGeneration === current) references.value = data }
+  catch (error) { if (!disposed && searchGeneration === current) showErrorOnce(error, '参考公式查询失败') }
+  finally { if (!disposed && searchGeneration === current) searching.value = false }
 }
 function choose(reference) {
   if (!itemEditable.value) return
-  drafts.value[selectedKey.value] = priceDraft({ entryMode: 'REFERENCE', formula: reference.formula, parameters: reference.parameters, reference })
+  drafts.value[selectedKey.value] = priceDraft({ entryMode: 'REFERENCE', formula: reference.formula, parameters: reference.parameters, reference, notes: draft.value.notes })
   referenceOpen.value = false
 }
 async function save(next) {
@@ -162,14 +175,25 @@ async function save(next) {
 async function recheck() {
   if (!canEdit.value) return
   saving.value = true
-  try { restore(await recheckTechnicalDataPrice(props.productId)) }
-  catch (error) { showErrorOnce(error, '补录价格检查失败') }
-  finally { saving.value = false }
+  const current = generation
+  try { const data = await recheckTechnicalDataPrice(props.productId); if (!disposed && generation === current) restore(data, true) }
+  catch (error) { if (!disposed && generation === current) showErrorOnce(error, '补录价格检查失败') }
+  finally { if (!disposed && generation === current) saving.value = false }
 }
-onBeforeUnmount(() => { disposed = true; generation++ })
+async function refresh() {
+  if (props.previewData) return
+  const current = ++generation
+  loading.value = true
+  try {
+    const data = await fetchTechnicalDataPrice(props.productId, props.versionId)
+    if (!disposed && generation === current) restore(data, true)
+  } catch (error) { if (!disposed && generation === current) showErrorOnce(error, '价格资料刷新失败，已填内容保留') }
+  finally { if (!disposed && generation === current) loading.value = false }
+}
+onBeforeUnmount(() => { disposed = true; generation++; searchGeneration++ })
 
 // The workbench owns the shared footer; validation and saving stay in this form.
-defineExpose({ save, canSave: computed(() => canEdit.value && !busy.value) })
+defineExpose({ refresh, getPreviewInputs: () => ({ prices: pricePayload(drafts.value, rows.value, workspace.value.expectedVersion, workspace.value.requirements.fingerprint) }), save, canSave: computed(() => canEdit.value && !busy.value) })
 </script>
 
 <style scoped>

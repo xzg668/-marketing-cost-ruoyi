@@ -58,17 +58,40 @@ const formDeclarations = babelParse(formSource, { sourceType: 'module' }).progra
 function formHarness(props, response) {
   const calls = [], state = vueRef(null), draft = reactive({})
   const deps = { props, state, draft, computed, loading: vueRef(false), saving: vueRef(false), error: vueRef(''),
-    options: reactive({}), lookupErrors: reactive({}), emit: () => {}, ElMessage: { success: () => {} },
+    options: reactive({}), lookupErrors: reactive({}), rawMaterialCodes: reactive({}), emit: () => {}, ElMessage: { success: () => {} },
     fetchQuoteTechnicalDataManufacturing: async (...args) => { calls.push(['quote', ...args]); return response },
     fetchTechnicalDataManufacturing: async (...args) => { calls.push(['product', ...args]); return response },
     saveTechnicalDataManufacturing: async (...args) => { calls.push(['save', ...args]); return { ...response, issues: [] } } }
   const body = formDeclarations.filter(node =>
-    node.type === 'FunctionDeclaration' && ['install', 'load', 'save', 'displayValue', 'netWeightGrams'].includes(node.id.name)
+    node.type === 'FunctionDeclaration' && ['install', 'load', 'currentInput', 'save', 'displayValue', 'netWeightGrams', 'changed', 'rawMaterialChanged', 'clear'].includes(node.id.name)
     || node.type === 'VariableDeclaration' && ['canEdit', 'editableRows'].includes(node.declarations[0].id.name)
   ).map(node => formSource.slice(node.start, node.end)).join('\n')
-  const methods = new Function(...Object.keys(deps), `${body}; return { load, save, canEdit, editableRows, displayValue, netWeightGrams }`)(...Object.values(deps))
+  const methods = new Function(...Object.keys(deps), `${body}; return { load, save, canEdit, editableRows, displayValue, netWeightGrams, rawMaterialChanged, clear }`)(...Object.values(deps))
   return { ...methods, calls, state, draft }
 }
+
+test('changing one raw material clears its previous weights and length without touching sibling inputs', async () => {
+  const h = formHarness({ productId: 1, editable: true }, { editable: true, source: { nodes: [
+    { sourceNodeId: 10, state: 'MISSING_RAW' }, { sourceNodeId: 11, state: 'MISSING_RAW' },
+  ] }, saved: { items: [
+    { parentSourceNodeId: 10, rawMaterialNo: 'A', netLengthMm: 20, grossWeightKg: 0.1 },
+    { parentSourceNodeId: 11, rawMaterialNo: 'A', netLengthMm: 30, grossWeightKg: 0.2 },
+  ] } })
+  await h.load();const sibling = structuredClone({ ...h.draft[11] })
+  h.draft[10].rawMaterialNo = 'B';h.rawMaterialChanged({ sourceNodeId: 10 })
+  assert.deepEqual({ ...h.draft[10] }, { rawMaterialNo: 'B', netLengthMm: '', grossWeightKg: '' })
+  assert.deepEqual({ ...h.draft[11] }, sibling)
+})
+test('normalizing the same material and entering the first code retain deliberate input; clear still resets the whole row', async () => {
+  const h = formHarness({ productId: 1, editable: true }, { editable: true, source: { nodes: [
+    { sourceNodeId: 10, state: 'MISSING_RAW' }, { sourceNodeId: 11, state: 'MISSING_RAW' },
+  ] }, saved: { items: [{ parentSourceNodeId: 10, rawMaterialNo: 'A', netLengthMm: 20, grossWeightKg: 0.1 }] } })
+  await h.load();h.draft[10].rawMaterialNo = ' a ';h.rawMaterialChanged({ sourceNodeId: 10 })
+  assert.equal(h.draft[10].grossWeightKg, 0.1);assert.equal(h.draft[10].netLengthMm, 20)
+  Object.assign(h.draft[11], { rawMaterialNo: 'B', netLengthMm: 30, grossWeightKg: 0.2 });h.rawMaterialChanged({ sourceNodeId: 11 })
+  assert.equal(h.draft[11].grossWeightKg, 0.2);h.clear({ sourceNodeId: 11 })
+  assert.deepEqual({ ...h.draft[11] }, { rawMaterialNo: '', netLengthMm: '', grossWeightKg: '' })
+})
 
 test('saving one expanded node preserves the saved quantities and materials of its siblings', async () => {
   const response = { editable: true, expectedVersion: 7, historical: false,

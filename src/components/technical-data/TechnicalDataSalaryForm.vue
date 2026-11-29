@@ -82,7 +82,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { fetchTechnicalDataSalary, fetchTechnicalDataSalaryReferences, saveTechnicalDataSalary, previewTechnicalDataSalaryUpload, downloadTechnicalDataSalary,
+import { discardTemporaryTechnicalAttachment, fetchTechnicalDataSalary, fetchTechnicalDataSalaryReferences, saveTechnicalDataSalary, previewTechnicalDataSalaryUpload, downloadTechnicalDataSalary,
   fetchTechnicalDataSalaryPdf, uploadTechnicalDataSalaryPdf, downloadTechnicalDataSalaryPdf } from '../../api/technicalDataTasks'
 import { salaryAmountText, salaryReferencePayload, salaryUploadPayload, salaryTotal } from '../../utils/technicalDataSalary'
 import { showErrorOnce } from '../../utils/errorHandler'
@@ -152,7 +152,12 @@ async function upload(event) {
     const parsed = await previewTechnicalDataSalaryUpload(props.productId, file)
     if (request !== generation) return
     uploadIssues.value = parsed.issues
-    if (!parsed.issues.length) form.value.upload = parsed
+    if (!parsed.issues.length) {
+      const previous = form.value.upload?.fileSha256
+      form.value.upload = parsed
+      if (previous && previous !== parsed.fileSha256 && previous !== savedFile.value?.fileSha256)
+        void discardTemporaryTechnicalAttachment(props.productId, previous).catch(() => {})
+    }
   } catch (error) {
     if (request === generation) { uploadIssues.value = [{ message: error.message || '工时表上传失败' }]; showErrorOnce(error, '工时表上传失败，原选择已保留') }
   } finally { uploading.value = false; event.target.value = '' }
@@ -212,7 +217,7 @@ async function save(next) {
 }
 
 // The workbench owns the shared footer; validation and saving stay in this form.
-defineExpose({ save, canSave: computed(() => canEdit.value && complete.value && !busy.value) })
+defineExpose({ getPreviewInputs: () => ({ salary: mode.value === 'UPLOAD' ? salaryUploadPayload(form.value.upload, selected.value, workspace.value.expectedVersion) : salaryReferencePayload(selected.value, workspace.value.expectedVersion) }), save, canSave: computed(() => canEdit.value && complete.value && !busy.value) })
 </script>
 
 <style scoped>

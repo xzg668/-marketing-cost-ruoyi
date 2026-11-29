@@ -4,6 +4,10 @@ import { technicalProfilePayload } from '../utils/technicalDataPlateMaterial'
 
 const id = (value) => encodeURIComponent(String(value))
 
+// Failed best-effort cleanup leaves the upload subject to server expiry; it must not change save feedback.
+export const discardTemporaryTechnicalAttachment = (productId, sha256) =>
+  request(`/api/v2/technical-data/products/${id(productId)}/temporary-attachments/${id(sha256)}`, { method: 'DELETE', suppressErrorToast: true })
+
 export const fetchQuoteBomPreviewSource = (itemId, accountingMonth) =>
   request(`/api/v2/technical-data/quote-items/${id(itemId)}/bom-preview/source`, { params: { accountingMonth }, suppressErrorToast: true })
 
@@ -57,6 +61,9 @@ export const publishTechnicalDataTasks = ({ requestId, oaFormItemIds, accounting
     body: { requestId, oaFormItemIds, accountingMonth, assigneeUserId, moduleAssignees, checkFingerprints, dueAt },
     suppressErrorToast: true,
   })
+
+export const previewTechnicalData = (itemId, body) =>
+  request(`/api/v2/technical-data/quote-items/${id(itemId)}/preview`, { method: 'POST', body, suppressErrorToast: true })
 
 export const checkTechnicalDataSources = (itemId, accountingMonth) =>
   request(`/api/v2/technical-data/quote-items/${id(itemId)}/check`, {
@@ -162,8 +169,8 @@ export const fetchTechnicalDataPackageReferences = (productId, keyword = '') =>
     suppressErrorToast: true,
   })
 
-export const fetchTechnicalDataPackageChildren = (productId, keyword) =>
-  request(`/api/v2/technical-data/products/${id(productId)}/package/children`, {
+export const fetchTechnicalDataPackageMaterials = (productId, keyword) =>
+  request(`/api/v2/technical-data/products/${id(productId)}/package/materials`, {
     params: { keyword },
     suppressErrorToast: true,
   })

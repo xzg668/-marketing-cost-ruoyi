@@ -1,5 +1,6 @@
 <template>
   <div v-loading="loading" class="drawing-form">
+    <el-alert v-if="loadError" :title="loadError" type="warning" :closable="false"><el-button link type="primary" :disabled="loading || busy" @click="load(true)">重新读取图库明细</el-button></el-alert>
     <template v-if="state">
       <div class="drawing-status" aria-label="图库处理状态">
         <el-tag :type="state.acquired ? 'success' : 'warning'">{{ state.acquired ? '明细已取得' : '明细待检查' }}</el-tag>
@@ -48,7 +49,7 @@ import { useRouter } from 'vue-router'
 import { fetchTechnicalDataDrawing, recheckTechnicalDataDrawing } from '../../api/technicalDataTasks'
 import { showErrorOnce } from '../../utils/errorHandler'
 
-const props = defineProps({ productId: { type: Number, required: true }, editable: Boolean, versionId: Number, oaNo: String, integrated: Boolean, expandedNodeId: [String, Number] })
+const props = defineProps({ productId: { type: Number, required: true }, editable: Boolean, versionId: Number, oaNo: String, integrated: Boolean, expandedNodeId: [String, Number], sourceRevision: String })
 const emit = defineEmits(['dirty', 'busy', 'saved', 'loaded'])
 const router = useRouter()
 const loading = ref(false)
@@ -56,7 +57,9 @@ const busy = ref(false)
 const state = ref(null)
 const maintained = ref(false)
 const drawingNo = ref('')
+const loadError = ref('')
 let generation = 0
+let lastSourceRevision = ''
 const canEdit = computed(() => props.editable && state.value?.editable)
 const drawingOptions = computed(() => [...new Map((state.value?.drawingOptions || []).map(option => [option.drawingNo, option])).values()])
 const rows = computed(() => {
@@ -66,18 +69,20 @@ const rows = computed(() => {
 })
 const expandedKeys = computed(() => rows.value.filter(row => props.expandedNodeId != null && String(row.sourceNodeId) === String(props.expandedNodeId)).map(row => row.itemKey))
 function changed() { emit('dirty', maintained.value || Boolean(drawingNo.value && drawingOptions.value.length > 1)) }
-async function load() {
+async function load(preserveSelection = false) {
   const request = ++generation
   loading.value = true
   try {
     const result = await fetchTechnicalDataDrawing(props.productId, props.versionId)
     if (request !== generation) return
     state.value = result
+    loadError.value = ''
     emit('loaded', result)
+    if (preserveSelection) return
     const selected = result.drawing?.evidence?.drawingNo
     drawingNo.value = drawingOptions.value.some(option => option.drawingNo === selected) ? selected
       : drawingOptions.value.length === 1 ? drawingOptions.value[0].drawingNo : ''
-  } catch (error) { if (request === generation) showErrorOnce(error, '图库资料读取失败') }
+  } catch (error) { if (request === generation) { loadError.value = '图库明细读取失败，已显示内容及当前填写已保留，请重试'; showErrorOnce(error, '图库资料读取失败') } }
   finally { if (request === generation) loading.value = false }
 }
 async function recheck(next = false) {
@@ -100,7 +105,12 @@ function resolveMaterials() {
   router.push({ name: 'electronic-drawing-material-resolution', params: { oaNo: props.oaNo, itemId: state.value.workflowId, taskId: state.value.workflowId },
     query: { accountingMonth: state.value.accountingMonth } })
 }
-watch(() => [props.productId, props.versionId], () => { state.value = null; maintained.value = false; drawingNo.value = ''; load() }, { immediate: true })
+watch(() => [props.productId, props.versionId], () => { state.value = null; maintained.value = false; drawingNo.value = ''; lastSourceRevision = ''; loadError.value = ''; load() }, { immediate: true })
+watch(() => [props.sourceRevision, busy.value, Boolean(state.value)], ([revision, saving, loaded]) => {
+  if (!revision || saving || !loaded || props.versionId || revision === lastSourceRevision) return
+  lastSourceRevision = revision
+  void load(true)
+})
 onBeforeUnmount(() => { generation++ })
 defineExpose({ refresh: load, save: recheck, canSave: computed(() => canEdit.value && !loading.value && !busy.value && maintained.value && Boolean(drawingNo.value)) })
 </script>

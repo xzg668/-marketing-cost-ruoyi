@@ -2,7 +2,7 @@
   <section class="manufacturing-form" v-loading="loading">
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
     <template v-if="state">
-      <p>{{ canEdit ? '每个缺失的制造件补一种原材料。' : '以下为制造件原材料明细，尚未补录的内容显示为“尚未填写”。' }}净长按单件填写，单位 mm；毛重按单件填写，单位 kg。</p>
+      <p>{{ canEdit ? '每个缺失的制造件补一种原材料。更换原材料后，请重新填写净长和毛重。' : '以下为制造件原材料明细，尚未补录的内容显示为“尚未填写”。' }}净长按单件填写，单位 mm；毛重按单件填写，单位 kg。</p>
       <el-alert v-if="state.source?.unavailableReason" :title="state.source.unavailableReason" type="warning" :closable="false" show-icon />
       <p v-if="state.historical" class="note">以下为本次提交时保存的原材料及图库重量，当前来源变化不会覆盖这些内容。</p>
       <div v-if="inherited.length" class="source-status">
@@ -20,7 +20,7 @@
         <el-table-column prop="quantityPerParent" label="BOM 用量" width="100" />
         <el-table-column label="原材料料号" min-width="190">
           <template #default="{ row }">
-            <el-input v-if="canEdit && !draft[row.sourceNodeId]?.reuseReference" v-model="draft[row.sourceNodeId].rawMaterialNo" :aria-label="`${row.name}原材料料号`" placeholder="填写采购原材料料号" @input="changed" @change="lookup(row)" />
+            <el-input v-if="canEdit && !draft[row.sourceNodeId]?.reuseReference" v-model="draft[row.sourceNodeId].rawMaterialNo" :aria-label="`${row.name}原材料料号`" placeholder="填写采购原材料料号" @input="rawMaterialChanged(row)" @change="lookup(row)" />
             <span v-else>{{ draft[row.sourceNodeId]?.rawMaterialNo || '尚未填写' }}</span>
             <p v-if="options[row.sourceNodeId]" class="note">{{ options[row.sourceNodeId].name }}<br>图号：{{ options[row.sourceNodeId].drawingNo || '档案未提供' }}<br>{{ options[row.sourceNodeId].specification }} · {{ options[row.sourceNodeId].unit }}</p>
             <p v-if="draft[row.sourceNodeId]?.reuseReference" class="note">引用 {{ draft[row.sourceNodeId].sourceProductCode }} 已填资料，无需重复填写；保存后用于本产品。</p>
@@ -82,6 +82,7 @@ const error = ref('')
 const draft = reactive({})
 const options = reactive({})
 const lookupErrors = reactive({})
+const rawMaterialCodes = reactive({})
 const canEdit = computed(() => !props.quoteItemId && props.editable && state.value?.editable && !state.value?.historical)
 const inherited = computed(() => manufacturingNodeRows((state.value?.source?.nodes || []).filter(row => ['U9_READY', 'DRAWING_READY'].includes(row.state)), props.sourceNodeId))
 const waiting = computed(() => manufacturingNodeRows((state.value?.source?.nodes || []).filter(row => ['WAIT_FINANCE', 'ERROR'].includes(row.state)), props.sourceNodeId))
@@ -100,11 +101,13 @@ function install(value) {
   Object.keys(draft).forEach(key => delete draft[key])
   Object.keys(options).forEach(key => delete options[key])
   Object.keys(lookupErrors).forEach(key => delete lookupErrors[key])
+  Object.keys(rawMaterialCodes).forEach(key => delete rawMaterialCodes[key])
   const saved = new Map((value.saved?.items || []).map(row => [String(row.parentSourceNodeId), row]))
   const reused = new Map((value.reusedItems || []).map(row => [String(row.parentSourceNodeId), row]))
   for (const row of editableRows.value) {
     const reference = reused.get(String(row.sourceNodeId))
     const previous = saved.get(String(row.sourceNodeId)) || reference
+    rawMaterialCodes[row.sourceNodeId] = String(previous?.rawMaterialNo || '').trim().toUpperCase()
     draft[row.sourceNodeId] = { rawMaterialNo: previous?.rawMaterialNo || '',
       netLengthMm: previous?.netLengthMm ?? '', grossWeightKg: previous?.grossWeightKg ?? '',
       ...(reference ? { reuseReference: reference.sourceReference, sourceProductCode: reference.sourceProductCode } : {}) }
@@ -113,6 +116,17 @@ function install(value) {
   }
 }
 function changed() { emit('dirty', true) }
+function rawMaterialChanged(row) {
+  const key = row.sourceNodeId, value = draft[key]
+  const code = String(value.rawMaterialNo || '').trim().toUpperCase()
+  if (code !== rawMaterialCodes[key]) {
+    if (rawMaterialCodes[key]) { value.netLengthMm = ''; value.grossWeightKg = '' }
+    rawMaterialCodes[key] = code
+    delete options[key]
+    delete lookupErrors[key]
+  }
+  changed()
+}
 function displayValue(value) { return value == null || value === '' ? '尚未填写' : value }
 function netWeightGrams(row) {
   if (row.sourceNetWeight == null || row.sourceNetWeight === '') return '未提供'
@@ -125,6 +139,7 @@ function netWeightGrams(row) {
 }
 function clear(row) {
   draft[row.sourceNodeId] = { rawMaterialNo: '', netLengthMm: '', grossWeightKg: '' }
+  rawMaterialCodes[row.sourceNodeId] = ''
   delete options[row.sourceNodeId]
   delete lookupErrors[row.sourceNodeId]
   changed()
@@ -151,8 +166,7 @@ async function lookup(row) {
     if (draft[row.sourceNodeId]?.rawMaterialNo.trim() === code) lookupErrors[row.sourceNodeId] = exception?.message || '原材料料号查询失败'
   }
 }
-async function save(next) {
-  if (!canEdit.value) return
+function currentInput() {
   const items = editableRows.value.filter(row => {
     const value = draft[row.sourceNodeId]
     return value.rawMaterialNo || value.netLengthMm !== '' || value.grossWeightKg !== ''
@@ -160,14 +174,17 @@ async function save(next) {
     const { rawMaterialNo, netLengthMm, grossWeightKg, reuseReference } = draft[row.sourceNodeId]
     return { parentSourceNodeId: Number(row.sourceNodeId), rawMaterialNo, netLengthMm, grossWeightKg, reuseReference }
   })
+  return { expectedVersion: state.value.expectedVersion, sourceVersionId: state.value.source.sourceVersionId,
+    sourceFingerprint: state.value.source.fingerprint, items }
+}
+async function save(next) {
+  if (!canEdit.value) return
+  const body = currentInput()
   saving.value = true
   emit('busy', true)
   error.value = ''
   try {
-    const result = await saveTechnicalDataManufacturing(props.productId, {
-      expectedVersion: state.value.expectedVersion, sourceVersionId: state.value.source.sourceVersionId,
-      sourceFingerprint: state.value.source.fingerprint, items,
-    })
+    const result = await saveTechnicalDataManufacturing(props.productId, body)
     install(result)
     emit('dirty', false)
     ElMessage.success(result.issues.length ? '已保存已填资料，请继续处理剩余问题' : '制造件原材料关系已保存')
@@ -178,7 +195,7 @@ async function save(next) {
 onMounted(load)
 
 // The workbench owns the shared footer; validation and saving stay in this form.
-defineExpose({ save, canSave: computed(() => canEdit.value && !loading.value && !saving.value && Boolean(state.value?.source?.sourceVersionId)) })
+defineExpose({ getPreviewInputs: () => ({ manufacturing: currentInput() }), save, canSave: computed(() => canEdit.value && !loading.value && !saving.value && Boolean(state.value?.source?.sourceVersionId)) })
 </script>
 
 <style scoped>

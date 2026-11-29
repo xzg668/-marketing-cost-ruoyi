@@ -116,21 +116,35 @@ workbookDefinitions.settlement.customizeTemplate = (book, XLSX) => {
   formula(sheet, 'I5', 'L5', settlementLinkedPrice)
 }
 workbookDefinitions.linked.customizeTemplate = (book, XLSX) => {
-  const blankWeight = 100, netWeight = 80, processFee = 2, agentFee = 0
-  const copperPrice = 100, scrapPrice = 60
+  const copperPrice = 100, brassPrice = 60, brassScrapPrice = 52
   const factors = XLSX.utils.aoa_to_sheet([
-    ['序号','价表影响因素名称','简称','取价来源','价格','单位'],
-    [1,'电解铜','Cu','平均价',copperPrice,'元/公斤'],[2,'美国柜装黄铜','Brass','平均价',scrapPrice,'元/公斤'],
+    ['序号', '价表影响因素名称', '简称', '取价来源', '价格', '单位', '示例引用位置'],
+    [1, '电解铜', 'Cu', '平均价', copperPrice, '元/公斤', 'ImportData!O2'],
+    [2, '美国柜装黄铜', '美国柜装黄铜', '平均价', brassPrice, '元/公斤', 'ImportData!O2、O3'],
+    [3, 'H65黄铜边料', 'H65黄铜边料', '平均价', brassScrapPrice, '元/公斤', 'ImportData!O3'],
   ])
-  factors['!cols'] = [{wch:10},{wch:26},{wch:16},{wch:16},{wch:20},{wch:12}]
+  factors['!cols'] = [10, 26, 18, 14, 14, 14, 25].map(wch => ({ wch }))
   XLSX.utils.book_append_sheet(book, factors, '影响因素10')
+
   const items = book.Sheets.ImportData
-  XLSX.utils.sheet_add_aoa(items, [[blankWeight, netWeight, processFee, agentFee]], { origin: 'K2' })
-  items.A2 = { t: 's', v: '210', z: '@' }
-  items.P2 = { t: 's', v: '否', z: '@' }
-  items.S2 = { t: 's', v: '联动', z: '@' }
-  formula(items, 'O2', "((K2*'影响因素10'!$E$2-(K2-L2)*'影响因素10'!$E$3)/1000+M2+N2)/1.13")
-  items.O2.v = ((blankWeight * copperPrice - (blankWeight - netWeight) * scrapPrice) / 1000 + processFee + agentFee) / 1.13
+  const examples = [
+    { name: '示例1：铜件', note: '电解铜投料、按美国柜装黄铜价扣回收', weightsAndFees: [100, 80, 2, 0], material: 2, recovery: 3 },
+    { name: '示例2：黄铜件', note: '黄铜投料、按H65黄铜边料价扣回收', weightsAndFees: [120, 90, 1.5, 0.5], material: 3, recovery: 4 },
+  ]
+  items['!cols'] = [8, 10, 16, 14, 12, 18, 15, 14, 8, 37, 10, 10, 10, 10, 14, 12, 13, 13, 12].map(wch => ({ wch }))
+  examples.forEach(({ name, note, weightsAndFees, material, recovery }, index) => {
+    const row = index + 2
+    const [blankWeight, netWeight, processFee, agentFee] = weightsAndFees
+    XLSX.utils.sheet_add_aoa(items, [[
+      '210', '', '', '', '', name, '', '', '只', note, ...weightsAndFees, null, '否', '', '', '联动',
+    ]], { origin: `A${row}` })
+    for (const column of ['A', 'C', 'D', 'G']) items[`${column}${row}`].z = '@'
+    const materialPrice = factors[`E${material}`].v
+    const recoveryPrice = factors[`E${recovery}`].v
+    formula(items, `O${row}`,
+      `((K${row}*'影响因素10'!$E$${material}-(K${row}-L${row})*'影响因素10'!$E$${recovery})/1000+M${row}+N${row})/1.13`,
+      ((blankWeight * materialPrice - (blankWeight - netWeight) * recoveryPrice) / 1000 + processFee + agentFee) / 1.13)
+  })
 }
 
 for (const [kind, title, sheet] of [
@@ -259,16 +273,22 @@ workbookDefinitions.linked.templateColumns = columns([
   ['formulaExpr','联动公式','text','可填写公式说明，实际公式编辑在O列“单价”'],
   ['blankWeight','下料重','number','克'],['netWeight','净重','number','克'],
   ['processFee','加工费','number','元'],['agentFee','代理费','number','元'],
-  ['sourceTaxExcludedPrice','单价','number','在公式栏输入真实Excel公式，O2为可编辑范例'],
+  ['sourceTaxExcludedPrice','单价','number','在公式栏输入真实Excel公式，O2和O3为可编辑范例'],
   ['taxIncluded','是否含税','boolean','与单价格结果一致；范例已除以1.13，填否','否'],
   ['effectiveFrom','生效日期'],['effectiveTo','失效日期'],['orderType','订单类型','text','联动','联动'],
 ])
 workbookDefinitions.linked.templateNotes = [
-  '按原采购价导入格式填写 ImportData，保留工作表、表头和列顺序。第二行是公式范例，料号及供应商留空。',
-  '在O列“单价”的公式栏直接修改公式。可引用本行K至N列及“影响因素10”的价格格。示例中的$E$2、$E$3为固定引用，向下复制时行情位置保持。',
-  '替换范例用量、费用和因素参考价，按原稿口径填写实际值。不适用的费用填0，公式税口径与P列“是否含税”一致。',
-  '在Excel中完成计算并保存整份工作簿，再通过“导入联动原稿”预检。财务有效价按现有基价规则生成。',
+  ['浅黄表头', '填齐浅黄色表头对应的字段。供应商名称（C列）和代码（D列）至少填一项。'],
+  ['1. 核对因素', '在“影响因素10”按月度基价核对简称、取价来源和单位（Cu对应1#电解铜）。E列改为实际参考价，本例用含税元/公斤。'],
+  ['2. 填写主表', '在“ImportData”填写实际料号和供应商。把示例品名、单位、重量和费用改成实际值。不使用的示例行可删除。'],
+  ['3. 核对公式', '点击O2或O3看公式栏。铜件引用因素表E2、E3，黄铜件引用E3、E4。$锁定因素价格格，向下复制时重量和费用随本行变化。'],
+  ['4. 核对税价', '重量填克，费用填元，无费用填0。示例公式除以1.13得到未税价，所以P列填“否”。实际公式和P列税口径要一致。'],
+  ['5. 预检导入', '保留工作表、表头及顺序。在Excel重新计算并保存整份工作簿，再到“导入联动原稿”预检。系统按已发布的月度基价生成有效价。'],
 ]
+workbookDefinitions.linked.templateRequiredHeaders = {
+  ImportData: ['A1', 'C1', 'D1', 'G1', 'I1', 'O1', 'P1'],
+  影响因素10: ['C1', 'D1', 'E1', 'F1'],
+}
 workbookDefinitions.linked.columns = workbookDefinitions.linked.columns.filter(column => column.field !== 'scrapWeight').map(column =>
   column.field === 'priceOrgCode' ? { ...column, field: 'orgCode' } : column)
 for (const kind of ['linked','range']) workbookDefinitions[kind].columns.push(...columns([

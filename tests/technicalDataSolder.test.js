@@ -18,6 +18,8 @@ test('草稿空用量与零不同，克制小用量转换后不会被截成零',
   assert.equal(solderQuantityText(1e-11), '0.00000000001')
   const row = solderRow(sourceRow); row.quantityPerProduct = ''
   assert.equal(solderPayload('REFERENCE', { reference, items: [row] }, 0).items[0].quantityPerProduct, null)
+  row.quantityPerProduct = '0.00000000001'
+  assert.equal(solderPayload('REFERENCE', { reference, items: [row] }, 0).items[0].quantityPerProduct, '0.00000000001')
   for (const quantity of ['0', '-1', '1e-4', '0.000000000001', '1000000000000']) {
     row.quantityPerProduct = quantity
     assert.throws(() => solderPayload('REFERENCE', { reference, items: [row] }, 0), /用量须大于/)

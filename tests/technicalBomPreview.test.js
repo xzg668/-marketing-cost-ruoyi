@@ -64,8 +64,8 @@ const renderer = Vue.createRenderer({ createComment: () => ({}), insert() {}, re
 function mount(props, responses = {}) {
   const calls = []
   const deps = { ...Vue, technicalBomQuantity, ElMessage: { success() {} }, ElMessageBox: { confirm: async () => {} } }
-  for (const name of ['searchTechnicalBomReferences', 'fetchTechnicalBomReference', 'checkTechnicalBomReference', 'searchTechnicalBomReplacements', 'searchQuoteBomPreviewReplacements', 'searchQuoteBomPreviewReferences', 'fetchQuoteBomPreviewReference', 'checkQuoteBomPreviewReference', 'uploadQuoteBomPreview', 'downloadQuoteBomPreviewTemplate', 'previewTechnicalBomUpload', 'saveTechnicalBom', 'downloadTechnicalBom']) {
-    deps[name] = async (...args) => { calls.push({ name, args }); return responses[name] ?? { ...props.state, rowVersion: 2 } }
+  for (const name of ['discardTemporaryTechnicalAttachment', 'searchTechnicalBomReferences', 'fetchTechnicalBomReference', 'checkTechnicalBomReference', 'searchTechnicalBomReplacements', 'searchQuoteBomPreviewReplacements', 'searchQuoteBomPreviewReferences', 'fetchQuoteBomPreviewReference', 'checkQuoteBomPreviewReference', 'uploadQuoteBomPreview', 'downloadQuoteBomPreviewTemplate', 'previewTechnicalBomUpload', 'saveTechnicalBom', 'downloadTechnicalBom']) {
+    deps[name] = async (...args) => { calls.push({ name, args }); return typeof responses[name] === 'function' ? responses[name](...args) : responses[name] ?? { ...props.state, rowVersion: 2 } }
   }
   const component = new Function(...Object.keys(deps), script)(...Object.values(deps))
   component.render = () => null
@@ -207,5 +207,53 @@ test('exact model replacement refreshes the affected branch and saves its edited
     assert.equal(await h.state.save(), true)
     assert.deepEqual(h.calls[2].args[1].quantities, { 1: '2', '1.1': '5' })
     assert.deepEqual(h.calls[2].args[1].replacements, { 1: 'NEW' })
+  } finally { h.app.unmount() }
+})
+
+
+test('failed replacement upload preserves the current BOM and does not discard its file', async () => {
+  const hash = 'a'.repeat(64)
+  const h = mount({ productId: 34, allowed: true, state: { editable: true, rowVersion: 1, target } }, {
+    previewTechnicalBomUpload: { rows: [], issues: [{ message: '第2行无效' }] },
+  })
+  try {
+    h.state.mode = 'UPLOAD'; h.state.file = { sha256: hash }; h.state.rows = [{ hierarchy: '1', quantity: '3' }]
+    await h.state.upload({ raw: 'invalid-file' })
+    assert.equal(h.state.file.sha256, hash)
+    assert.equal(h.state.rows[0].quantity, '3')
+    assert.equal(h.state.canSave, false)
+    assert.equal(h.calls.some(call => call.name === 'discardTemporaryTechnicalAttachment'), false)
+  } finally { h.app.unmount() }
+})
+test('successful replacement cleans only the old temporary file and explicit cancellation keeps saved attachments', async () => {
+  const old = 'a'.repeat(64), next = 'b'.repeat(64)
+  const h = mount({ productId: 34, allowed: true, state: { editable: true, rowVersion: 1, target } }, {
+    previewTechnicalBomUpload: { product: target, rows: [{ hierarchy: '1', quantity: '4' }], upload: { sha256: next }, issues: [] },
+  })
+  try {
+    h.state.mode = 'UPLOAD'; h.state.file = { sha256: old }; h.state.rows = [{ hierarchy: '1', quantity: '3' }]
+    await h.state.upload({ raw: 'valid-file' })
+    assert.equal(h.state.file.sha256, next)
+    assert.deepEqual(h.calls.filter(call => call.name === 'discardTemporaryTechnicalAttachment').map(call => call.args), [[34, old]])
+    await h.state.choose('REFERENCE')
+    assert.deepEqual(h.calls.at(-1), { name: 'discardTemporaryTechnicalAttachment', args: [34, next] })
+  } finally { h.app.unmount() }
+  const saved = mount({ productId: 34, allowed: true, state: { editable: true, rowVersion: 1, target,
+    bom: { entryMode: 'UPLOAD', upload: { sha256: old }, nodes: [{ input: { hierarchy: '1', quantity: '2' } }] } } })
+  try { await saved.state.choose('REFERENCE'); assert.deepEqual(saved.calls, []) }
+  finally { saved.app.unmount() }
+})
+test('save network failure retains the complete editable input for an explicit retry', async () => {
+  let attempts = 0
+  const h = mount({ productId: 34, allowed: true, state: { editable: true, rowVersion: 7, target } }, {
+    saveTechnicalBom: () => { if (++attempts === 1) throw new Error('网络中断'); return { rowVersion: 8 } },
+  })
+  try {
+    h.state.mode = 'UPLOAD'; h.state.file = { sha256: 'c'.repeat(64) }; h.state.rows = [{ hierarchy: '1', quantity: '8' }]
+    assert.equal(await h.state.save(), false)
+    assert.equal(h.state.saved, false); assert.equal(h.state.rows[0].quantity, '8'); assert.equal(h.state.canSave, true)
+    assert.match(h.state.error, /网络中断/)
+    assert.equal(await h.state.save(), true)
+    assert.deepEqual(h.calls[0].args, h.calls[1].args)
   } finally { h.app.unmount() }
 })
