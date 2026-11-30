@@ -471,6 +471,8 @@
           </div>
 
           <div v-else-if="isPriceTypeTab(tab.code)" class="price-type-tab" v-loading="priceTypeLoading">
+            <el-alert v-if="canReviewConfirmedFees && flatPriceTypeRows.length" :closable="false" type="info"
+              title="可查看本批委外加工费的确认状态，财务确认后请重新核算。" />
             <div class="status-strip">
               <div class="metric">
                 <span>BOM 行数</span>
@@ -546,7 +548,7 @@
                 <template #default="{ row }">{{ row.materialName || '-' }}</template>
               </el-table-column>
               <el-table-column label="对象类型" width="130">
-                <template #default="{ row }">{{ priceTypeObjectLabel(row.objectType) }}</template>
+                <template #default="{ row }">{{ row.outsourceProcessingFee ? '委外加工费' : priceTypeObjectLabel(row.objectType) }}</template>
               </el-table-column>
               <el-table-column prop="quantity" label="数量" width="110" align="right" />
               <el-table-column label="首选候选类型" width="150">
@@ -558,6 +560,21 @@
               </el-table-column>
               <el-table-column label="候选来源" width="150" show-overflow-tooltip>
                 <template #default="{ row }">{{ priceTypeSourceLabel(row) }}</template>
+              </el-table-column>
+              <el-table-column v-if="flatPriceTypeRows.some(row => row.outsourceProcessingFee)" label="委外加工费取价" min-width="285">
+                <template #default="{ row }">
+                  <div v-if="row.outsourceProcessingFee">
+                    <div v-if="row.processingFeeUnitPrice != null">{{ canReviewConfirmedFees ? '当前候选' : '本次' }} {{ row.priceType }} {{ row.processingFeeUnitPrice }} 元/{{ row.processingFeeUnit }}</div>
+                    <div v-for="option in row.processingFeeReview?.options || []" :key="`${option.type}:${option.taxBasis}`" :title="[option.supplierName, option.approval].filter(Boolean).join(' · ')">
+                      {{ processingFeeSourceLabel(option.type) }} {{ option.unitPrice }} 元/{{ option.unit }}（{{ option.taxBasis === 'INCLUDED' ? '含税' : '未税' }}）
+                    </div>
+                    <div v-if="row.processingFeeReview?.confirmedType">已确认：{{ processingFeeSourceLabel(row.processingFeeReview.confirmedType) }}，跨月沿用</div>
+                    <el-tag v-if="row.processingFeeReview?.requiresConfirmation" type="warning" effect="plain">待财务确认，暂不能核算</el-tag>
+                    <div v-if="!row.processingFeeReview?.confirmedType && row.nestedOutsourceProcessingFee && hasProcessingFeePriceDifference(row)">多层委外，请核对候选价格是否仅含本工序加工费</div>
+                    <el-button v-if="canConfirmProcessingFee && row.materialCode && row.priceOrgCode && row.processingFeeReview" type="primary" link
+                      @click="processingFeeEdit = row">{{ row.processingFeeReview.confirmedType ? '修改加工费来源' : '确认加工费来源' }}</el-button>
+                  </div>
+                </template>
               </el-table-column>
               <el-table-column label="状态" width="120">
                 <template #default="{ row }">{{ priceTypeStatusLabel(row.typeStatus) }}</template>
@@ -595,7 +612,7 @@
                   :disabled="isBlockedTab(tab)"
                   @click="openPriceSource(sourceMaintenanceGaps[0])"
                 >
-                  去维护价格源
+                  {{ isProcessingFeeConfirmationGap(sourceMaintenanceGaps[0]) ? '前往取价来源' : '去维护价格源' }}
                 </el-button>
               </div>
             </div>
@@ -1257,6 +1274,8 @@
     />
 
     <BomNodeDetailDrawer v-model="bomNodeDrawerVisible" :node="selectedBomNode" />
+    <MaterialSpecialPricePanel v-if="processingFeeEdit" :processing-fee="processingFeeEdit"
+      @saved="loadPriceType()" @closed="processingFeeEdit = null" />
   </section>
 </template>
 
@@ -1279,6 +1298,7 @@ import BomNodeDetailDrawer from '../components/BomNodeDetailDrawer.vue'
 import BasePagination from '../components/BasePagination.vue'
 import CostRunTraceDrawer from '../components/CostRunTraceDrawer.vue'
 import JjbSheet from '../components/JjbSheet.vue'
+import MaterialSpecialPricePanel from '../components/MaterialSpecialPricePanel.vue'
 import { savedMoney } from '../utils/jjbSheet'
 import QuoteBomAlternativeDrawer from '../components/QuoteBomAlternativeDrawer.vue'
 import TableTopScrollbar from '../components/TableTopScrollbar.vue'
@@ -1326,6 +1346,7 @@ import {
   emptyQuoteEffectiveBom,
   normalizeQuoteEffectiveBom,
   workbenchCanLoadPriceType,
+  workbenchHasCurrentCostingBom,
   isEffectiveBomNotPreparedError,
 } from '../utils/quoteEffectiveBom'
 import { formatDateTime, statusLabel, statusTagType, currentCostingBlockLabel, boardPricingRows } from '../utils/quoteRequestWorkbench'
@@ -1408,6 +1429,9 @@ const alternativeHistories = ref({})
 const alternativeSummary = ref(emptyAlternativeSummary())
 const priceTypeLoading = ref(false)
 const priceType = ref(emptyPriceTypeResponse())
+const processingFeeEdit = ref(null)
+const canConfirmProcessingFee = computed(() => userStore.permissions.includes('*:*:*')
+  || userStore.permissions.includes('base:material-price-type:edit'))
 const priceTypeFilter = ref('ALL')
 const priceTypeKeyword = ref('')
 const pricePrepareLoading = ref(false)
@@ -1624,6 +1648,12 @@ const effectiveBomBlocked = computed(() => (
   || presentedEffectiveBom.value.state === 'ERROR'
 ))
 const pricingBomReadyForNextStep = computed(() => workbenchCanLoadPriceType(workbench.value))
+const canReviewConfirmedFees = computed(() => {
+  const workspace = workbench.value.costingWorkspace
+  return workspace?.workspaceStatus === 'STALE' && workspace.staleReasonCode === 'SOURCE_CHANGED'
+    && workbenchHasCurrentCostingBom(workbench.value)
+    && bomRows.value.some(row => row.settlementRowType === 'OUTSOURCED_PROCESS_FEE')
+})
 const effectiveAlternativeGroupKeys = computed(() => new Set(
   presentedEffectiveBom.value.alternativeSelections
     .map((selection) => String(selection?.alternativeGroupKey || '').trim())
@@ -2033,6 +2063,7 @@ async function refreshWorkbench() {
   classificationRevision.value++
   autoPriceSourceCheckedKey.value = ''
   await loadWorkbench({ resetTab: false, loadChildren: true })
+  if (isPriceTypeTab(activeTab.value) && canReviewConfirmedFees.value) await loadPriceType(false)
   if (!historyViewMode.value) await ensurePriceSourceChecked()
 }
 
@@ -2328,11 +2359,24 @@ function guidePriceTypeAfterBomBuild() {
 
 async function loadPriceType(showError = true) {
   if (!oaNo.value || !itemId.value) return
+  const confirmedFeesOnly = canReviewConfirmedFees.value
+  const { periodMonth, buildBatchId } = workbench.value
+  const no = oaNo.value, id = itemId.value
   priceTypeLoading.value = true
   try {
-    priceType.value = await fetchQuotePriceTypeRecognition(oaNo.value, itemId.value, {
-      periodMonth: workbench.value.periodMonth,
-    })
+    const response = await fetchQuotePriceTypeRecognition(no, id, { periodMonth })
+    if (no !== oaNo.value || id !== itemId.value || periodMonth !== workbench.value.periodMonth) return
+    if (!confirmedFeesOnly) {
+      priceType.value = response
+      return
+    }
+    if (!canReviewConfirmedFees.value || buildBatchId !== workbench.value.buildBatchId) return
+    // 待重算时仍可处理同批 BOM 中待确认的加工费。
+    const rows = response.bomBuildBatchId === buildBatchId
+      ? flattenRows(response.rows || []).filter(row => row.outsourceProcessingFee
+        && (row.processingFeeReview?.confirmedType || row.processingFeeReview?.requiresConfirmation))
+      : []
+    priceType.value = { summary: {}, rows: rows.map(row => ({ ...row, children: [] })) }
   } catch (error) {
     priceType.value = emptyPriceTypeResponse()
     if (showError) ElMessage.error(error?.message || '获取取价来源结果失败')
@@ -2758,6 +2802,10 @@ function openProductSupplement() {
 
 function openPriceSource(row) {
   if (row?.isGapContext) return
+  if (isProcessingFeeConfirmationGap(row)) {
+    activeTab.value = 'PRICE_TYPE_CONFIRMATION'
+    return
+  }
   if (row?.gapType === 'PRICE_SOURCE_ERROR') {
     ElMessage.info(row.message || '请先核实已有价格来源，再重新检查取价')
     return
@@ -2884,6 +2932,9 @@ function priceSourceSupplementText(tab) {
   if (pricePrepare.value.supplierPriceReviews?.some(row => row.status !== 'FALLBACK_HIGH')) {
     return '请确认是否有供货比率新增审核，价格补齐后自动继续核算'
   }
+  if (pricePrepareGaps.value.some(isProcessingFeeConfirmationGap)) {
+    return '委外加工费有多个可用来源，请财务在「取价来源」确认后再核算。'
+  }
   if (priceSourceGapSummary.value.total > 0) {
     return '请根据缺口行的价格类型维护对应价格源'
   }
@@ -2942,6 +2993,7 @@ function priceSourceGapActionText(row) {
 }
 
 function priceSourceGapButtonText(row) {
+  if (isProcessingFeeConfirmationGap(row)) return '前往取价来源'
   if (row?.gapType === 'PRICE_SOURCE_ERROR') return '查看来源问题'
   const labels = {
     RAW_PRICE: '去补录工作台',
@@ -2956,6 +3008,10 @@ function priceSourceGapButtonText(row) {
     UNRESOLVED: '查看说明',
   }
   return labels[priceSourceGapKind(row)] || labels.UNRESOLVED
+}
+
+function isProcessingFeeConfirmationGap(row) {
+  return row?.reasonCode === 'OUTSOURCE_FEE_CONFIRMATION_REQUIRED'
 }
 
 function emptyNoScrapConfirmContext() {
@@ -3552,6 +3608,16 @@ function priceTypeObjectLabel(objectType) {
   return labels[objectType] || objectType || '-'
 }
 
+function processingFeeSourceLabel(type) {
+  return type === 'FIXED' ? 'SRM 固定价' : type === 'ORDER' ? '订单价' : type
+}
+
+function hasProcessingFeePriceDifference(row) {
+  const options = row.processingFeeReview?.options || []
+  return options.length === 2 && options[0].taxBasis === options[1].taxBasis
+    && Number(options[0].unitPrice) !== Number(options[1].unitPrice)
+}
+
 function priceTypeSourceLabel(row) {
   const source = row?.priceTypeSource || row?.sourceText
   const labels = {
@@ -3589,6 +3655,7 @@ async function initializeWorkbench() {
     await loadWorkbench({ resetTab: true, loadChildren: true, costResultOnly: resultEntry })
     await applyRouteTab()
     if (historyViewMode.value) return
+    if (isPriceTypeTab(activeTab.value) && canReviewConfirmedFees.value) await loadPriceType(false)
     await refreshPriceSourceFromReturn()
     await ensurePriceSourceChecked()
   } finally {
@@ -3623,7 +3690,7 @@ watch(activeTab, async (tabCode) => {
   if (
     !initializingWorkbench
     && isPriceTypeTab(tabCode)
-    && pricingBomReadyForNextStep.value
+    && (pricingBomReadyForNextStep.value || canReviewConfirmedFees.value)
     && !priceTypeLoading.value
     && !refreshingTabs.value
   ) {

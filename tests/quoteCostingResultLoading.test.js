@@ -188,13 +188,18 @@ test('switching while other inputs load does not start a second full refresh', a
   const callback = node.expression.arguments[1]
   let refreshes=0, priceReads=0, checks=0
   const deps={initializingWorkbench:false,loading:ref(false),historyViewMode:ref(false),inputTabsNeedRefresh:ref(true),
-    refreshingTabs:ref(true),pricingBomReadyForNextStep:ref(true),priceTypeLoading:ref(false),isCostRunTab:()=>false,isPriceTypeTab:()=>true,
+    refreshingTabs:ref(true),pricingBomReadyForNextStep:ref(true),canReviewConfirmedFees:ref(false),
+    priceTypeLoading:ref(false),isCostRunTab:()=>false,isPriceTypeTab:()=>true,
     loadWorkbench:async()=>{refreshes++},loadPriceType:async()=>{priceReads++},ensurePriceSourceChecked:async()=>{checks++}}
   const change=new Function(...Object.keys(deps),`return ${source.slice(callback.start,callback.end)}`)(...Object.values(deps))
   await change('PRICE_TYPE_CONFIRMATION')
   assert.equal(refreshes,0);assert.equal(priceReads,0)
   deps.refreshingTabs.value=false;deps.inputTabsNeedRefresh.value=false
   await change('PRICE_TYPE_CONFIRMATION');assert.equal(priceReads,1,'reopening sources still gets a fresh projection')
+  deps.pricingBomReadyForNextStep.value=false
+  await change('PRICE_TYPE_CONFIRMATION');assert.equal(priceReads,1,'unprepared inputs keep the source gate')
+  deps.canReviewConfirmedFees.value=true
+  await change('PRICE_TYPE_CONFIRMATION');assert.equal(priceReads,2,'same-BOM confirmed fees can be reviewed while stale')
 })
 
 test('price-source check waits for input refresh but is not skipped once that refresh finishes', async () => {

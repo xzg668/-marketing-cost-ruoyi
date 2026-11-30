@@ -5,8 +5,9 @@ import { computed, ref, reactive, watch, nextTick } from 'vue'
 const source = fs.readFileSync(new URL('../src/components/MaterialSpecialPricePanel.vue', import.meta.url), 'utf8').split('<script setup>')[1].split('</script>')[0].replace(/^import .*$/gm, '')
 const pending = () => { let resolve; const promise = new Promise(r => { resolve = r }); return { promise, resolve } }
 function panel(api = {}) {
+  const { props, emit, ...overrides } = api
   const user = reactive({ permissions: ['base:material-price-type:edit'], businessUnitType: 'COMMERCIAL' })
-  const bindings = { computed, ref, watch, onMounted() {}, onBeforeUnmount() {}, useUserStore: () => user, ElMessage: { success() {} }, fetchSpecialPriceRules: async () => [], findSpecialPriceMaterial: async () => [], saveSpecialPriceRule: async () => true, ...api }
+  const bindings = { computed, ref, watch, onMounted() {}, onBeforeUnmount() {}, useUserStore: () => user, ElMessage: { success() {} }, defineProps: () => props || {}, defineEmits: () => emit || (() => {}), fetchSpecialPriceRules: async () => [], findSpecialPriceMaterial: async () => [], saveSpecialPriceRule: async () => true, ...overrides }
   return { user, ...new Function(...Object.keys(bindings), `${source}; return { load, edit, lookup, save, rows, form, opened, error, editError, saving }`)(...Object.values(bindings)) }
 }
 test('迟到的旧查询不能覆盖新筛选结果', async () => {
@@ -38,4 +39,22 @@ test('只有查看权限不能提交配置', async () => {
   let saves = 0; const p = panel({ saveSpecialPriceRule: async () => { ++saves } })
   p.user.permissions = ['base:material-price-type:list']; p.edit(); p.form.value.materialCode = '201851022'; await p.save()
   assert.equal(saves, 0)
+})
+test('从取价来源进入时带入料号和组织并指定委外加工费用途', async () => {
+  const saved = []
+  const p = panel({
+    props: { processingFee: { materialCode: '2012300161201', priceOrgCode: '210' } },
+    emit() {},
+    saveSpecialPriceRule: async (id, body) => saved.push(body),
+  })
+  p.edit()
+  assert.equal(p.form.value.materialCode, '2012300161201')
+  assert.equal(p.form.value.priceOrgCode, '210')
+  assert.equal(p.form.value.priceUsage, 'OUTSOURCE_PROCESS_FEE')
+  await p.save()
+  assert.equal(saved.length, 0)
+  p.form.value.priceType = 'FIXED'
+  await p.save()
+  assert.equal(saved[0].priceUsage, 'OUTSOURCE_PROCESS_FEE')
+  assert.equal(saved[0].refreshMode, 'LATEST_VALID')
 })
