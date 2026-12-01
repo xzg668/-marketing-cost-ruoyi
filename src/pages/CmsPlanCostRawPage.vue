@@ -4,7 +4,8 @@
     description="用于判断成品料号是否存在未审批工时项，原始数据只读。"
     trace-nav
   >
-    <template #actions><WorkbookActions kind="cmsPlan" :fetch-page="fetchCmsPlanCostRows" :query="buildParams()" page-key="current" size-key="size" import-permission="cms:cost:import" /></template>
+    <template #actions><WorkbookActions kind="cmsPlan" :fetch-page="fetchPage" :query="buildParams()" page-key="current" size-key="size" import-permission="cms:cost:import" /></template>
+    <p v-if="sourceRowId">当前工资来源为 {{ sourcePeriod }} 的计划成本，原始行 ID {{ sourceRowId }}。</p>
     <section class="cms-query-panel">
       <el-form class="cms-query-form" :inline="true" :model="filters" label-width="72px">
         <el-form-item label="成品料号">
@@ -69,6 +70,7 @@ import BasePagination from '../components/BasePagination.vue'
 import CmsCostPageShell from '../components/CmsCostPageShell.vue'
 import {
   fetchCmsPlanCostRows,
+  fetchCmsPlanSourceRow,
   normalizeCmsCostPage,
   toCmsCostPageParams,
 } from '../api/cmsCost'
@@ -79,13 +81,22 @@ const filters = reactive({
   costYear: route.query.costYear ? Number(route.query.costYear) : undefined,
   period: String(route.query.period || ''),
 })
+const sourceRowId = ref(String(route.query.sourceRowId || ''))
+const sourcePeriod = ref(String(route.query.sourcePeriod || ''))
 const rows = ref([])
 const total = ref(0)
 const currentPage = ref(1)
 const pageSize = ref(20)
 const loading = ref(false)
 
+function fetchPage(params) {
+  return sourceRowId.value ? fetchCmsPlanSourceRow(params) : fetchCmsPlanCostRows(params)
+}
+
 function buildParams() {
+  if (sourceRowId.value) {
+    return { parentCode: String(route.query.parentCode || ''), sourcePeriod: sourcePeriod.value, sourceRowId: sourceRowId.value }
+  }
   return toCmsCostPageParams(
     {
       parentCode: filters.parentCode.trim(),
@@ -100,7 +111,7 @@ function buildParams() {
 async function fetchRows() {
   loading.value = true
   try {
-    const page = normalizeCmsCostPage(await fetchCmsPlanCostRows(buildParams()))
+    const page = normalizeCmsCostPage(await fetchPage(buildParams()))
     rows.value = page.list
     total.value = page.total
   } catch (error) {
@@ -111,6 +122,7 @@ async function fetchRows() {
 }
 
 function applyFilters() {
+  sourceRowId.value = ''
   currentPage.value = 1
   fetchRows()
 }

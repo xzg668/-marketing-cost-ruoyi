@@ -523,6 +523,13 @@ async function submitRefresh() {
 
 function openSourceRows(row) {
   const sourceYear = row.period ? Number(row.period.slice(0, 4)) : row.costYear
+  if (row.sourceTable === 'cms_plan_cost_raw') {
+    router.push({
+      path: '/base/cms-cost/plan-rows',
+      query: { parentCode: row.parentCode, sourcePeriod: row.period, sourceRowId: row.sourceRowIds },
+    })
+    return
+  }
   if (row.sourceType === 'SALARY_DIRECT') {
     router.push({
       path: '/base/cms-cost/workshop-rows',
