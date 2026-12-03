@@ -7,6 +7,14 @@ const ROUTER_FILE = path.resolve(import.meta.dirname, '../src/router/index.js')
 const routerContent = fs.readFileSync(ROUTER_FILE, 'utf-8')
 const indexHtmlContent = fs.readFileSync(path.resolve(import.meta.dirname, '../index.html'), 'utf-8')
 
+it('普通刷新登录入口能取回新页面，即使两版 HTML 的长度和时间戳相同', () => {
+  const nginx = fs.readFileSync(path.resolve(import.meta.dirname, '../nginx.conf'), 'utf-8')
+  const entry = nginx.match(/location = \/index\.html\s*\{([^}]+)\}/)[1]
+  assert.match(entry, /\betag off;/)
+  assert.match(entry, /\bif_modified_since off;/)
+  assert.match(entry, /Cache-Control "no-store"/)
+})
+
 describe('按已授权路由选择登录首页', () => {
   const source = routerContent.slice(routerContent.indexOf('const QUOTE_REQUEST_LIST_PATH'), routerContent.indexOf('/**\n * 将 permissionStore'))
   const landing = (paths) => new Function('router', `${source}\nreturn resolveLandingPath()`)(
@@ -81,6 +89,12 @@ describe('Navbar 退出登录检查', () => {
   const navbarFile = path.resolve(import.meta.dirname, '../src/layout/components/Navbar.vue')
   const navbarContent = fs.readFileSync(navbarFile, 'utf-8')
 
+  it('右上角显示账号菜单，隐藏业务单元标签', () => {
+    const rightSide = navbarContent.split('<div class="navbar-right">')[1].split('<script setup>')[0]
+    assert.match(rightSide, /class="user-name"/)
+    assert.doesNotMatch(rightSide, /unit-tag|businessUnitLabel|businessUnitType|商用部品|家用部品/)
+  })
+
   it('包含退出登录按钮', () => {
     assert.match(navbarContent, /退出登录/)
   })
@@ -120,6 +134,11 @@ describe('LoginPage 登录页检查', () => {
   it('包含密码输入框（show-password）', () => {
     assert.match(loginContent, /password/)
     assert.match(loginContent, /show-password/)
+  })
+
+  it('只需用户名和密码，登录时固定使用商用业务单元', () => {
+    assert.doesNotMatch(loginContent, /prop="businessUnitType"|fetchDictDataByType/)
+    assert.match(loginContent, /userStore\.login\(\{[^}]*businessUnitType:\s*'COMMERCIAL'/)
   })
 
   it('导入 auth API 的 login 方法', () => {

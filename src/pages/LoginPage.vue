@@ -43,22 +43,6 @@
             @keyup.enter="handleLogin"
           />
         </el-form-item>
-        <el-form-item label="业务单元" prop="businessUnitType">
-          <el-select
-            v-model="form.businessUnitType"
-            placeholder="请选择业务单元"
-            size="large"
-            :loading="unitLoading"
-            style="width: 100%"
-          >
-            <el-option
-              v-for="item in businessUnits"
-              :key="item.value"
-              :label="item.label"
-              :value="item.value"
-            />
-          </el-select>
-        </el-form-item>
         <el-alert
           v-if="loginError"
           class="login-error"
@@ -85,12 +69,11 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { User, Lock } from '@element-plus/icons-vue'
 import { useUserStore } from '../store/modules/user'
-import { fetchDictDataByType } from '../api/system/dict'
 import costingBrandImage from '../assets/login/login-costing-evidence.png'
 import commercialLogo from '../assets/login/sanhua-commercial-logo.png'
 
@@ -99,43 +82,17 @@ const route = useRoute()
 const userStore = useUserStore()
 const formRef = ref()
 const loading = ref(false)
-const unitLoading = ref(false)
-const businessUnits = ref([])
 const loginError = ref('')
 
 const form = reactive({
   username: '',
   password: '',
-  businessUnitType: '',
 })
 
 const rules = {
   username: [{ required: true, message: '请输入用户名', trigger: 'blur' }],
   password: [{ required: true, message: '请输入密码', trigger: 'blur' }],
-  businessUnitType: [
-    { required: true, message: '请选择业务单元', trigger: 'change' },
-  ],
 }
-
-onMounted(async () => {
-  unitLoading.value = true
-  try {
-    const units = (await fetchDictDataByType('biz_unit_type')) || []
-    businessUnits.value = units.map((item) => ({
-      ...item,
-      label:
-        item.value === 'COMMERCIAL'
-          ? '商用'
-          : item.value === 'HOUSEHOLD'
-            ? '家用'
-            : item.label,
-    }))
-  } catch (err) {
-    ElMessage.error(err.message || '加载业务单元失败')
-  } finally {
-    unitLoading.value = false
-  }
-})
 
 const handleLogin = async () => {
   loginError.value = ''
@@ -147,7 +104,7 @@ const handleLogin = async () => {
     await userStore.login({
       username: form.username,
       password: form.password,
-      businessUnitType: form.businessUnitType,
+      businessUnitType: 'COMMERCIAL',
     })
     ElMessage.success('登录成功')
     const redirect = route.query.redirect || '/'
@@ -266,8 +223,7 @@ const handleLogin = async () => {
   line-height: 20px;
 }
 
-.login-card :deep(.el-input__wrapper),
-.login-card :deep(.el-select__wrapper) {
+.login-card :deep(.el-input__wrapper) {
   min-height: 46px;
   box-sizing: border-box;
   font-size: 14px;
