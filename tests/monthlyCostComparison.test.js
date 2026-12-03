@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { comparisonDisplayRows, comparisonCell, comparisonDifferenceCell, comparisonChangeLabels } from '../src/utils/monthlyCostComparison.js'
+import { comparisonDisplayRows, comparisonCell, comparisonDifferenceCell, comparisonChangeLabels, comparisonStatusLabels, comparisonCustomer } from '../src/utils/monthlyCostComparison.js'
 const object={businessUnitType:'COMMERCIAL',oaNo:'OA1',oaFormItemId:1}
 const parent={code:'000A',name:'父件A'}
 const amount='123456789012345.123456'
@@ -65,6 +65,16 @@ describe('MRP-08 父件与部品成本对比',()=>{
  it('两月未核算仍显示客户产品且不补零',()=>{
   const rows=expandedRows({products:[{...product,baseline:null,comparison:null}],rows:[]})
   assert.equal(rows.length,1);assert.equal(comparisonCell(rows[0],'comparison','MATERIAL'),'')
+ })
+ it('同一 OA 产品行的两月金额参与对比，客户列留空',()=>{
+  const fallback={...product,identity:{customerSource:'OA_NUMBER_FALLBACK',customerValue:'OA1/1'}}
+  const realCustomer={identity:{customerSource:'OA_HEADER_CUSTOMER',customerValue:'甲客户'}}
+  const rows=expandedRows({products:[fallback],rows:[part('B','10','12','2.000000')]})
+  assert.equal(comparisonCustomer(rows[0]),'')
+  assert.equal(comparisonCustomer(rows[1]),'')
+  assert.equal(comparisonCustomer(realCustomer),'甲客户')
+  assert.equal(comparisonDifferenceCell(rows[0],'DIRECT_LABOR','amount'),'1.000000')
+  assert.equal(comparisonStatusLabels.PENDING_ADMISSION,'待加入核算')
  })
  it('旧部品缺少路径时每条保存金额都保留并明确待匹配',()=>{
   const historical={...part('X','10',null,'-'),change:'PATH_UNMATCHED',key:{object,materialCode:'X',pricingPaths:[],unmatchedKey:'LEGACY:1:2'}}

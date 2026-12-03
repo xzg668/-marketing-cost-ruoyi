@@ -10,11 +10,11 @@
 <script setup>
 defineProps({ statistics: Object })
 const items = [
-  { key: 'sources', label: '原报价来源' }, { key: 'objects', label: '去重后客户产品' },
+  { key: 'sources', label: '原报价来源' }, { key: 'objects', label: '已加入核算产品' },
   { key: 'groups', label: '不同成本组合' }, { key: 'calculationAttempts', label: '实际计算次数' },
-  { key: 'successful', label: '成功客户产品' }, { key: 'failed', label: '核算失败', attention: true },
+  { key: 'successful', label: '核算成功' }, { key: 'failed', label: '核算失败', attention: true },
   { key: 'running', label: '正在核算' }, { key: 'pending', label: '等待核算' },
-  { key: 'unresolvedSources', label: '客户资料待完善', attention: true },
+  { key: 'pendingAdmissionSources', label: '待加入核算', attention: true },
 ]
 const format = value => Number.isFinite(value) ? value.toLocaleString('zh-CN') : '—'
 </script>

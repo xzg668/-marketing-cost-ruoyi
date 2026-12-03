@@ -17,14 +17,15 @@
               :key="person.recipientId" :title="`${person.status === 'RETURN_PENDING' ? '退回待确认' : '修改要求'}：${person.returnReason}`" type="warning" :closable="false" show-icon />
             <el-alert v-if="sourceError" :title="sourceError" type="warning" :closable="false" show-icon />
             <p class="scope">{{ readOnly ? '查看板块' : '本次补录' }}：{{ (readOnly ? visibleScope : visibleEditableScope).map(moduleName).join('、') || '暂无待补内容' }} · {{ task.accountingMonth }}</p>
-            <p v-if="currentMissing.length && !inputPending && !checkingSources" class="current-source" aria-label="当前待填资料">当前待填：{{ currentMissing.map(module => moduleName(module.type)).join('、') }}</p>
+            <p v-if="currentMissing.length && !inputPending && !checkingSources" class="current-source" aria-label="当前待填资料">当前待填：{{ [...new Set(currentMissing.map(module => moduleName(module.type)))].join('、') }}</p>
             <p v-if="inputPending || checkingSources" class="current-source" role="status">{{ checkingSources ? '正在检查当前填写…' : '当前填写待检查' }}</p>
             <p v-else-if="currentModule" class="current-source" aria-label="当前资料检查">{{ currentModule.message }}</p>
             <div class="module-heading">
               <h3>{{ moduleName(activeModule) }} · {{ moduleStatus(activeModule) }}</h3>
               <span v-if="editable">第 {{ activeStep + 1 }} / {{ visibleEditableScope.length }} 项</span>
-              <el-select v-else-if="visibleScope.length > 1" :model-value="activeModule" aria-label="切换查看板块" @change="selectModule">
-                <el-option v-for="code in visibleScope" :key="code" :value="code" :label="`${moduleName(code)} · ${moduleStatus(code)}`" />
+              <el-select v-if="switchableModules.length > 1" :model-value="activeModule" :disabled="busy || loading"
+                :aria-label="editable ? '切换补录模块' : '切换查看板块'" @change="selectModule">
+                <el-option v-for="code in switchableModules" :key="code" :value="code" :label="`${moduleName(code)} · ${moduleStatus(code)}`" />
               </el-select>
             </div>
             <el-table v-if="validation && !validation.valid" :data="validation.issues" size="small" border>
@@ -36,7 +37,6 @@
             <component v-else-if="showForm" :is="formComponent" ref="formRef" :key="formKey" v-bind="formProps" @dirty="formDirty" @busy="formBusy" @input="invalidateInputs" @change.capture="queueInputCheck" @focusout="queueInputCheck" @click.capture="queueInputCheck" @saved="afterSave" @open-price="selectModule('PRICE')" />
             <TechnicalDataEntryPreview v-else-if="readOnly && !submissionId && previewModules.includes(activeModule)" :row="previewRow" :module-type="activeModule" />
             <el-empty v-else :description="readOnly ? '本板块尚未提交，当前为待处理。' : '请选择本人需要补录的板块。'" />
-            <TechnicalDataCurrentMaterials v-if="activeModule === 'BOM' && !submissionId" :check="currentCheck" :checking="checkingSources" :pending="inputPending" :error="sourceError" :price-editable="editableScope.includes('PRICE')" @retry="refreshSources" @open-price="selectModule('PRICE')" />
             <details v-if="workflow && !submissionId" class="progress-details"><summary>查看办理进度</summary><TechnicalDataApprovalPanel :task="task" :workflow="workflow" @changed="load" /></details>
             <div v-if="editable" class="product-actions">
               <span>{{ dirty ? '当前修改尚未保存' : !product.currentEditVersionId ? '当前内容尚未保存' : directEntry ? '草稿尚未生效，提交后用于核算' : '草稿已保存' }}</span>
@@ -59,7 +59,6 @@ import { fetchTechnicalDataTask, fetchTechnicalDataWorkflow, fetchTechnicalDataD
 import { TECHNICAL_DATA_MODULES, moduleName as originalModuleName, findModule, canEditTechnicalModule, nextTechnicalModule, needsBomPriceCheck, isCompleteBomCovered } from '../../utils/technicalDataWorkbench'
 import { currentTechnicalPresentation, startTechnicalSourceRefresh } from '../../utils/technicalDataCurrentSources'
 import { showErrorOnce } from '../../utils/errorHandler'
-import TechnicalDataCurrentMaterials from './TechnicalDataCurrentMaterials.vue'
 import TechnicalDataApprovalPanel from './TechnicalDataApprovalPanel.vue'
 import TechnicalDataEntryPreview from './TechnicalDataEntryPreview.vue'
 import TechnicalDataProfileForm from './TechnicalDataProfileForm.vue'
@@ -73,8 +72,8 @@ import TechnicalDataNetLossForm from './TechnicalDataNetLossForm.vue'
 import TechnicalDataPriceForm from './TechnicalDataPriceForm.vue'
 
 
-const props = defineProps({ taskId: { type: [String, Number], required: true }, submissionId: String, adminDirect: Boolean })
-const emit = defineEmits(['close', 'changed'])
+const props = defineProps({ taskId: { type: [String, Number], required: true }, submissionId: String, adminDirect: Boolean, initialDrawingRevision: String })
+const emit = defineEmits(['close'])
 const route = useRoute()
 const task = ref(null), workflow = ref(null), loading = ref(false), busy = ref(false), dirty = ref(false)
 const activeModule = ref(''), revision = ref(0), formRef = ref(null), validation = ref(null)
@@ -82,6 +81,7 @@ const currentCheck = ref(null), sourceError = ref('')
 const inputPending = ref(false), checkingSources = ref(false)
 let sourceGeneration = 0, inputCheckTimer = null, lastInputKey = ''
 const confirmationReady = ref(false), confirming = ref(false), refreshError = ref('')
+let activePreview = null
 let generation = 0
 const directEntry = computed(() => props.adminDirect && task.value?.taskStatus === 'UNASSIGNED')
 const adminSalaryEntry = computed(() => activeModule.value === 'SALARY' && workflow.value?.canAdminister && workflow.value?.editableModules?.includes('SALARY'))
@@ -112,20 +112,25 @@ const activeState = computed(() => findModule(product.value, activeModule.value)
 const coveredState = computed(() => isCompleteBomCovered(activeState.value) || activeModule.value === 'BOM'
   && scope.value.filter(isBomModule).length > 0 && scope.value.filter(isBomModule).every(code => isCompleteBomCovered(findModule(product.value, code))))
 const editable = computed(() => !readOnly.value && (activeModule.value === 'BOM' ? BOM_MODULE_CODES.some(code => editableScope.value.includes(code)) : canEditTechnicalModule(workflow.value, activeModule.value, activeState.value?.moduleStatus)))
+const switchableModules = computed(() => editable.value ? visibleEditableScope.value : visibleScope.value)
 const showForm = computed(() => !!formComponent.value && (activeModule.value === 'BOM' || !!activeState.value && (!readOnly.value || activeState.value.currentVersionId != null)))
 const forms = { PROFILE: TechnicalDataProfileForm, BOM: TechnicalDataBomForm, PACKAGE: TechnicalDataPackageForm, AUXILIARY: TechnicalDataAuxiliaryForm, SOLDER: TechnicalDataSolderForm, SALARY: TechnicalDataSalaryForm, NET_LOSS: TechnicalDataNetLossForm, PRICE: TechnicalDataPriceForm }
 const formComponent = computed(() => forms[activeModule.value])
 const formProps = computed(() => activeModule.value === 'PROFILE' ? { product: product.value, taskId: props.taskId, editable: editable.value }
   : activeModule.value === 'BOM' ? { productId: product.value.id, oaNo: task.value.oaNo,
+    focusNodeId: !props.submissionId && route.query.oaNo === task.value.oaNo
+      && String(product.value.oaFormItemId) === route.query.oaFormItemId
+      && route.query.accountingMonth === task.value.accountingMonth ? route.query.sourceNodeId : undefined,
+    focusVersion: route.query.drawingVersion,
     drawingEditable: editableScope.value.includes('DRAWING_BOM'), manufacturingEditable: editableScope.value.includes('MANUFACTURING'),
     drawingVersionId: readOnly.value ? findModule(product.value, 'DRAWING_BOM')?.currentVersionId : undefined,
     manufacturingVersionId: readOnly.value ? findModule(product.value, 'MANUFACTURING')?.currentVersionId : undefined,
     historical: Boolean(props.submissionId), priceEditable: editableScope.value.includes('PRICE'),
-    sourceRevision: props.submissionId ? undefined : currentCheck.value?.modules?.find(module => module.type === 'DRAWING_BOM')?.sourceRevision,
+    sourceRevision: props.submissionId ? undefined : currentCheck.value?.modules?.find(module => module.type === 'DRAWING_BOM')?.sourceRevision ?? props.initialDrawingRevision,
     previewContext: props.adminDirect && readOnly.value && !props.submissionId
       ? { itemId: product.value.oaFormItemId, accountingMonth: task.value.accountingMonth } : undefined }
   : { productId: product.value.id, editable: editable.value, oaNo: task.value.oaNo,
-    ...(['PACKAGE', 'SOLDER'].includes(activeModule.value) ? { priceInspection: {
+    ...(['PACKAGE', 'SOLDER', 'PRICE'].includes(activeModule.value) ? { priceInspection: {
       demands: currentCheck.value?.priceDemands || [], checking: checkingSources.value,
       pending: inputPending.value, error: sourceError.value } } : {}),
     ...(activeModule.value === 'MANUFACTURING' ? { priceEditable: editableScope.value.includes('PRICE') } : {}),
@@ -178,7 +183,7 @@ async function checkPrices() {
   loading.value = true
   try {
     const result = await checkTechnicalDataBomPrices(product.value.id)
-    await load(false); revision.value++; emit('changed')
+    await load(false); revision.value++
     if (result.issues?.length) ElMessage.warning(result.issues.join('；'))
     else if (result.missing) { ElMessage.info('检查完成，请查看价格板块中尚未补齐的项目'); activeModule.value = 'PRICE' }
     else ElMessage.success('检查完成，已有价格无需重复填写')
@@ -227,17 +232,22 @@ async function refreshSources(force = true) {
     return
   }
   const inputKey = `${identity}:${JSON.stringify(body)}`
+  if (force === false && activePreview?.key === inputKey && activePreview.generation === sourceGeneration) return
   if (force === false && inputKey === lastInputKey && !sourceError.value) { inputPending.value = false; return }
   const request = ++sourceGeneration
   checkingSources.value = true
   try {
+    activePreview = { key: inputKey, generation: request }
     const checked = await previewTechnicalData(product.value.oaFormItemId, body)
     if (request !== sourceGeneration || identity !== `${props.taskId}:${product.value?.oaFormItemId}:${task.value?.accountingMonth}:${activeModule.value}` || busy.value) return
     currentCheck.value = checked; sourceError.value = ''; inputPending.value = false; lastInputKey = inputKey
     if (checked.technicalReadiness !== 'READY') confirmationReady.value = false
   } catch (cause) {
     if (request === sourceGeneration) { currentCheck.value = null; inputPending.value = false; sourceError.value = '当前来源检查失败，已填资料保留，请刷新重试'; confirmationReady.value = false }
-  } finally { if (request === sourceGeneration) checkingSources.value = false }
+  } finally {
+    if (activePreview?.generation === request) activePreview = null
+    if (request === sourceGeneration) checkingSources.value = false
+  }
 }
 const sourceRefresh = startTechnicalSourceRefresh(refreshSources, () => !!product.value && !props.submissionId && !busy.value)
 async function refresh() {
@@ -250,7 +260,7 @@ async function refresh() {
 async function save(next) { if (!editable.value || busy.value) return; sourceGeneration++; checkingSources.value = false; if (coveredState.value) await afterSave({ next }); else await formRef.value?.save(next) }
 async function afterSave({ next = false } = {}) {
   dirty.value = false
-  const refreshed = await load(false); emit('changed')
+  const refreshed = await load(false)
   if (refreshed === false) return
   await sourceRefresh.check()
   if (!next || !task.value) return
@@ -286,7 +296,7 @@ async function confirmSave() {
     validation.value = result.validation
     if (!result.effectiveVersionId) { confirmationReady.value = false; return }
     ElMessage.success('补录已提交生效，可用于报价核算')
-    emit('changed'); emit('close')
+    emit('close')
   } catch (cause) { showErrorOnce(cause, '提交补录失败，已保存的草稿仍保留') }
   finally { confirming.value = false; busy.value = false }
 }

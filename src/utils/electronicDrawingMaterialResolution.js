@@ -4,8 +4,17 @@ export const ELECTRONIC_DRAWING_SEARCH_TYPES = [
   { value: 'MATERIAL_NAME', label: '物料名称' },
 ]
 
+export function isTechnicalSupply(node) {
+  return ['TECH_MANUFACTURE', 'TECH_OUTSOURCE', 'TECH_PURCHASE'].includes(node?.matchStatus)
+}
+
+export function drawingSupplyStatus(state) {
+  return ({ EDITING: '补录中', WAIT_APPROVAL: '待领导审批', ACCEPTED: '补录已确认' })[state?.supplyStatus]
+    || (state?.bomPublished ? '补录已确认' : '补录中')
+}
+
 // 图库负责成品结构；已采用的 U9 子 BOM 继续挂到对应制造节点，重复出现的分支各自保留。
-export function buildDrawingSourceTree(items = [], product = {}) {
+export function buildDrawingSourceTree(items = [], product = {}, published = false, supplyStatus) {
   if (!items.length) return []
   const bySequence = new Map(items
     .filter(item => item.processingState !== 'EXCLUDED')
@@ -17,7 +26,10 @@ export function buildDrawingSourceTree(items = [], product = {}) {
     else roots.push(row)
   }
   for (const row of bySequence.values()) {
-    if (row.processingState === 'U9_READY') row.children.push(...buildU9Children(row))
+    if (row.processingState === 'U9_READY') row.children.push(...buildMaterialChildren(row, row.u9Children || [], 'U9'))
+    const technicalRow = isTechnicalSupply(row) || row.processingState === 'TECH_READY'
+    const accepted = technicalRow && supplyStatus ? supplyStatus === 'ACCEPTED' : published
+    if (accepted && row.technicalChildren?.length) row.children.push(...buildMaterialChildren(row, row.technicalChildren, 'TECH_RAW'))
   }
   return [{
     sourceSequence: 'QUOTE_PRODUCT',
@@ -30,9 +42,8 @@ export function buildDrawingSourceTree(items = [], product = {}) {
   }]
 }
 
-function buildU9Children(anchor) {
-  const rows = anchor.u9Children || []
-  const key = nodeKey => JSON.stringify(['U9', anchor.sourceSequence, nodeKey])
+function buildMaterialChildren(anchor, rows, origin) {
+  const key = nodeKey => JSON.stringify([origin, anchor.sourceSequence, nodeKey])
   const nodes = new Map(rows.map(row => [row.nodeKey, {
     sourceSequence: key(row.nodeKey),
     parentSourceSequence: row.parentNodeKey == null ? anchor.sourceSequence : key(row.parentNodeKey),
@@ -50,7 +61,7 @@ function buildU9Children(anchor) {
     sourceU9BomId: row.sourceU9BomId,
     sourceRawHierarchyId: row.sourceRawHierarchyId,
     sortSeq: row.sortSeq,
-    nodeOrigin: 'U9',
+    nodeOrigin: origin,
     canModify: false,
     children: [],
   }]))

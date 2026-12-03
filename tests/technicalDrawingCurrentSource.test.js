@@ -50,3 +50,35 @@ test('an older source response cannot replace newer material resolutions', async
     assert.equal(h.state.rows[0].currentMaterialNo,'C')
   } finally { h.app.unmount() }
 })
+
+test('opening a drawing at a known revision reads its rows once', async () => {
+  const h = mount(() => response('001'))
+  try {
+    await flush()
+    assert.deepEqual(h.calls, [[19, undefined]])
+  } finally { h.app.unmount() }
+})
+
+test('a drawing read started before a raw-material edit cannot replace its open row', async () => {
+  let release
+  const request = new Promise(resolve => { release = resolve })
+  let read = () => response('ORIGINAL')
+  const h = mount(() => read())
+  try {
+    await flush()
+    read = () => request
+    h.input.sourceRevision = 'B'
+    await flush()
+    h.input.holdSourceUpdates = true
+    h.input.sourceRevision = undefined
+    await flush()
+    release(response('LATE'))
+    await flush()
+    assert.equal(h.state.rows[0].currentMaterialNo, 'ORIGINAL')
+    read = () => response('LATEST')
+    h.input.holdSourceUpdates = false
+    h.input.sourceRevision = 'B'
+    await flush()
+    assert.equal(h.state.rows[0].currentMaterialNo, 'LATEST')
+  } finally { h.app.unmount() }
+})

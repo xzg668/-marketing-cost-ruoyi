@@ -19,18 +19,23 @@ test('工资展示区分缺失和有效零金额，十进制求和不丢精度',
   assert.equal(salaryTotal('999999999999.999999', '0.000001'), '1000000000000.000000')
   assert.equal(salaryTotal('0.00000001', '0.00000002'), '0.00000003')
 })
-test('参考产品缺一项或来源异常不能保存，单项免补规则仅用于本产品', () => {
-  for (const value of [null, { ...source(), direct: null }, { ...source(), indirect: null }, { ...source(), issues: ['来源异常'] }]) {
-    assert.throws(() => salaryReferencePayload(value, 1), /请选择同时具有/)
+test('参考成品只有直接人工时可以选择，缺直接人工及异常来源继续阻止保存', () => {
+  assert.equal(salaryReferencePayload({ ...source(), indirect: null }, 1).referenceMaterialNo, 'REF-A')
+  for (const value of [null, { ...source(), direct: null }, { ...source(), issues: ['来源异常'] }]) {
+    assert.throws(() => salaryReferencePayload(value, 1), /直接人工/)
   }
 })
 test('上传的元金额不再除以100，仅提交文件摘要和辅助工资来源', () => {
   const upload = { fileSha256: 'file-a', amountFen: '52.6034', amountYuan: '0.52603400', items: [{ row: 3 }], issues: [] }
   const indirect = { ...source(), direct: null }
-  assert.deepEqual(salaryUploadPayload(upload, indirect, 9), { entryMode: 'UPLOAD', expectedVersion: 9,
+  assert.deepEqual(salaryUploadPayload(upload, indirect, 9, true), { entryMode: 'UPLOAD', expectedVersion: 9, hasIndirectSalary: true,
     fileSha256: 'file-a', referenceMaterialNo: 'REF-A', referenceFingerprint: 'fingerprint-a' })
   assert.equal(salaryTotal(upload.amountYuan, indirect.indirect.amountYuan), '0.625634')
   assert.throws(() => salaryUploadPayload({ ...upload, issues: ['公式错误'] }, indirect, 9), /校验通过/)
-  assert.throws(() => salaryUploadPayload(upload, source(), 9), /辅助人员/)
-  assert.throws(() => salaryUploadPayload(upload, null, 9), /辅助人员/)
+  assert.throws(() => salaryUploadPayload(upload, source(), 9, true), /辅助人员/)
+  assert.throws(() => salaryUploadPayload(upload, null, 9, true), /辅助人员/)
+  assert.throws(() => salaryUploadPayload(upload, null, 9, null), /是否有辅助人员工资/)
+  assert.deepEqual(salaryUploadPayload(upload, null, 9, false), {
+    entryMode: 'UPLOAD', expectedVersion: 9, fileSha256: 'file-a', hasIndirectSalary: false,
+  })
 })

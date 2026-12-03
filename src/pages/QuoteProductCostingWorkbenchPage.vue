@@ -20,7 +20,7 @@
           v-if="!historyViewMode"
           type="primary"
           :loading="costRunActionLoading"
-          :disabled="costRunRepriceLocked || materialDisabled"
+          :disabled="!quotationWritesAllowed || materialDisabled"
           @click="submitProductCosting('USER_REQUEST')"
         >
           {{ productCostingActionLabel }}
@@ -41,6 +41,15 @@
         <el-button :icon="Refresh" :loading="loading || refreshingTabs" @click="refreshWorkbench">刷新</el-button>
       </div>
     </div>
+
+    <QuoteScrapMappingNotice
+      v-if="currentDrawingWorkspace?.sourceVersionId"
+      :key="[oaNo, itemId, displayedPeriodMonth, currentDrawingWorkspace.sourceVersionId, userStore.businessUnitType, userStore.userId].join('|')"
+      :item-id="itemId" :month="displayedPeriodMonth" :revision="classificationRevision"
+    />
+
+    <el-alert v-if="!historyViewMode && costRunRepriceLocked" type="warning" show-icon
+      :closable="false" :title="repriceLockMessage" />
 
     <el-drawer v-model="quoteDetailsVisible" title="报价资料" size="min(1100px, 100vw)" class="quote-details-drawer">
       <section class="section-block">
@@ -145,7 +154,7 @@
 
     <el-drawer v-model="drawingBomVisible" title="图库 BOM 与已保存的财务修正" size="90%" append-to-body destroy-on-close>
       <DrawingBomPreview v-if="drawingBomVisible && drawingBomAvailable" :oa-no="oaNo" :item-id="itemId"
-        :product="item" :month="displayedPeriodMonth" :revision="drawingBomRevision"
+        :product="item" :month="displayedPeriodMonth" :revision="drawingBomRevision" :supplement-enabled="!historyViewMode"
         :resolution-state="drawingResolution" :resolution-loading="drawingResolutionLoading" :resolution-error="drawingResolutionError" />
     </el-drawer>
 
@@ -158,12 +167,12 @@
         <el-table-column prop="material" label="材质" />
         <el-table-column prop="model" label="型号" />
         <el-table-column v-if="canPrepareModel" width="110"><template #default="{ row }">
-          <el-button link type="primary" :disabled="modelPreparing" @click="selectModelProduct(row.materialCode)">采用此料号</el-button>
+          <el-button link type="primary" :disabled="modelPreparing || !quotationWritesAllowed" @click="selectModelProduct(row.materialCode)">采用此料号</el-button>
         </template></el-table-column>
       </el-table>
     </section>
 
-    <section v-else ref="workspaceRef" class="workspace-band section-block">
+    <section v-if="!awaitingModelProduct || historyViewMode || costRunRepriceLocked" ref="workspaceRef" class="workspace-band section-block">
       <div v-if="displayedCostVersion.id" class="workspace-meta">
         <span class="workspace-version">
           <small>{{ currentCostingBlockText ? '最近成功版本' : '成本版本' }}</small>
@@ -193,7 +202,7 @@
           >
             <div class="pricing-bom-summary">
               <div>
-                <strong>{{ showRawDrawingPreview ? '图库明细（BOM待准备）' : showDrawingBomPreview ? '图库 BOM（待完善）' : '计价 BOM' }}</strong>
+                <strong>{{ showRawDrawingPreview ? '图库明细（BOM待准备）' : showDrawingBomPreview ? '图库 BOM' : '计价 BOM' }}</strong>
                 <span v-if="showRawDrawingPreview">{{ currentDrawingWorkspace.sourceReceipt.receivedDetailCount }} 条原始明细</span>
                 <span v-else-if="!showDrawingBomPreview">{{ presentedEffectiveBom.nodes.length }} 个节点</span>
               </div>
@@ -225,7 +234,7 @@
             </div>
 
             <el-alert
-              v-if="isWaitingForBom() && presentedEffectiveBom.nodes.length > 0 && !drawingPreparation.applies"
+              v-if="isWaitingForBom() && presentedEffectiveBom.nodes.length > 0 && !effectiveBomCanPrepare(presentedEffectiveBom) && !drawingPreparation.applies"
               type="warning"
               show-icon
               :closable="false"
@@ -250,7 +259,7 @@
               </template>
             </el-alert>
             <el-alert
-              v-else-if="effectiveBomBlocked && (!showDrawingBomPreview || storedCostingWorkspace.workspaceStatus === 'SYSTEM_FAILED')"
+              v-else-if="effectiveBomBlocked && !drawingPreparation.phase && (!showDrawingBomPreview || storedCostingWorkspace.workspaceStatus === 'SYSTEM_FAILED')"
               type="error"
               show-icon
               :closable="false"
@@ -276,7 +285,7 @@
             />
 
             <DrawingBomPreview v-if="showDrawingBomPreview" :oa-no="oaNo" :item-id="itemId"
-              :product="item" :month="displayedPeriodMonth" :revision="drawingBomRevision"
+              :product="item" :month="displayedPeriodMonth" :revision="drawingBomRevision" :supplement-enabled="!historyViewMode"
               :resolution-state="drawingResolution" :resolution-loading="drawingResolutionLoading" :resolution-error="drawingResolutionError" />
             <section v-else-if="showRawDrawingPreview" class="raw-drawing-preview" aria-label="已接收图库明细，计价BOM待准备">
               <p>以下是已接收的原始图纸明细，尚未形成可核算的计价BOM。请从已有结果继续准备，核对物料及下级资料。</p>
@@ -295,7 +304,10 @@
               <div v-if="workbenchLoadError" class="empty-tip">工作台读取失败：{{ workbenchLoadError }}</div>
               <div v-else-if="!hasProductIdentity" class="empty-tip">当前产品行无料号、型号和图号</div>
               <div v-else-if="effectiveBomTreeData.length === 0 && !effectiveBomLoading" class="empty-tip">
-                {{ effectiveBom.state === 'NOT_PREPARED' ? '本产品尚未生成本次计价 BOM，可先处理待办资料，再点击上方发起核算' : effectiveBomBlocked ? '当前存在数据问题，暂时无法生成计价 BOM' : '暂无本次计价 BOM' }}
+                <template v-if="effectiveBom.state === 'NOT_PREPARED'">
+                  {{ costRunRepriceLocked ? '本产品尚无已准备的计价 BOM' : '本产品尚未生成本次计价 BOM，可先处理待办资料，再点击上方发起核算' }}
+                </template>
+                <template v-else>{{ effectiveBomBlocked ? '当前存在数据问题，暂时无法生成计价 BOM' : '暂无本次计价 BOM' }}</template>
               </div>
               <el-tree
                 v-else
@@ -371,6 +383,7 @@
               :previewing-group-key="alternativePreviewLoadingGroup"
               :summary="alternativeSummary"
               :can-select="canSelectAlternative"
+              :lock-message="costRunRepriceLocked ? repriceLockMessage : ''"
               :histories="alternativeHistories"
               :history-loading-group="alternativeHistoryLoadingGroup"
               @save="saveAlternativeSelection"
@@ -381,6 +394,15 @@
             />
           </div>
 
+          <DrawingMaterialProgress v-else-if="partialDrawing && partialSteps.includes(tab.code)"
+            :step="tab.code" :result="drawingMaterials" :loading="drawingResolutionLoading || drawingMaterialLoading"
+            :error="drawingResolutionError || drawingMaterialError"
+            :can-supplement="router.getRoutes().some(item => item.path === '/collaboration/tasks')"
+            @refresh="refreshDrawingMaterials" @supplement="openDrawingPriceSupplement">
+            <el-button v-if="isQuoteBomTab(tab.code) && composedDrawingAwaitingRows"
+              type="primary" plain :loading="effectiveBomPreparing" :disabled="!quotationWritesAllowed || effectiveBomBlocked || alternativeNeedsReview"
+              @click="regenerateCurrentBom">按当前规则重新生成</el-button>
+          </DrawingMaterialProgress>
           <div v-else-if="isQuoteBomTab(tab.code)" class="quote-bom-tab">
             <div class="quote-bom-toolbar">
               <div class="quote-bom-heading">
@@ -403,7 +425,7 @@
                   type="primary"
                   plain
                   :loading="effectiveBomPreparing"
-                  :disabled="effectiveBomBlocked || alternativeNeedsReview"
+                  :disabled="!quotationWritesAllowed || effectiveBomBlocked || alternativeNeedsReview"
                   @click="regenerateCurrentBom"
                 >
                   按当前规则重新生成
@@ -601,7 +623,7 @@
                   v-if="!priceSourceChecked || priceSourceDetailsMissing || priceSourceCheckError"
                   type="primary"
                   :loading="pricePrepareActionLoading || autoPriceSourceChecking"
-                  :disabled="isBlockedTab(tab)"
+                  :disabled="!hasCostRunPermission || isBlockedTab(tab)"
                   @click="runPriceSourceCheck()"
                 >
                   {{ pricePrepareActionLoading || autoPriceSourceChecking ? '自动检查中' : '重新检查价格源' }}
@@ -644,7 +666,7 @@
               :materials="pricePrepare.supplierPriceReviewMaterials || []"
               :prepare-no="pricePrepare.oaScenario?.batch?.prepareNo || ''"
               :readonly="historyViewMode || costRunActionLoading"
-              :can-confirm="userStore.permissions?.some(permission => ['*:*:*', 'ingest:quote:cost-run:execute'].includes(permission))"
+              :can-confirm="quotationWritesAllowed && hasCostRunPermission"
               @updated="completePriceSourceMaintenance"
             />
             <section v-if="technicalPriceCorrection?.items?.length" class="technical-price-correction">
@@ -802,7 +824,7 @@
               <el-button
                 type="primary"
                 :loading="pricePrepareActionLoading"
-                :disabled="isBlockedTab(tab)"
+                :disabled="!quotationWritesAllowed || isBlockedTab(tab)"
                 @click="generatePricePrepare()"
               >
                 生成最终价格
@@ -1036,7 +1058,7 @@
                   v-if="!historyViewMode"
                   type="primary"
                   :loading="costRunActionLoading"
-                  :disabled="costRunRepriceLocked || materialDisabled"
+                  :disabled="!quotationWritesAllowed || materialDisabled"
                   @click="submitProductCosting('USER_REQUEST')"
                 >
                   {{ productCostingActionLabel }}
@@ -1080,15 +1102,6 @@
                 {{ reason }}
               </el-tag>
             </div>
-
-            <el-alert
-              v-if="!historyViewMode && costRunRepriceLocked"
-              class="inline-alert"
-              type="warning"
-              show-icon
-              :closable="false"
-              :title="activeRepriceLock.message || '当前业务单元正在月度调价，暂不能发起成本核算'"
-            />
 
             <el-alert
               v-if="costRunError"
@@ -1282,13 +1295,16 @@
 <script setup>
 import { checkTechnicalDataSources } from '../api/technicalDataTasks'
 import { fetchQuoteCostingPreparation, prepareQuoteCosting, fetchDrawingVerificationWorkspace, fetchElectronicDrawingMaterialResolution } from '../api/quoteRequests'
-import { drawingPreparationView, hasCurrentDrawingSource } from '../utils/drawingPreparation'
+import { acceptedDrawingInputs, checkedDrawingSteps, drawingPreparationView, hasCurrentDrawingSource } from '../utils/drawingPreparation'
 import { drawingColumns, drawingText } from '../utils/drawingVerification'
 import { useDrawingCostingContinuation } from '../composables/useDrawingCostingContinuation'
 import { useQuoteCostingPreparation } from '../composables/useQuoteCostingPreparation'
 import { currentSupplementWorkspace, productSupplement, currentPriceGaps, currentPriceGapCount } from '../utils/technicalDataGaps'
 import AuxiliaryClassificationPanel from '../components/technical-data/AuxiliaryClassificationPanel.vue'
 import DrawingVerificationPanel from '../components/quotation/DrawingVerificationPanel.vue'
+import DrawingMaterialProgress from '../components/quotation/DrawingMaterialProgress.vue'
+import QuoteScrapMappingNotice from '../components/quotation/QuoteScrapMappingNotice.vue'
+import { fetchQuoteDrawingMaterials } from '../api/technicalDataTasks'
 import DrawingBomPreview from '../components/quotation/DrawingBomPreview.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -1302,7 +1318,6 @@ import MaterialSpecialPricePanel from '../components/MaterialSpecialPricePanel.v
 import { savedMoney } from '../utils/jjbSheet'
 import QuoteBomAlternativeDrawer from '../components/QuoteBomAlternativeDrawer.vue'
 import TableTopScrollbar from '../components/TableTopScrollbar.vue'
-import { fetchMonthlyRepriceActiveLock } from '../api/monthlyReprice'
 import { useUserStore } from '../store/modules/user'
 import {
   checkQuotePriceSources,
@@ -1356,11 +1371,11 @@ import {
   priceValidityText,
 } from '../utils/pricePrepareDisplay'
 import {
-  isCostRunLockedByMonthlyReprice,
   differenceAmountClass,
   formatSnapshotDecimal,
 } from './quoteCuCostingUtils'
 
+import { drawingPriceLabel } from '../utils/technicalDataPrice'
 import { materialDifferenceWorkbook, materialDifferenceFilename } from '../utils/materialDifferenceExport'
 import { saveWorkbook } from '../utils/workbookTransfer'
 import SupplierPriceReviewPanel from '../components/SupplierPriceReviewPanel.vue'
@@ -1397,7 +1412,7 @@ async function onDrawingState(workspace) {
   const next = `${workspace.current?.localTaskId}:${workspace.current?.taskState}:${workspace.current?.consumptionState}:${workspace.workflowStage}:${workspace.sourceVersionId}`
   const changed = lastDrawingState && lastDrawingState !== next
   lastDrawingState = next
-  await drawingContinuation.accept(workspace)
+  if (quotationWritesAllowed.value) await drawingContinuation.accept(workspace)
   if (changed && workspace.current?.taskState === 'RECEIVED') await refreshWorkbench()
 }
 // 历史入口同时承载首次报价和后续重新核算，必须把两类结果明确区分，避免用户误认版本。
@@ -1472,7 +1487,7 @@ const costRunLoading = ref(false)
 const costRunActionLoading = ref(false)
 const costRun = ref(emptyCostRunResponse())
 const costRunError = ref('')
-const activeRepriceLock = ref({ locked: false })
+const repriceLockMessage = '本报价单所属业务单元正在月度调价，可查看已有资料和成本结果。业务总监确认调价后可继续报价。'
 const selectedCostRunVersionId = ref(null)
 const traceDrawerVisible = ref(false)
 const traceVersion = ref(null)
@@ -1539,7 +1554,7 @@ const alternativeReviewMessage = computed(() => alternativeReviewWarning({
 const quoteBomWorkspaceStatusText = computed(() => {
   const status = String(costingWorkspace.value.workspaceStatus || '').toUpperCase()
   if (status === 'STALE') return '规则或选择已变化，待重算'
-  if (status === 'WAIT_BOM') return effectiveBomCanPrepare(effectiveBom.value) ? '待生成报价物料' : '待准备 BOM'
+  if (status === 'WAIT_BOM') return drawingPreparation.value.phase === 'ACCEPTED' || effectiveBomCanPrepare(effectiveBom.value) ? '待生成报价物料' : '待准备 BOM'
   if (bomRows.value.length > 0) return '已生成'
   return '待生成'
 })
@@ -1634,6 +1649,7 @@ const effectiveBomStateInfo = computed(() => {
   if (inputTabsNeedRefresh.value && costingWorkspace.value.workspaceStatus === 'SUCCESS') {
     return { label: '已就绪', type: 'success' }
   }
+  if (drawingPreparation.value.phase) return { label: drawingPreparation.value.phaseLabel, type: 'info' }
   if (drawingPreparation.value.applies && (drawingPreparation.value.pendingImport || drawingPreparation.value.issues.length))
     return { label: drawingPreparation.value.type === 'error' ? '资料读取或处理异常' : drawingPreparation.value.pendingImport ? '待继续准备BOM' : '待补齐BOM资料',
       type: drawingPreparation.value.type === 'error' ? 'danger' : 'warning' }
@@ -1748,15 +1764,15 @@ const previousPriceIssueResolved = computed(() => !historyViewMode.value
   && !loading.value && !refreshingTabs.value && !inputTabsNeedRefresh.value
   && !pricePrepareLoading.value && !autoPriceSourceChecking.value && !pricePrepareActionLoading.value
   && !costRunActionLoading.value && !hasRunningCostVersion.value)
-const costRunRepriceLocked = computed(() => isCostRunLockedByMonthlyReprice(
-  activeRepriceLock.value,
-  { permissions: userStore.permissions, roles: userStore.roles },
-))
+const costRunRepriceLocked = computed(() => workbench.value.quotationBlockedByReprice === true)
+const quotationWritesAllowed = computed(() => !historyViewMode.value && !workbenchLoadError.value
+  && workbench.value.header?.oaNo === oaNo.value && String(workbench.value.item?.id) === itemId.value
+  && workbench.value.quotationBlockedByReprice === false)
 const canStartCostRun = computed(() => Boolean(costRun.value.canStartTrial)
-  && (inputTabsNeedRefresh.value || pricePrepareReady.value) && !costRunRepriceLocked.value)
+  && (inputTabsNeedRefresh.value || pricePrepareReady.value) && quotationWritesAllowed.value)
 const costRunBlockingText = computed(() => {
   if (costRunRepriceLocked.value) {
-    return activeRepriceLock.value.message || '当前业务单元正在月度调价，暂不能发起成本核算'
+    return repriceLockMessage
   }
   const reasons = costRun.value.blockingReasons || []
   if (reasons.length > 0) return displayBusinessText(reasons.join('；'))
@@ -1781,7 +1797,7 @@ const productCostingActionLabel = computed(() => (
   currentSuccessVersion.value?.id ? '重新核算本产品' : '核算本产品'
 ))
 const hasStaleCostVersion = computed(() => costRunVersions.value.some((row) => row?.stale))
-const currentCostingBlockText = computed(() => previousPriceIssueResolved.value
+const currentCostingBlockText = computed(() => acceptedDrawingReady.value ? '' : previousPriceIssueResolved.value
   ? `当前价格源已齐全，可${currentSuccessVersion.value?.id ? '重新' : '继续'}核算`
   : currentCostingBlockLabel({
   historyView: historyViewMode.value,
@@ -1819,28 +1835,95 @@ const displayedPeriodMonth = computed(() => (
     ? displayedCostVersion.value.pricingMonth || displayedCostVersion.value.resultPeriod || '-'
     : workbench.value.periodMonth || '-'
 ))
+// 图库组树与生成正式报价物料是两步。只预览本次图库版本，已有正式明细继续走原工作台。
+const composedDrawingAwaitingRows = computed(() => {
+  const root = effectiveBom.value.nodes[0]
+  const version = currentDrawingWorkspace.value?.sourceVersionId
+  if (root?.sourceBomType !== 'E_DRAWING' || !version || effectiveBomPreviewActive.value || bomRows.value.length) return false
+  const batch = root.sourceBomBatchId || ''
+  return batch.startsWith(`ED_DRAFT:${version}:`) || batch === `SUPPLEMENT_VERSION:${version}`
+})
+const partialDrawing = computed(() => !pricingBomReadyForNextStep.value && !inputTabsNeedRefresh.value
+  && drawingBomAvailable.value && (showDrawingBomPreview.value || composedDrawingAwaitingRows.value))
 watch(() => [oaNo.value, itemId.value, displayedPeriodMonth.value, historyViewMode.value,
   currentDrawingWorkspace.value?.sourceVersionId, currentDrawingWorkspace.value?.workflowStage,
   currentDrawingWorkspace.value?.current?.consumedResultId, classificationRevision.value,
   presentedEffectiveBom.value.state, presentedEffectiveBom.value.nodes.length,
-  presentedEffectiveBom.value.blockIssues.length, drawingBomVisible.value], async () => {
+  presentedEffectiveBom.value.blockIssues.length, drawingBomVisible.value, partialDrawing.value], async () => {
   const id = ++drawingResolutionRead, state = currentDrawingWorkspace.value
   drawingResolution.value = null; drawingResolutionError.value = ''; drawingResolutionLoading.value = false
   if (!hasCurrentDrawingSource(state)) return
-  if (effectiveBomCanPrepare(presentedEffectiveBom.value) && !drawingBomVisible.value) return
+  if (effectiveBomCanPrepare(presentedEffectiveBom.value) && !drawingBomVisible.value && !partialDrawing.value) return
   drawingResolutionLoading.value = true
   try {
     const result = await fetchElectronicDrawingMaterialResolution(state.itemId, state.accountingMonth)
     if (id !== drawingResolutionRead) return
     if (String(result.sourceVersionId) !== String(state.sourceVersionId)
         || String(result.productTaskId) !== String(state.itemId)
-        || result.accountingMonth !== state.accountingMonth) throw new Error('BOM资料版本已变化，请刷新后核对')
+        || result.accountingMonth !== state.accountingMonth || result.taskVersion == null) throw new Error('BOM资料版本已变化，请刷新后核对')
     drawingResolution.value = result
   } catch (error) {
     if (id === drawingResolutionRead) drawingResolutionError.value = error?.message || 'BOM资料读取失败，请重试'
   } finally { if (id === drawingResolutionRead) drawingResolutionLoading.value = false }
 }, { immediate: true })
 onBeforeUnmount(() => { drawingResolutionRead++ })
+
+const partialSteps = ['QUOTE_BOM', 'PRICE_TYPE_CONFIRMATION', 'PRICE_SOURCE_SUPPLEMENT']
+const drawingMaterials = ref(null), drawingMaterialLoading = ref(false), drawingMaterialError = ref('')
+const acceptedDrawing = computed(() => partialDrawing.value && composedDrawingAwaitingRows.value
+  && !materialError.value && !workbenchLoadError.value && acceptedDrawingInputs(
+    drawingResolution.value, supplement.value, effectiveBomCanPrepare(effectiveBom.value)))
+const acceptedSteps = computed(() => acceptedDrawing.value && !drawingMaterialError.value
+  ? checkedDrawingSteps(drawingMaterials.value, materialState.value?.canCost === true && !costRunRepriceLocked.value
+      && !hasRunningCostVersion.value && ['WAIT_BOM', 'WAIT_TECH_DATA', 'WAIT_PRICE', 'READY'].includes(storedCostingWorkspace.value.workspaceStatus)) : {})
+const acceptedDrawingReady = computed(() => Boolean(acceptedSteps.value.COST_RUN))
+const missingDrawingPrices = computed(() => new Set((drawingMaterials.value?.demands || [])
+  .filter(row => row.requiresEntry).map(row => row.entryKey)).size)
+const drawingMaterialScope = computed(() => partialDrawing.value && drawingResolution.value ? JSON.stringify([oaNo.value, itemId.value,
+  displayedPeriodMonth.value, drawingResolution.value.sourceVersionId, drawingResolution.value.taskVersion,
+  classificationRevision.value, userStore.businessUnitType, userStore.userId]) : '')
+let drawingMaterialRequest = 0
+async function loadDrawingMaterials() {
+  if (!drawingMaterialScope.value || !acceptedDrawing.value && !partialSteps.includes(activeTab.value)) return
+  const prices = acceptedDrawing.value || activeTab.value !== 'QUOTE_BOM'
+  if (drawingMaterials.value && (!prices || drawingMaterials.value.pricesChecked)) return
+  const request = ++drawingMaterialRequest
+  const scope = drawingMaterialScope.value
+  const { sourceVersionId, taskVersion } = drawingResolution.value
+  drawingMaterialError.value = ''; drawingMaterialLoading.value = true
+  try {
+    const result = await fetchQuoteDrawingMaterials(itemId.value, {
+      oaNo: oaNo.value, accountingMonth: displayedPeriodMonth.value, sourceVersionId, taskVersion, prices,
+    })
+    if (request !== drawingMaterialRequest || drawingMaterialScope.value !== scope) return
+    if (String(result.itemId) !== itemId.value || result.month !== displayedPeriodMonth.value
+        || String(result.sourceVersionId) !== String(sourceVersionId) || result.taskVersion !== taskVersion
+        || !Array.isArray(result.materials) || !Array.isArray(result.demands) || prices && !result.pricesChecked)
+      throw Error('图库资料已更新，请重新检查')
+    drawingMaterials.value = result
+  } catch (cause) {
+    if (request === drawingMaterialRequest) drawingMaterialError.value = cause?.message || '物料检查失败，请重试'
+  } finally { if (request === drawingMaterialRequest) drawingMaterialLoading.value = false }
+}
+function refreshDrawingMaterials() { return refreshWorkbench() }
+function openDrawingPriceSupplement() {
+  router.push({ path: '/collaboration/tasks', query: { oaNo: oaNo.value, oaFormItemId: itemId.value,
+    accountingMonth: displayedPeriodMonth.value, focusModule: 'PRICE', returnTab: 'PRICE_SOURCE_SUPPLEMENT' } })
+}
+watch([drawingMaterialScope, activeTab, acceptedDrawing], ([scope, tab, accepted], [previousScope, previousTab, wasAccepted] = []) => {
+  if (scope !== previousScope || accepted !== wasAccepted) {
+    drawingMaterialRequest++; drawingMaterials.value = null; drawingMaterialError.value = ''; drawingMaterialLoading.value = false
+  }
+  if (!drawingMaterialLoading.value || tab !== 'QUOTE_BOM' && previousTab === 'QUOTE_BOM') void loadDrawingMaterials()
+}, { immediate: true })
+onBeforeUnmount(() => { drawingMaterialRequest++ })
+function partialTabLabel(code) {
+  if (drawingResolutionError.value || drawingMaterialError.value) return '待重新检查'
+  if (code === 'QUOTE_BOM') return drawingMaterials.value ? `已列 ${drawingMaterials.value.materials.length} 条` : '查看已确定项'
+  if (!drawingMaterials.value?.pricesChecked) return code === 'PRICE_TYPE_CONFIRMATION' ? '可查来源' : '可查缺价'
+  if (code === 'PRICE_SOURCE_SUPPLEMENT' && missingDrawingPrices.value) return `待补 ${missingDrawingPrices.value} 项`
+  return '已查部分物料'
+}
 
 const costPartRows = computed(() => (costRun.value.partItems || []).map((row, index) => ({
   key: `PART-${row.bomRowId || row.partCode || index}`,
@@ -1864,6 +1947,7 @@ const hasCostRunResult = computed(() =>
 const inputGapGuideVisible = computed(() => route.query.guide === 'costing-input-gap')
 const workflowGuideVisible = computed(() =>
   !historyViewMode.value
+  && !acceptedDrawingReady.value
   && !submittedGapResolved.value
   && (!currentSuccessVersion.value?.id || ['WAIT_TECH_DATA', 'WAIT_BOM', 'WAIT_PRICE_TYPE', 'WAIT_PRICE', 'SYSTEM_FAILED']
     .includes(costingWorkspace.value.workspaceStatus))
@@ -1881,7 +1965,11 @@ const costingStatusSummary = computed(() => {
   if (historyViewMode.value) return `${historyResultLabel.value} · 只读`
   if (materialError.value) return '资料状态读取失败'
   if (costRunActionLoading.value || hasRunningCostVersion.value) return '正在核算'
+  if (drawingPreparation.value.phase) return drawingPreparation.value.phaseLabel
   if (materialState.value?.canCost === false) return '暂不能核算'
+  if (acceptedDrawingReady.value) return '补录资料已生效，可核算本产品'
+  if (acceptedDrawing.value && !costRunRepriceLocked.value && isWaitingForBom())
+    return drawingMaterialError.value ? '补录资料已生效，取价检查失败' : '补录资料已生效，待核对取价'
   if (drawingPreparation.value.applies && (drawingPreparation.value.pendingImport || drawingPreparation.value.issues.length)) return drawingPreparation.value.title
   if (submittedGapResolved.value) return '补录已提交，待核算'
   if (showDrawingBomPreview.value) return '图库明细已接收，待完善物料后继续核算'
@@ -1892,7 +1980,7 @@ const costingStatusSummary = computed(() => {
 const costingPreviousIssueDetail = computed(() => previousPriceIssueResolved.value
   ? costingWorkspace.value.lastErrorMessage || localWorkflowGuideText.value : '')
 const costingIssueDetail = computed(() => drawingPreparation.value.applies
-  && (drawingPreparation.value.pendingImport || drawingPreparation.value.issues.length)
+  && (drawingPreparation.value.phase || drawingPreparation.value.pendingImport || drawingPreparation.value.issues.length)
   ? [drawingPreparation.value.message, ...drawingPreparation.value.issues.map(issue => [issue.title, issue.materialCode, issue.message].filter(Boolean).join(' · '))].join('\n')
   : previousPriceIssueResolved.value
   ? `${currentCostingBlockText.value}。${currentSuccessVersion.value?.id ? '已有历史成功结果，本次尚未更新成本。' : '本次尚未生成成功成本。'}`
@@ -1914,6 +2002,7 @@ async function viewCostingIssue() {
 const inputGapGuideText = computed(() => {
   const workspaceStatus = String(costingWorkspace.value.workspaceStatus || '').toUpperCase()
   const blockedStep = normalizeTabCode(workbench.value.workflowStatus?.currentBlockedStep)
+  if (drawingPreparation.value.phase) return drawingPreparation.value.message
   if (workspaceStatus === 'WAIT_TECH_DATA') {
     return costingWorkspace.value.lastErrorMessage || '当前月份缺少已审核生效的技术资料，请由产品技术处理后重新核算'
   }
@@ -1933,18 +2022,19 @@ const inputGapGuideText = computed(() => {
 })
 
 const modelPreparing = ref(false)
-const canPrepareModel = computed(() => userStore.permissions?.some(p => ['*:*:*', 'ingest:quote:cost-run:execute'].includes(p))
-  && header.value?.oaWorkflow?.canCost !== false)
+const hasCostRunPermission = computed(() => userStore.permissions?.some(p => ['*:*:*', 'ingest:quote:cost-run:execute'].includes(p)))
+const canPrepareModel = computed(() => hasCostRunPermission.value && header.value?.oaWorkflow?.canCost !== false)
 const awaitingModelProduct = computed(() => workbench.value.modelBomMatch?.candidates?.length > 1 && !workbench.value.modelBomMatch.selected)
 async function selectModelProduct(code) {
-  if (modelPreparing.value || !canPrepareModel.value) return
+  if (modelPreparing.value || !canPrepareModel.value || !quotationWritesAllowed.value) return
+  const scope = workbench.value
   const match = workbench.value.modelBomMatch
   modelPreparing.value = true
   try {
     await prepareQuoteModelProduct(oaNo.value, itemId.value, { month: match.month, model: match.model, materialCode: code })
     await loadWorkbench({ resetTab: true })
   } catch (error) {
-    ElMessage.error(error?.message || '准备所选料号的 BOM 失败')
+    if (!applyQuotationLock(error, scope)) ElMessage.error(error?.message || '准备所选料号的 BOM 失败')
   } finally {
     modelPreparing.value = false
   }
@@ -1953,6 +2043,8 @@ async function selectModelProduct(code) {
 async function loadWorkbench(options = {}) {
   const { resetTab = false, loadChildren = true, costResultOnly = false, revealInputsEarly = false } = options
   if (!oaNo.value || !itemId.value) return
+  const no = oaNo.value, id = itemId.value, history = historyViewMode.value
+  const current = () => no === oaNo.value && id === itemId.value && history === historyViewMode.value
   workbenchLoadError.value = ''
   if (workbench.value.item?.id && String(workbench.value.item.id) !== String(itemId.value)) {
     workbench.value = { header: {}, item: {}, bomRows: [], tabs: [], workflowStatus: {} }
@@ -1967,12 +2059,8 @@ async function loadWorkbench(options = {}) {
       const resultRequest = workbench.value.periodMonth
         ? loadCostRun(false)
         : headerRequest.then(header => loadCostRun(false, header.periodMonth))
-      const [nextWorkbench] = await Promise.all([
-        headerRequest,
-        resultRequest,
-        loadActiveRepriceLock(),
-      ])
-      workbench.value = nextWorkbench
+      const [nextWorkbench] = await Promise.all([headerRequest, resultRequest])
+      if (current()) workbench.value = nextWorkbench
       return
     }
     clearEffectiveBom()
@@ -1980,42 +2068,39 @@ async function loadWorkbench(options = {}) {
       fetchQuoteCostingWorkbench(oaNo.value, itemId.value),
       historyViewMode.value ? Promise.resolve() : materials.refresh(),
     ])
+    if (!current()) return
     workbench.value = nextWorkbench
     if (historyViewMode.value) {
       activeTab.value = 'COST_RUN'
       resetCurrentInputTabs()
-      await Promise.allSettled([loadCostRun(false), loadActiveRepriceLock()])
+      await loadCostRun(false)
       return
     }
-    if (nextWorkbench.modelBomMatch && awaitingModelProduct.value) {
+    if (nextWorkbench.modelBomMatch && awaitingModelProduct.value && !costRunRepriceLocked.value) {
       resetCurrentInputTabs()
       return
     }
     const match = nextWorkbench.modelBomMatch
-    if (match?.selected && canPrepareModel.value && (!match.saved || !nextWorkbench.buildBatchId)) {
-      const no = oaNo.value, id = itemId.value
-      await prepareQuoteModelProduct(no, id, { month: match.month, model: match.model, materialCode: match.selected })
-      if (no !== oaNo.value || id !== itemId.value) return
-      workbench.value = await fetchQuoteCostingWorkbench(no, id)
+    if (match?.selected && canPrepareModel.value && quotationWritesAllowed.value && (!match.saved || !nextWorkbench.buildBatchId)) {
+      await prepareAndReload(() => prepareQuoteModelProduct(no, id, { month: match.month, model: match.model, materialCode: match.selected }))
+      if (!current()) return
     }
     if (resetTab || !activeTab.value) {
       activeTab.value = 'PRODUCT_DETAIL'
     }
     await loadEffectiveBom()
-    const scope = { no: oaNo.value, id: itemId.value, month: nextWorkbench.periodMonth }
-    if (isWaitingForBom() && nextWorkbench.costingWorkspace?.workspaceStatus === 'WAIT_BOM'
+    if (!current()) return
+    if (quotationWritesAllowed.value && isWaitingForBom() && nextWorkbench.costingWorkspace?.workspaceStatus === 'WAIT_BOM'
         && !nextWorkbench.costingWorkspace.currentBomBuildBatchId && !nextWorkbench.costingWorkspace.currentCostVersionId
         && effectiveBomCanPrepare(effectiveBom.value) && effectiveBom.value.nodes[0]?.sourceBomType === 'U9'
-        && userStore.permissions?.some(p => ['*:*:*', 'ingest:quote:cost-run:execute'].includes(p))) {
-      await checkTechnicalDataSources(scope.id, scope.month)
-      if (scope.no !== oaNo.value || scope.id !== itemId.value) return
-      workbench.value = await fetchQuoteCostingWorkbench(scope.no, scope.id)
+        && hasCostRunPermission.value) {
+      await prepareAndReload(() => checkTechnicalDataSources(id, nextWorkbench.periodMonth))
+      if (!current()) return
     }
-    if (isWaitingForBom()) {
+    if (isWaitingForBom() && !costRunRepriceLocked.value) {
       if (effectiveBom.value.nodes.length === 0 && effectiveBom.value.state !== 'ERROR' && !effectiveBom.value.blockIssues.length) applyStoredBomGap()
       resetCurrentInputTabs()
       resetCostRunResult()
-      activeRepriceLock.value = { locked: false }
       applyInputGapGuide()
       return
     }
@@ -2027,6 +2112,7 @@ async function loadWorkbench(options = {}) {
     }
     applyInputGapGuide()
   } catch (error) {
+    if (!current()) return
     workbenchLoadError.value = error?.message || '获取核算工作台失败'
     if (!costResultOnly) {
       clearEffectiveBom('ERROR')
@@ -2034,8 +2120,10 @@ async function loadWorkbench(options = {}) {
     }
     ElMessage.error(workbenchLoadError.value)
   } finally {
-    loading.value = false
-    if (!costResultOnly && loadChildren && !historyViewMode.value) await ensurePriceSourceChecked()
+    if (current()) {
+      loading.value = false
+      if (!costResultOnly && loadChildren && !historyViewMode.value) await ensurePriceSourceChecked()
+    }
   }
 }
 
@@ -2059,7 +2147,16 @@ function applyStoredBomGap() {
   })
 }
 
+let refreshInFlight
 async function refreshWorkbench() {
+  const scope = JSON.stringify([oaNo.value, itemId.value, historyVersionId.value])
+  if (refreshInFlight?.scope === scope) return refreshInFlight.request
+  const request = refreshCurrentWorkbench()
+  refreshInFlight = { scope, request }
+  try { await request }
+  finally { if (refreshInFlight?.request === request) refreshInFlight = null }
+}
+async function refreshCurrentWorkbench() {
   classificationRevision.value++
   autoPriceSourceCheckedKey.value = ''
   await loadWorkbench({ resetTab: false, loadChildren: true })
@@ -2070,7 +2167,7 @@ async function refreshWorkbench() {
 async function refreshAllTabData() {
   if (effectiveBom.value.state === 'NOT_PREPARED') {
     resetCurrentInputTabs()
-    await Promise.allSettled([loadCostRun(false), loadActiveRepriceLock()])
+    await loadCostRun(false)
     return
   }
   refreshingTabs.value = true
@@ -2080,7 +2177,6 @@ async function refreshAllTabData() {
     pricingBomReadyForNextStep.value ? loadPriceType(false) : Promise.resolve(),
     loadPricePrepare(false),
     loadCostRun(false),
-    loadActiveRepriceLock(),
   ])
   refreshingTabs.value = false
 }
@@ -2160,6 +2256,7 @@ async function openAlternativeDrawer() {
 }
 
 async function previewAlternativeSelection({ group, selectedMaterialCode }) {
+  if (!quotationWritesAllowed.value) return
   const groupKey = String(group?.alternativeGroupKey || '').trim()
   const materialCode = String(selectedMaterialCode || '').trim()
   if (!groupKey || !materialCode || !workbench.value.periodMonth) return
@@ -2219,7 +2316,8 @@ async function loadAlternativeHistory(group, showError = true) {
 }
 
 async function saveAlternativeSelection({ group, selectedMaterialCode }) {
-  if (!alternativeFeatureEnabled.value) return
+  if (!alternativeFeatureEnabled.value || !quotationWritesAllowed.value) return
+  const scope = workbench.value
   if (!group?.alternativeGroupKey || !selectedMaterialCode) return
   if (alternativeSelectionDisabled({
     canSelect: canSelectAlternative.value,
@@ -2259,6 +2357,7 @@ async function saveAlternativeSelection({ group, selectedMaterialCode }) {
     ElMessage.success(formatAlternativeRebuildSummary(result))
     await offerImmediateRecalculation()
   } catch (error) {
+    if (applyQuotationLock(error, scope)) return
     const message = alternativeErrorMessage(error)
     ElMessage.error(message)
     if (/ALT_SELECTION_CONFLICT|ALT_SOURCE_STALE/.test(String(error?.message || ''))) {
@@ -2275,6 +2374,7 @@ async function refreshAfterAlternativeSelection() {
 }
 
 async function offerImmediateRecalculation() {
+  if (!quotationWritesAllowed.value) return
   try {
     await ElMessageBox.confirm(
       '当前产品的核算输入已变化，是否立即重新核算？',
@@ -2291,12 +2391,24 @@ async function offerImmediateRecalculation() {
   await submitProductCosting('RULE_CHANGED')
 }
 
-async function loadActiveRepriceLock() {
+function applyQuotationLock(error, scope) {
+  if (error?.resultCode !== 423) return false
+  if (workbench.value === scope) workbench.value = { ...scope, quotationBlockedByReprice: true }
+  return true
+}
+
+// 调价可能在读取工作台后开始。遇到写入门禁时保留已读结果，继续加载可查看的资料。
+async function prepareAndReload(action) {
+  const scope = workbench.value
   try {
-    activeRepriceLock.value = await fetchMonthlyRepriceActiveLock() || { locked: false }
+    await action()
   } catch (error) {
-    activeRepriceLock.value = { locked: false }
+    if (applyQuotationLock(error, scope)) return
+    throw error
   }
+  if (workbench.value !== scope) return
+  const next = await fetchQuoteCostingWorkbench(scope.header.oaNo, scope.item.id)
+  if (workbench.value === scope) workbench.value = next
 }
 
 function applyInputGapGuide() {
@@ -2391,7 +2503,7 @@ async function completePriceSourceMaintenance(result, continueCosting = true) {
     || result?.oaNo !== oaNo.value || String(result?.oaFormItemId) !== itemId.value
     || result?.periodMonth !== workbench.value.periodMonth) return
   pricePrepare.value = result
-  if (continueCosting && result.readiness?.status === 'READY') {
+  if (continueCosting && quotationWritesAllowed.value && result.readiness?.status === 'READY') {
     await submitProductCosting()
     return
   }
@@ -2546,6 +2658,8 @@ async function editShapeFromSheet(row) {
 }
 
 async function preparePricingBomForNextStep(force = false) {
+  if (!quotationWritesAllowed.value) return false
+  const scope = workbench.value
   if (pricingBomReadyForNextStep.value && !force) return true
   if (effectiveBomPreparing.value) return false
   if (!effectiveBomCanPrepare(effectiveBom.value)) {
@@ -2565,7 +2679,7 @@ async function preparePricingBomForNextStep(force = false) {
     ElMessage.success('已按当前计价 BOM 生成报价物料明细')
     return true
   } catch (error) {
-    ElMessage.error(error?.message || '生成报价物料明细失败')
+    if (!applyQuotationLock(error, scope)) ElMessage.error(error?.message || '生成报价物料明细失败')
     return false
   } finally {
     effectiveBomPreparing.value = false
@@ -2588,7 +2702,7 @@ function materialIdentityLabel(node) {
   if (code.startsWith('DRAWING:') || code.startsWith('DRAWING#')) {
     return `图号：${node.drawingNo || node.drawingCode || code.replace(/^DRAWING[:#]/, '')}`
   }
-  return code || '-'
+  return drawingPriceLabel(code, node?.materialSpec || node?.specification, node?.drawingNo || node?.model) || '-'
 }
 
 function expandBomTree() {
@@ -2681,6 +2795,8 @@ function openMaterialPriceTypePage() {
 }
 
 async function generatePricePrepare(successText = '最终价格已生成') {
+  if (!quotationWritesAllowed.value) return false
+  const scope = workbench.value
   pricePrepareActionLoading.value = true
   try {
     await generateQuotePricePrepare(oaNo.value, itemId.value, {
@@ -2689,7 +2805,7 @@ async function generatePricePrepare(successText = '最终价格已生成') {
     await refreshAfterAction(successText)
     return true
   } catch (error) {
-    ElMessage.error(error?.message || '生成最终价格失败')
+    if (!applyQuotationLock(error, scope)) ElMessage.error(error?.message || '生成最终价格失败')
     return false
   } finally {
     pricePrepareActionLoading.value = false
@@ -2697,7 +2813,7 @@ async function generatePricePrepare(successText = '最终价格已生成') {
 }
 
 async function runPriceSourceCheck(successText = '价格源已自动检查', refreshCandidates = false) {
-  if (pricePrepareActionLoading.value || autoPriceSourceChecking.value) {
+  if (!hasCostRunPermission.value || pricePrepareActionLoading.value || autoPriceSourceChecking.value) {
     return false
   }
   autoPriceSourceChecking.value = true
@@ -2734,7 +2850,7 @@ async function ensurePriceSourceChecked() {
   if (activeTab.value !== 'PRICE_SOURCE_SUPPLEMENT' || loading.value || refreshingTabs.value || pricePrepareLoading.value) return
   if (route.query.refreshPriceSource === '1' || returnPriceSourceRefreshing.value || costRunActionLoading.value) return
   const tab = currentPriceSourceTab()
-  if (isBlockedTab(tab)) return
+  if (partialDrawing.value || isBlockedTab(tab)) return
   const checkKey = priceSourceAutoCheckKey()
   if (autoPriceSourceCheckedKey.value === checkKey) return
   const checked = await runPriceSourceCheck('价格源已自动检查')
@@ -3065,10 +3181,8 @@ function canConfirmNoScrap(row) {
 
 async function submitProductCosting(reason = 'USER_REQUEST') {
   if (costRunActionLoading.value || historyViewMode.value) return
-  if (costRunRepriceLocked.value) {
-    ElMessage.warning(activeRepriceLock.value.message || '当前业务单元正在月度调价，暂不能发起成本核算')
-    return
-  }
+  if (!quotationWritesAllowed.value) return
+  const scope = workbench.value
   costRunActionLoading.value = true
   costRunError.value = ''
   try {
@@ -3113,6 +3227,7 @@ async function submitProductCosting(reason = 'USER_REQUEST') {
     costRunError.value = localWorkflowGuideText.value
     ElMessage.error(costRunError.value)
   } catch (error) {
+    if (applyQuotationLock(error, scope)) return
     costRunError.value = error?.message || '开始核算失败'
     ElMessage.error(costRunError.value)
   } finally {
@@ -3324,6 +3439,8 @@ function beforeWorkbenchTabLeave() {
 
 function tabBadgeLabel(tab) {
   const code = normalizeTabCode(tab?.code)
+  if (acceptedSteps.value[code]) return acceptedSteps.value[code].label
+  if (partialDrawing.value && partialSteps.includes(code)) return partialTabLabel(code)
   if (inputTabsNeedRefresh.value && costingWorkspace.value.workspaceStatus === 'SUCCESS') {
     const completedLabels = {
       PRODUCT_DETAIL: '已就绪', QUOTE_BOM: '已生成', PRICE_TYPE_CONFIRMATION: '已识别',
@@ -3336,6 +3453,7 @@ function tabBadgeLabel(tab) {
   }
   if (code === 'QUOTE_BOM') {
     if (drawingPreparation.value.applies && drawingPreparation.value.pendingImport) return '待BOM准备'
+    if (drawingPreparation.value.phase === 'ACCEPTED' || isWaitingForBom() && effectiveBomCanPrepare(presentedEffectiveBom.value)) return '待生成报价物料'
     if (isWaitingForBom()) return '待准备 BOM'
     if (showDrawingBomPreview.value) return '待生成计价明细'
     const workspaceStatus = String(costingWorkspace.value.workspaceStatus || '').toUpperCase()
@@ -3381,10 +3499,14 @@ function tabBadgeLabel(tab) {
 
 function tabBadgeType(tab) {
   const code = normalizeTabCode(tab?.code)
+  if (acceptedSteps.value[code]) return acceptedSteps.value[code].type
+  if (partialDrawing.value && partialSteps.includes(code))
+    return code === 'PRICE_SOURCE_SUPPLEMENT' && missingDrawingPrices.value ? 'warning' : 'info'
   if (code === 'PRODUCT_DETAIL') {
     return effectiveBomStateInfo.value.type
   }
   if (code === 'QUOTE_BOM') {
+    if (drawingPreparation.value.phase || isWaitingForBom() && effectiveBomCanPrepare(presentedEffectiveBom.value)) return 'info'
     if (drawingPreparation.value.applies && (drawingPreparation.value.pendingImport || drawingPreparation.value.issues.length)) return drawingPreparation.value.type === 'error' ? 'danger' : 'warning'
     if (isWaitingForBom()) return 'danger'
     if (showDrawingBomPreview.value) return 'warning'
@@ -3710,6 +3832,40 @@ watch(() => route.query.refreshPriceSource, () => {
   refreshPriceSourceFromReturn()
 })
 
+// Returning by router mounts a fresh screen. A tab held open during technical approval
+// or an administrator's submission must also reread this product's tree and six steps.
+let leftProductPage = false
+let supplementPoll
+let pollingSupplement = false
+async function checkPendingSupplement() {
+  const before = supplement.value
+  if (!before || before.status === 'SUBMITTED' || document.hidden || pollingSupplement
+      || loading.value || costRunActionLoading.value || effectiveBomPreviewActive.value) return
+  pollingSupplement = true
+  try {
+    await materials.refresh()
+    if (before.taskId === supplement.value?.taskId && before.status !== supplement.value.status)
+      await refreshWorkbench()
+  } finally { pollingSupplement = false }
+}
+function resumeProductPage(event) {
+  if (document.visibilityState === 'hidden') { leftProductPage = true; return }
+  if (!leftProductPage && !event.persisted) return
+  leftProductPage = false
+  if (historyViewMode.value || initializingWorkbench || !oaNo.value || !itemId.value) return
+  lastDrawingState = ''
+  void refreshWorkbench()
+}
+onMounted(() => {
+  supplementPoll = window.setInterval(checkPendingSupplement, 30000)
+  document.addEventListener('visibilitychange', resumeProductPage)
+  window.addEventListener('pageshow', resumeProductPage)
+})
+onBeforeUnmount(() => {
+  window.clearInterval(supplementPoll)
+  document.removeEventListener('visibilitychange', resumeProductPage)
+  window.removeEventListener('pageshow', resumeProductPage)
+})
 onMounted(() => initializeWorkbench())
 </script>
 

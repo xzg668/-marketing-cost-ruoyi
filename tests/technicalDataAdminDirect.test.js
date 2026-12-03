@@ -22,7 +22,7 @@ const product = { taskId: null, taskStatus: 'UNASSIGNED', product: { oaFormItemI
   modules: [{ moduleType: 'PROFILE', required: true }] }, accountingMonth: '2026-10' }
 test('admin directly starts an unassigned product, with no switch or OA dispatch', async () => {
   const h = startHarness(); await h.start(product)
-  assert.deepEqual(h.calls, [['start', 10, '2026-10'], ['open', 25], ['load']])
+  assert.deepEqual(h.calls, [['start', 10, '2026-10'], ['open', 25]])
 })
 test('finance and assigned products cannot enter the admin path', async () => {
   const finance = startHarness(false); await finance.start(product); assert.deepEqual(finance.calls, [])
@@ -34,7 +34,7 @@ test('each missing module opens the technician form at the selected module for a
     const entryModule = isBomModule(module) ? 'BOM' : module
     assert.equal(h.available(row, entryModule), true)
     await h.start(row, entryModule)
-    assert.deepEqual(h.calls, [['start', 10, '2026-10'], ['open', 25, entryModule], ['load']])
+    assert.deepEqual(h.calls, [['start', 10, '2026-10'], ['open', 25, entryModule]])
   }
 })
 test('opening the form does not wait for the list refresh', async () => {

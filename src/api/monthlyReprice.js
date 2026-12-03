@@ -1,9 +1,6 @@
 import { downloadAuthenticatedBlob } from '../utils/auxiliaryClassification'
 import { request } from './http'
 
-export const fetchMonthlyRepriceActiveLock = () =>
-  request('/api/v1/monthly-reprice/active-lock')
-
 export const fetchMonthlyRepriceBatches = (params) =>
   request('/api/v1/monthly-reprice/batches', { params })
 
@@ -25,12 +22,11 @@ export const fetchMonthlyComparisonHistoricalSources = (versionId, params) =>
 export const fetchMonthlyRepriceAuditLogs = (params) =>
   request('/api/v1/monthly-reprice/audit-logs', { params })
 
-export const fetchRepriceCurrent = () => request('/api/v1/monthly-reprice/1130/current')
+export const fetchRepriceCurrent = (options) => request('/api/v1/monthly-reprice/1130/current', options)
 export const startReprice = () => request('/api/v1/monthly-reprice/1130/start', { method: 'POST' })
 export const fetchUncalculatedReprice = (params) => request('/api/v1/monthly-reprice/1130/uncalculated', { params })
-export const recheckReprice = (no) => request(`/api/v1/monthly-reprice/1130/${encodeURIComponent(no)}/recheck`, { method: 'POST' })
 export const retryReprice = (no, selection) => request(`/api/v1/monthly-reprice/1130/${encodeURIComponent(no)}/retry`, { method: 'POST', body: selection })
-export const confirmReprice = (no, checkedRevision) => request(`/api/v1/monthly-reprice/1130/${encodeURIComponent(no)}/confirm`, { method: 'POST', body: { checkedRevision } })
+export const checkAndConfirmReprice = (no, resultRevision) => request(`/api/v1/monthly-reprice/1130/${encodeURIComponent(no)}/confirm`, { method: 'POST', body: { resultRevision }, suppressErrorToast: true })
 
 export const fetchMonthlyCostComparison = (params) => request('/api/v1/monthly-reprice/1130/comparison', { params: { ...params, metrics: params.metrics == null ? undefined : params.metrics.length ? params.metrics.join(',') : 'NONE' }, suppressErrorToast: true })
 

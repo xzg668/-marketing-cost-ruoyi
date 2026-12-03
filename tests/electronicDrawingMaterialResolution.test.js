@@ -166,3 +166,28 @@ test('最后一项保存后清理一次性返回标记并自动续跑当前产�
   assert.match(detailPage, /row\?\.workflow\?\.nextAction === 'START_COSTING'/)
   assert.match(detailPage, /submitSingleProductCosting\(row, 'ELECTRONIC_DRAWING_RESOLVED'\)/)
 })
+
+test('only a published technical raw relationship expands below each specific drawing occurrence', () => {
+  const technicalChildren = [{ nodeKey: 'r1', materialCode: 'RAW-A', materialName: '原材料 A', unit: 'kg', quantity: 0.072 }]
+  const nodes = ['item:A', 'item:B'].map(sourceSequence => ({ sourceSequence, processingState: 'MISSING_RAW',
+    matchStatus: 'TECH_OUTSOURCE', drawingCode: 'PST2A-07001', technicalChildren }))
+  assert.equal(buildDrawingSourceTree(nodes, {}, false)[0].children[0].children.length, 0)
+  const [a, b] = buildDrawingSourceTree(nodes, {}, true)[0].children.map(node => node.children[0])
+  assert.notEqual(a.sourceSequence, b.sourceSequence)
+  assert.equal(a.nodeOrigin, 'TECH_RAW')
+  assert.equal(a.quantity, .072)
+  assert.equal(a.resolvedUnit, 'kg')
+  assert.equal(a.canModify, false)
+})
+
+test('approved supply data can expose its real children before monthly publication, while a draft stays hidden', async () => {
+  const { drawingSupplyStatus } = await import('../src/utils/electronicDrawingMaterialResolution.js')
+  const items = [{ sourceSequence: 'A', matchStatus: 'TECH_MANUFACTURE', technicalChildren: [{ nodeKey: 'R', materialCode: 'RAW' }] }]
+  assert.equal(buildDrawingSourceTree(items, {}, false, 'ACCEPTED')[0].children[0].children.length, 1)
+  assert.equal(buildDrawingSourceTree(items, {}, true, 'WAIT_APPROVAL')[0].children[0].children.length, 0)
+  assert.equal(buildDrawingSourceTree(items, {}, true, 'EDITING')[0].children[0].children.length, 0)
+  assert.equal(drawingSupplyStatus({ supplyStatus: 'WAIT_APPROVAL' }), '待领导审批')
+  const existing = [{ ...items[0], matchStatus: 'AUTO_MATCHED', processingState: 'TECH_READY' }]
+  assert.equal(buildDrawingSourceTree(existing, {}, false, 'ACCEPTED')[0].children[0].children[0].resolvedMaterialCode, 'RAW')
+  assert.equal(buildDrawingSourceTree(existing, {}, false, 'WAIT_APPROVAL')[0].children[0].children.length, 0)
+})

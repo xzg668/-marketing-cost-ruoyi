@@ -62,6 +62,9 @@ export const publishTechnicalDataTasks = ({ requestId, oaFormItemIds, accounting
     suppressErrorToast: true,
   })
 
+export const fetchQuoteDrawingMaterials = (itemId, params) =>
+  request(`/api/v2/technical-data/quote-items/${id(itemId)}/preview/drawing-materials`, { params, suppressErrorToast: true })
+
 export const previewTechnicalData = (itemId, body) =>
   request(`/api/v2/technical-data/quote-items/${id(itemId)}/preview`, { method: 'POST', body, suppressErrorToast: true })
 
@@ -112,6 +115,31 @@ export const fetchQuoteTechnicalDataManufacturing = (itemId, accountingMonth) =>
 export const fetchTechnicalDataRawMaterial = (productId, materialNo) =>
   request(`/api/v2/technical-data/products/${id(productId)}/manufacturing/raw-material`, {
     params: { materialNo }, suppressErrorToast: true,
+  })
+
+export const fetchManufacturingMaterialOptions = (productId, keyword) =>
+  request(`/api/v2/technical-data/products/${id(productId)}/manufacturing/material-options`, {
+    params: { keyword, includeManual: true }, suppressErrorToast: true,
+  })
+
+export const fetchMaterialScrapOptions = (productId, sourceNodeId) =>
+  request(`/api/v2/technical-data/products/${id(productId)}/manufacturing/material-scrap-options`, {
+    params: { sourceNodeId }, suppressErrorToast: true,
+  })
+
+export const recordTechnicalScrapGap = (productId, body) =>
+  request(`/api/v2/technical-data/products/${id(productId)}/manufacturing/scrap-gap`, {
+    method: 'PUT', body, suppressErrorToast: true,
+  })
+
+export const fetchDrawingMaterialOptions = (productId, keyword) =>
+  request(`/api/v2/technical-data/products/${id(productId)}/manufacturing/drawing-material-options`, {
+    params: { keyword }, suppressErrorToast: true,
+  })
+
+export const saveDrawingSupply = (productId, body) =>
+  request(`/api/v2/technical-data/products/${id(productId)}/manufacturing/drawing-supply`, {
+    method: 'PUT', body, suppressErrorToast: true,
   })
 
 export const saveTechnicalDataManufacturing = (productId, body) =>
@@ -306,8 +334,8 @@ export const previewTechnicalDataSalaryUpload = (productId, file) => {
   })
 }
 
-export const fetchTechnicalDataPrice = productId =>
-  request(`/api/v2/technical-data/products/${id(productId)}/price`, { suppressErrorToast: true })
+export const fetchTechnicalDataPrice = (productId, versionId) =>
+  request(`/api/v2/technical-data/products/${id(productId)}/price`, { params: { versionId }, suppressErrorToast: true })
 
 export const fetchTechnicalDataPriceReferences = (productId, searchBy, keyword) =>
   request(`/api/v2/technical-data/products/${id(productId)}/price/references?${new URLSearchParams({ searchBy, keyword })}`, { suppressErrorToast: true })
@@ -321,4 +349,9 @@ export const recheckTechnicalDataPrice = productId =>
 export const checkTechnicalDataBomPrices = (productId) =>
   request(`/api/v2/technical-data/products/${id(productId)}/price/check-bom`, {
     method: 'POST', suppressErrorToast: true,
+  })
+
+export const fetchQuoteScrapMappingGaps = (itemId, accountingMonth) =>
+  request(`/api/v2/technical-data/quote-items/${id(itemId)}/manufacturing/scrap-mapping-gaps`, {
+    params: { accountingMonth }, suppressErrorToast: true,
   })

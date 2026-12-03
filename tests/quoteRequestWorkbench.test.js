@@ -776,6 +776,14 @@ describe('T11 报价单接入页面契约', () => {
     assert.match(materialPriceTypePageContent, /returnToWorkbench/)
   })
 
+  it('固定采购价仅允许查看 SRM 同步的公开采购价格', () => {
+    assert.match(priceFixedPageContent, /fetchFixedItems\(buildParams\(\)\)/)
+    assert.match(priceFixedPageContent, /label="来源系统"/)
+    assert.match(priceFixedPageContent, /label="同步批次"/)
+    assert.doesNotMatch(priceFixedPageContent, /<WorkbookActions\b|<el-(?:upload|dialog)\b/)
+    assert.doesNotMatch(priceFixedPageContent, /\b(?:createFixedItem|updateFixedItem|deleteFixedItem|importFixedItems)\b/)
+  })
+
   it('QWB-11 价格源维护页支持从核算工作台跳转后返回', () => {
     assert.match(costingWorkbenchPageContent, /function openPriceSource\(row\)/)
     assert.match(costingWorkbenchPageContent, /materialCode,\s*\n\s*pricingMonth,/)
@@ -826,10 +834,6 @@ describe('T11 报价单接入页面契约', () => {
     assert.doesNotMatch(costingWorkbenchPageContent, /prop="modifiedBy"/)
     assert.doesNotMatch(costingWorkbenchPageContent, />用量调整</)
     assert.doesNotMatch(quoteRequestApiContent, /costing-bom\/rows\/\$\{encodePath\(rowId\)\}/)
-    assert.match(
-      costingWorkbenchPageContent,
-      /loading\.value = true\s*try \{[\s\S]*?clearEffectiveBom\(\)[\s\S]*?finally \{\s*loading\.value = false/,
-    )
   })
 })
 

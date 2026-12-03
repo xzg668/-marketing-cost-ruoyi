@@ -184,3 +184,41 @@ test('当前详情读取失败可只读重试，关闭页面后不回填', async
   assert.equal(reads, 2)
   effect.stop()
 })
+
+test('a complete accepted gallery reports pending pricing BOM and retains real errors and scope guards', () => {
+  const drawing = { ...verified(), sourceVersionId: 60, current: { ...verified().current, consumedResultId: 31 } }
+  const resolution = { productTaskId: 7, sourceVersionId: 60, accountingMonth: '2026-11', complete: true,
+    supplyStatus: 'ACCEPTED', bomComposed: true, bomPublished: false,
+    items: [{ matchStatus: 'TECH_MANUFACTURE', processingState: 'TECH_READY' }, { matchStatus: 'TECH_PURCHASE', processingState: 'PURCHASE' }] }
+  const effectiveBom = { state: 'BLOCKED', nodes: [], blockIssues: [{ issueCode: 'MONTHLY_BOM_NOT_READY',
+    message: '系统未能从已有原始BOM生成本次计价BOM，请联系管理员检查数据' }] }
+  const input = { drawing, resolution, effectiveBom }
+  assert.equal(drawingPreparationView(input).phaseLabel, '已确认，待生成计价 BOM')
+  assert.deepEqual(drawingPreparationView(input).issues, [])
+  assert.equal(drawingPreparationView({ ...input, readError: '读取失败' }).type, 'error')
+  assert.equal(drawingPreparationView({ ...input, resolution: { ...resolution, productTaskId: 17 } }).phase, null)
+  assert.equal(drawingPreparationView({ ...input, resolution: { ...resolution, bomComposed: false } }).phase, null)
+  assert.equal(drawingPreparationView({ ...input, effectiveBom: { ...effectiveBom, state: 'ERROR' } }).type, 'error')
+  assert.equal(drawingPreparationView({ ...input, effectiveBom: { state: 'DRAFT', nodes: [{ nodeKey: 'READY' }] } }).phase, null)
+  const pending = { ...resolution, supplyStatus: 'WAIT_APPROVAL', bomComposed: false,
+    items: [{ matchStatus: 'TECH_MANUFACTURE', processingState: 'MISSING_RAW' }, { matchStatus: 'AUTO_MATCHED', processingState: 'MISSING_RAW' }] }
+  assert.equal(drawingPreparationView({ ...input, resolution: pending }).phaseLabel, '待领导审批')
+  assert.equal(drawingPreparationView({ ...input, resolution: { ...pending, items: [...pending.items, { processingState: 'ERROR', processingMessage: '查询失败' }] } }).type, 'error')
+})
+
+test('admin 直提或本轮回到核算节点后才使用实际物料和取价结果', async () => {
+  const { acceptedDrawingInputs, checkedDrawingSteps } = await import('../src/utils/drawingPreparation.js')
+  const resolution = { complete: true, bomComposed: true, supplyStatus: 'ACCEPTED' }
+  const submitted = { status: 'SUBMITTED', pendingModules: [] }
+  assert.equal(acceptedDrawingInputs(resolution, submitted, true), true)
+  assert.equal(acceptedDrawingInputs({ ...resolution, supplyStatus: 'WAIT_APPROVAL' }, submitted, true), false)
+  assert.equal(acceptedDrawingInputs(resolution, { status: 'RETURNED', pendingModules: ['PRICE'] }, true), false)
+  assert.equal(acceptedDrawingInputs(resolution, submitted, false), false)
+  const data = { materials: [{}], pricesChecked: true, issues: [], demands: [{ status: 'AVAILABLE', unitPrice: 0 }] }
+  assert.equal(checkedDrawingSteps(data, true).COST_RUN.label, '可核算')
+  for (const sample of [{ ...data, issues: ['缺资料'] }, { ...data, pricesChecked: false }, { ...data, demands: [] },
+    { ...data, demands: [{ status: 'WAIT_FINANCE_RATIO' }] }, { ...data, demands: [{ status: 'INPUT_COMPLETE' }] }]) {
+    assert.equal(checkedDrawingSteps(sample, true).COST_RUN, undefined)
+  }
+  assert.equal(checkedDrawingSteps(data, false).COST_RUN, undefined)
+})

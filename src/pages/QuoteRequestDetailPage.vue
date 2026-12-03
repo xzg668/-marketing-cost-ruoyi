@@ -5,7 +5,11 @@
         <div class="quote-title-line"><h1>报价单详情</h1><span class="product-count">{{ detail.items?.length || 0 }} 个产品</span>
           <el-tag v-if="closedCount" type="success">{{ detail.monthClose.periodMonth }} {{ allClosed ? '已结账' : '部分已结账' }}</el-tag>
         </div>
-        <p class="quote-identity"><span class="quote-number">{{ oaNo }}</span><span v-if="detail.customer" class="quote-customer">{{ detail.customer }}</span></p>
+        <p class="quote-identity"><span class="quote-number">{{ oaNo }}</span><span v-if="detail.customer" class="quote-customer">{{ detail.customer }}</span>
+          <span v-if="detail.oaWorkflow && !oaWorkflowMessage" class="quote-oa-status">
+            OA流程 <strong>{{ quoteOaWorkflowLabel(detail.oaWorkflow, finalState, detail.calcStatus) }}</strong>
+          </span>
+        </p>
       </div>
       <div class="page-actions">
         <el-button :icon="ArrowLeft" @click="goBack">返回</el-button>
@@ -60,10 +64,10 @@
     </div>
     </details>
 
-    <el-alert v-if="detail.oaWorkflow" :closable="false" show-icon
+    <el-alert v-if="detail.oaWorkflow" v-show="oaWorkflowMessage" :closable="false" show-icon
       :type="detail.oaWorkflow.syncError ? 'warning' : 'info'"
       :title="'OA流程：' + quoteOaWorkflowLabel(detail.oaWorkflow, finalState, detail.calcStatus)"
-      :description="detail.oaWorkflow.syncError || detail.oaWorkflow.reason || undefined" />
+      :description="oaWorkflowMessage" />
 
     <QuoteCostingPreparationPanel :oa-no="oaNo" :state="materialState" :checks="materialChecks" :products="productRows" :error="materialError" :exporting="gapExporting" @refresh="materials.refresh" @view-gap="openCostingGap" @export-gap="exportCostingGaps" />
     <el-alert v-if="drawingReviewCount" :title="`${drawingReviewCount} 个产品的电子图库有差异，请在产品明细中点击“去修正”。`" type="warning" :closable="false" show-icon />
@@ -107,9 +111,14 @@
             placeholder="输入产品料号或型号，支持模糊搜索" aria-label="搜索产品料号或型号" />
           <span class="product-search-count" role="status">显示 {{ filteredProductRows.length }} / {{ productRows.length }} 个产品</span>
           <el-button v-if="productSearch" link type="primary" @click="productSearch = ''">清除搜索</el-button>
+          <el-button class="product-fields-toggle" size="small" :aria-expanded="showProductFields"
+            aria-controls="quote-product-table" @click="toggleProductFields">
+            {{ showProductFields ? '收起更多字段' : '更多字段' }}
+          </el-button>
         </div>
         <TableTopScrollbar :table="itemsTableRef" :active="activeTab === 'items'" label="产品明细" />
         <el-table
+          id="quote-product-table"
           ref="itemsTableRef"
           :data="filteredProductRows"
           border
@@ -119,105 +128,103 @@
           max-height="max(440px, calc(100vh - 280px))"
           scrollbar-always-on
         >
-          <el-table-column label="序号" width="56" align="center" fixed="left">
+          <el-table-column label="序号" width="54" fixed="left">
             <template #default="{ row }">
               <span class="product-seq">{{ row.seq || '-' }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="产品料号" prop="materialNo" min-width="165" fixed="left">
+          <el-table-column label="产品料号" prop="materialNo" min-width="132" fixed="left">
             <template #default="{ row }">{{ row.materialNo || '新品暂无料号' }}</template>
           </el-table-column>
-          <el-table-column label="产品名称" prop="productName" min-width="170">
+          <el-table-column label="产品名称" prop="productName" min-width="78">
             <template #default="{ row }">{{ row.productName || '未填写' }}</template>
           </el-table-column>
-          <el-table-column label="三花型号" min-width="180">
+          <el-table-column label="三花型号" min-width="122">
             <template #default="{ row }">{{ row.sunlModel || row.spec || '未填写' }}</template>
           </el-table-column>
-          <el-table-column label="客户图号" min-width="160">
-            <template #default="{ row }">{{ row.customerDrawing || '未填写' }}</template>
-          </el-table-column>
-          <el-table-column label="是否 OEM" width="190">
+          <el-table-column label="当前状态" width="118">
             <template #default="{ row }">
-              <div class="oem-cell">
-                <el-select v-if="canEditOem" :model-value="Boolean(row.oem)" aria-label="是否 OEM" size="small"
-                  :disabled="batchRun?.active || oemSavingId !== '' || Boolean(actionLoadingId)"
-                  @change="saveOemSelection(row, $event)">
-                  <el-option label="否" :value="false" />
-                  <el-option label="是" :value="true" />
-                </el-select>
-                <span v-else>{{ row.oem ? '是' : '否' }}</span>
-                <el-button v-if="row.oem && canUseOemConfig && row.materialNo" link type="primary"
-                  @click="openOemConfig(row)">去配置 OEM</el-button>
-              </div>
-            </template>
-          </el-table-column>
-          <el-table-column label="业务类型" prop="businessType" min-width="110">
-            <template #default="{ row }">{{ row.businessType || '未填写' }}</template>
-          </el-table-column>
-          <el-table-column label="预计年用量（万只）" min-width="160" align="right">
-            <template #default="{ row }">{{ row.annualVolume ?? '未填写' }}</template>
-          </el-table-column>
-          <el-table-column label="包装类型" prop="packageType" min-width="120">
-            <template #default="{ row }">{{ row.packageType || '-' }}</template>
-          </el-table-column>
-          <el-table-column label="包装方式" prop="packageMethod" min-width="140">
-            <template #default="{ row }">{{ row.packageMethod || '-' }}</template>
-          </el-table-column>
-          <el-table-column label="包装组件" prop="packageComponentCode" min-width="140">
-            <template #default="{ row }">{{ row.packageComponentCode || '-' }}</template>
-          </el-table-column>
-          <el-table-column label="BOM状态" min-width="190">
-            <template #default="{ row }">
-              <el-tag :type="workflowStatusTagType(row.workflow?.bomStatus)" effect="plain">
-                {{ row.workflow?.bomStatusLabel || '待检查' }}
-              </el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="价格状态" min-width="170">
-            <template #default="{ row }">
-              <el-tag :type="workflowStatusTagType(row.workflow?.priceStatus === 'READY' ? 'AVAILABLE' : row.workflow?.currentStatus)" effect="plain">
-                {{ row.workflow?.priceStatusLabel || '待检查' }}
-              </el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="辅料归类" min-width="160">
-            <template #default="{ row }">
-              <el-button v-if="['PENDING','CLASSIFIED'].includes(auxiliaryStatuses[row.id]?.status)" link type="primary" @click="openCostingWorkbench(row, { auxiliaryClassification: '1' })">
-                {{ auxiliaryStatuses[row.id].message }}
-              </el-button>
-              <span v-else-if="auxiliaryStatusError" class="state-message">归类状态读取失败</span>
-              <span v-else>—</span>
-            </template>
-          </el-table-column>
-          <el-table-column label="报价员" min-width="120">
-            <template #default="{ row }">{{ row.quoterName || '-' }}</template>
-          </el-table-column>
-          <el-table-column label="当前状态" min-width="160">
-            <template #default="{ row }">
-              <el-tag v-if="closedVersion(row)" type="success" effect="plain">已结账</el-tag>
-              <el-tag v-else :type="workflowStatusTagType(displayCostStatus(row).code)" effect="plain">
+              <el-tag class="product-status-tag" v-if="closedVersion(row)" type="success" effect="plain">已结账</el-tag>
+              <el-tag class="product-status-tag" v-else :type="workflowStatusTagType(displayCostStatus(row).code)" effect="plain">
                 {{ displayCostStatus(row).label }}
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="核算成本（元/只）" width="150" align="right" fixed="right">
-            <template #header>
-              <span>核算成本（元/只）</span>
-              <div class="state-message">不含税、不含运费</div>
-            </template>
+          <el-table-column label="BOM状态" width="116">
             <template #default="{ row }">
-              <span>{{ quoteItemCostAmount(finalCosts.get(String(row.id))) ?? '—' }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column label="电子图库" width="140">
-            <template #default="{ row }">
-              <DrawingVerificationPanel v-if="row.electronicDrawingAccountingMonth" inline
+              <el-tag class="product-status-tag" :type="workflowStatusTagType(row.workflow?.bomStatus)" effect="plain">
+                {{ row.workflow?.bomStatusLabel || '待检查' }}
+              </el-tag>
+              <DrawingVerificationPanel v-if="row.electronicDrawingAccountingMonth" inline class="product-drawing"
                 :oa-no="oaNo" :item-id="row.id" :accounting-month="row.electronicDrawingAccountingMonth"
                 :readonly="detail.oaWorkflow?.canCost === false" @state-change="onDrawingState" />
-              <span v-else>—</span>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="180" fixed="right">
+          <el-table-column label="价格状态" width="90">
+            <template #default="{ row }">
+              <el-tag class="product-status-tag" :type="workflowStatusTagType(row.workflow?.priceStatus === 'READY' ? 'AVAILABLE' : row.workflow?.currentStatus)" effect="plain">
+                {{ row.workflow?.priceStatusLabel || '待检查' }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <template v-if="showProductFields">
+            <el-table-column label="客户图号" min-width="160">
+              <template #default="{ row }">{{ row.customerDrawing || '未填写' }}</template>
+            </el-table-column>
+            <el-table-column label="是否 OEM" width="190">
+              <template #default="{ row }">
+                <div class="oem-cell">
+                  <el-select v-if="canEditOem" :model-value="Boolean(row.oem)" aria-label="是否 OEM" size="small"
+                    :disabled="batchRun?.active || oemSavingId !== '' || Boolean(actionLoadingId)"
+                    @change="saveOemSelection(row, $event)">
+                    <el-option label="否" :value="false" />
+                    <el-option label="是" :value="true" />
+                  </el-select>
+                  <span v-else>{{ row.oem ? '是' : '否' }}</span>
+                  <el-button v-if="row.oem && canUseOemConfig && row.materialNo" link type="primary"
+                    @click="openOemConfig(row)">去配置 OEM</el-button>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column label="业务类型" prop="businessType" min-width="110">
+              <template #default="{ row }">{{ row.businessType || '未填写' }}</template>
+            </el-table-column>
+            <el-table-column label="预计年用量（万只）" min-width="160" align="right">
+              <template #default="{ row }">{{ row.annualVolume ?? '未填写' }}</template>
+            </el-table-column>
+            <el-table-column label="包装类型" prop="packageType" min-width="120">
+              <template #default="{ row }">{{ row.packageType || '-' }}</template>
+            </el-table-column>
+            <el-table-column label="包装方式" prop="packageMethod" min-width="140">
+              <template #default="{ row }">{{ row.packageMethod || '-' }}</template>
+            </el-table-column>
+            <el-table-column label="包装组件" prop="packageComponentCode" min-width="140">
+              <template #default="{ row }">{{ row.packageComponentCode || '-' }}</template>
+            </el-table-column>
+            <el-table-column label="辅料归类" min-width="160">
+              <template #default="{ row }">
+                <el-button v-if="auxiliaryStatuses[row.id]?.status === 'CLASSIFIED'" link type="primary" @click="openCostingWorkbench(row, { auxiliaryClassification: '1' })">
+                  {{ auxiliaryStatuses[row.id].message }}
+                </el-button>
+                <span v-else-if="auxiliaryStatuses[row.id]?.status === 'PENDING'">{{ auxiliaryStatuses[row.id].message }}</span>
+                <span v-else-if="auxiliaryStatusError" class="state-message">归类状态读取失败</span>
+                <span v-else>—</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="报价员" min-width="120">
+              <template #default="{ row }">{{ row.quoterName || '-' }}</template>
+            </el-table-column>
+          </template>
+          <el-table-column label="核算成本（元/只）" width="138" align="right" fixed="right">
+            <template #header>
+              <span>核算成本（元/只）</span>
+              <div class="cost-unit-note">不含税、不含运费</div>
+            </template>
+            <template #default="{ row }">
+              <span class="product-cost">{{ quoteItemCostAmount(finalCosts.get(String(row.id))) ?? '—' }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="140" fixed="right">
             <template #default="{ row }">
               <div class="row-actions">
                 <el-button v-if="closedVersion(row)" link type="primary"
@@ -251,7 +258,11 @@
                 >
                   查看结果
                 </el-button>
-                <span v-if="!row.workflow?.actionEnabled && !hasHistoricalCostResult(row)" class="no-action">—</span>
+                <el-button v-if="auxiliaryStatuses[row.id]?.status === 'PENDING'" link type="primary"
+                  @click="openCostingWorkbench(row, { auxiliaryClassification: '1' })">
+                  {{ auxiliaryStatuses[row.id].message }}
+                </el-button>
+                <span v-if="!row.workflow?.actionEnabled && !hasHistoricalCostResult(row) && auxiliaryStatuses[row.id]?.status !== 'PENDING'" class="no-action">—</span>
               </div>
             </template>
           </el-table-column>
@@ -502,6 +513,7 @@ watch(activeTab, value => {
   if (value !== (route.query.tab || 'items')) router.replace({ query: { ...route.query, tab: value === 'items' ? undefined : value } })
 })
 const detail = ref({})
+const oaWorkflowMessage = computed(() => detail.value.oaWorkflow?.syncError || detail.value.oaWorkflow?.reason || '')
 const closedCount = computed(() => (detail.value.items || []).filter(closedVersion).length)
 const allClosed = computed(() => closedCount.value > 0 && closedCount.value === detail.value.items.length)
 function closedVersion(row) { return detail.value.monthClose?.lockedVersions?.[row.id] }
@@ -562,6 +574,11 @@ async function onDrawingState(workspace) {
   }
 }
 const itemsTableRef = ref()
+const showProductFields = ref(false)
+function toggleProductFields() {
+  showProductFields.value = !showProductFields.value
+  if (!showProductFields.value) itemsTableRef.value?.setScrollLeft(0)
+}
 watch(productSearch, async () => {
   await nextTick()
   itemsTableRef.value?.setScrollTop(0)
@@ -969,6 +986,7 @@ async function locateReturnRow() {
 
 watch(oaNo, () => {
   productSearch.value = ''
+  showProductFields.value = false
   Object.keys(drawingStates).forEach(key => delete drawingStates[key])
   electronicDrawingContinuationHandled = false
   checking.value = false
@@ -996,13 +1014,15 @@ onMounted(loadDetail)
 .product-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; margin: 4px 0 12px; }
 .product-search { width: 360px; max-width: 100%; }
 .product-search-count { color: #697386; font-size: 13px; font-variant-numeric: tabular-nums; }
+.product-fields-toggle { margin-left: auto; }
+.product-fields-toggle[aria-expanded="true"] { color: #1f66b1; border-color: #a9c8eb; background: #f6faff; }
 .batch-record { margin-bottom: 0; }
 .batch-record > summary { cursor: pointer; padding: 3px 0; color: #697386; font-size: 13px; }
 .items-table :deep(.drawing-review-row td.el-table__cell) { background: #fff9ef; }
 .quote-page {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   color: #2f343d;
 }
 
@@ -1032,6 +1052,8 @@ onMounted(loadDetail)
 .quote-identity { display: flex; flex-wrap: wrap; gap: 4px 16px; line-height: 1.6; }
 .quote-number { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .quote-customer { color: #344054; overflow-wrap: anywhere; }
+.quote-oa-status { color: #697386; white-space: nowrap; }
+.quote-oa-status strong { margin-left: 3px; color: #344054; font-weight: 500; }
 
 .page-head p {
   margin: 6px 0 0;
@@ -1170,14 +1192,20 @@ onMounted(loadDetail)
 }
 
 .items-table :deep(td.el-table__cell) {
-  padding: 9px 0;
+  padding: 8px 0;
 }
+
+.items-table :deep(.cell) { padding-left: 10px; padding-right: 10px; overflow-wrap: anywhere; }
+.product-status-tag { height: auto; min-height: 23px; max-width: 100%; padding: 2px 6px; white-space: normal; }
+.product-status-tag :deep(.el-tag__content) { line-height: 1.45; }
+.product-drawing { margin-top: 5px; }
+.cost-unit-note { color: #697386; font-size: 11px; line-height: 1.5; font-weight: 400; }
+.product-cost { color: #344054; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
 
 .items-table :deep(.el-table__empty-text) { width: 100%; }
 .table-empty-message { margin: 0; padding: 24px 16px; color: #697386; font-size: 14px; line-height: 1.6; }
 
 .product-seq {
-  color: #667085;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1196,11 +1224,12 @@ onMounted(loadDetail)
 .row-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px 4px;
   flex-wrap: wrap;
 }
 
-.row-actions :deep(.el-button) { margin-left: 0; }
+.row-actions :deep(.el-button) { margin-left: 0; max-width: 100%; white-space: normal; text-align: left; line-height: 1.45; }
+.row-actions :deep(.el-button.is-link) { min-height: 22px; padding-block: 0; }
 
 .cost-result-guide,
 .cost-result-list,

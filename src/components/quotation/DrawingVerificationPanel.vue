@@ -111,8 +111,10 @@ const preparationLabel = computed(() => {
   if (receiptError.value) return '明细读取失败，待重试'
   if (current.value?.consumptionState === 'PENDING') return '正在准备'
   if (state.value?.workflowStage === 'MAPPING_PENDING') return '待确认物料料号'
-  if (['E_DRAWING_COMPOSED', 'E_DRAWING_PUBLISHED'].includes(state.value?.workflowStage)
-      && current.value?.consumptionState === 'COMPLETE') return 'BOM已就绪'
+  if (current.value?.consumptionState === 'COMPLETE') {
+    if (state.value?.workflowStage === 'E_DRAWING_COMPOSED') return '图库 BOM 已组好'
+    if (state.value?.workflowStage === 'E_DRAWING_PUBLISHED') return '图库 BOM 已发布'
+  }
   return current.value?.consumptionState === 'FAILED' ? '上次处理未完成，请从已有结果继续检查' : '待完善资料'
 })
 const canOperate = computed(() => !props.readonly && user.permissions.some(p => ['*:*:*', 'ingest:quote:cost-run:execute'].includes(p)))

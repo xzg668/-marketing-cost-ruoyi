@@ -12,21 +12,49 @@
     </template>
     <template v-else>
     <el-alert v-if="bomState?.source?.state === 'UNCONFIRMED'" :title="bomState.source.message" type="warning" :closable="false" />
+    <section v-if="taskView && manufacturing" class="task-list" aria-label="技术待补">
+      <h3>技术待补 <span>{{ pendingNodes.length }} 项</span></h3>
+      <p v-if="manufacturing.source?.unavailableReason" role="alert">{{ manufacturing.source.unavailableReason }}</p>
+      <p v-else-if="!pendingNodes.length && !completedInputs.length" role="status">当前没有待技术填写的节点。</p>
+      <div v-if="pendingNodes.length" class="task-head" aria-hidden="true">
+        <span>零件</span><span>图号</span><span>形态属性</span><span>待补内容</span>
+      </div>
+      <button v-for="node in pendingNodes" :key="node.sourceNodeId" type="button" class="task-row"
+        :aria-expanded="String(node.sourceNodeId) === String(activeNodeId)" :disabled="busy" @click="toggle(node)">
+        <strong>{{ node.name }}</strong><span>{{ node.drawingNo }}</span>
+        <span class="shape-cell" :title="node.catalogShape && '档案形态：' + node.catalogShape">{{ supplyLabels[node.effectiveShape || node.supplyMode] ? supplyLabels[node.effectiveShape || node.supplyMode] + '件' : node.effectiveShape === 'VIRTUAL' ? '虚拟件' : '待确认' }}</span>
+        <b>{{ node.state === 'SUPPLY_NEEDED' ? '选择形态' : '填写用料' }}</b>
+      </button>
+      <details v-if="completedInputs.length" class="completed-inputs" :open="pendingNodes.length === 0">
+        <summary>修改已填资料（{{ completedInputs.length }}）</summary>
+        <button v-for="node in completedInputs" :key="node.sourceNodeId" type="button" class="task-row"
+          :aria-expanded="String(node.sourceNodeId) === String(activeNodeId)" :disabled="busy" @click="toggle(node)">
+          <strong>{{ node.name }}</strong><span>{{ node.drawingNo }}</span><b>{{ String(node.sourceNodeId) === String(activeNodeId) ? '收起' : '修改' }}</b>
+        </button>
+      </details>
+      <div v-if="activeNodeId != null" ref="activeMaterial" class="task-editor">
+        <TechnicalDataManufacturingForm ref="manufacturingForm" :key="activeNodeId" :product-id="productId"
+          :initial-state="manufacturing" :source-node-id="activeNodeId" :editable="manufacturingEditable" compact
+          :price-editable="priceEditable" @dirty="setDirty('manufacturing', $event)" @busy="setBusy('manufacturing', $event)"
+          @saved="saved" @open-price="emit('open-price')" />
+      </div>
+    </section>
+    <p v-if="focusUnavailable" role="status">所选节点的图库版本或待补状态已变化，请核对当前明细。</p>
     <TechnicalDataDrawingForm ref="drawingForm" :product-id="productId" :oa-no="oaNo"
       :source-revision="!historical && !dirtyParts.manufacturing && !dirtyParts.complete ? sourceRevision : undefined"
-      :editable="drawingEditable && !activeNodeId" :version-id="drawingVersionId" integrated
-      :expanded-node-id="activeNodeId" @loaded="drawingLoaded" @dirty="setDirty('drawing', $event)"
+      :hold-source-updates="dirtyParts.manufacturing" :editable="drawingEditable && !activeNodeId" :version-id="drawingVersionId" integrated
+      :compact="taskView" :expanded-node-id="taskView ? null : activeNodeId" @loaded="drawingLoaded" @dirty="setDirty('drawing', $event)"
       @busy="setBusy('drawing', $event)" @saved="saved">
       <template #node-status="{ row }">
         <el-button v-if="expandable(row)" link type="primary" :disabled="busy" @click="toggle(row)">
-          {{ String(activeNodeId) === String(row.sourceNodeId) ? '收起制造件明细' : manufacturingEditable ? '展开制造件补录' : '查看制造件明细' }}
+          {{ nodeAction(row) }}
         </el-button>
         <span v-else>{{ nodeMessage(row) }}</span>
       </template>
       <template #manufacturing="{ row }">
-        <div class="manufacturing-node">
+        <div v-if="manufacturing" ref="activeMaterial" class="manufacturing-node">
           <TechnicalDataManufacturingForm ref="manufacturingForm" :key="row.sourceNodeId" :product-id="productId"
-            :source-node-id="row.sourceNodeId" :editable="manufacturingEditable" :version-id="manufacturingVersionId"
+            :initial-state="manufacturing" :source-node-id="row.sourceNodeId" :editable="manufacturingEditable" :version-id="manufacturingVersionId"
             :price-editable="priceEditable" @dirty="setDirty('manufacturing', $event)" @busy="setBusy('manufacturing', $event)"
             @saved="saved" @open-price="emit('open-price')" />
         </div>
@@ -38,15 +66,17 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { fetchTechnicalDataManufacturing, fetchTechnicalBom } from '../../api/technicalDataTasks'
 import TechnicalDataDrawingForm from './TechnicalDataDrawingForm.vue'
 import TechnicalDataManufacturingForm from './TechnicalDataManufacturingForm.vue'
 import TechnicalCompleteBomForm from './TechnicalCompleteBomForm.vue'
 
+import { pendingDrawingNodes, supplyLabels } from '../../utils/technicalBomWorkbench'
+
 const props = defineProps({ productId: Number, oaNo: String, drawingEditable: Boolean, manufacturingEditable: Boolean,
-  drawingVersionId: Number, manufacturingVersionId: Number, historical: Boolean, priceEditable: Boolean, previewContext: Object, sourceRevision: String })
+  drawingVersionId: Number, manufacturingVersionId: Number, focusNodeId: String, focusVersion: String, historical: Boolean, priceEditable: Boolean, previewContext: Object, sourceRevision: String })
 const emit = defineEmits(['dirty', 'busy', 'saved', 'open-price'])
 const drawingForm = ref(null), manufacturingForm = ref(null), activeNodeId = ref(null)
 const completeForm = ref(null), bomState = ref(null), loading = ref(false), sourceError = ref('')
@@ -55,6 +85,25 @@ const manufacturing = ref(null), manufacturingError = ref('')
 const dirtyParts = reactive({ drawing: false, manufacturing: false, complete: false })
 const busyParts = reactive({ drawing: false, manufacturing: false, source: false, complete: false, entry: false })
 const busy = computed(() => Object.values(busyParts).some(Boolean))
+const activeMaterial = ref(null)
+const taskView = computed(() => props.manufacturingEditable && !props.historical && !manufacturing.value?.historical)
+const pendingNodes = computed(() => pendingDrawingNodes(manufacturing.value))
+const completedInputs = computed(() => {
+  const saved = manufacturing.value?.saved
+  const ids = new Set([...(saved?.items || []).map(row => String(row.parentSourceNodeId)),
+    ...(saved?.supplies || []).map(row => String(row.sourceNodeId))])
+  const pending = new Set(pendingNodes.value.map(row => String(row.sourceNodeId)))
+  return (manufacturing.value?.source?.nodes || []).filter(row => ids.has(String(row.sourceNodeId))
+    && !pending.has(String(row.sourceNodeId)) && expandable(row))
+})
+const savedFocus = ref(null)
+const focusUnavailable = computed(() => !!props.focusNodeId && !(savedFocus.value && String(manufacturing.value?.source?.sourceVersionId) === String(savedFocus.value.version)
+  && expandable({ sourceNodeId: savedFocus.value.node })) && !!manufacturing.value && !props.historical
+  && (!matchingFocus() || !expandable({ sourceNodeId: props.focusNodeId })))
+function matchingFocus() {
+  return props.focusVersion && String(manufacturing.value?.source?.sourceVersionId) === props.focusVersion
+}
+let focusHandled = false
 let generation = 0
 let entryGeneration = 0
 async function loadSource() {
@@ -82,14 +131,38 @@ async function drawingLoaded(state) {
       return
     }
     manufacturing.value = result
+    if (activeNodeId.value != null && !expandable({ sourceNodeId: activeNodeId.value })) activeNodeId.value = null
+    if (!focusHandled && !props.historical && !dirtyParts.drawing && !dirtyParts.manufacturing) {
+      let target
+      if (props.focusNodeId) {
+        if (matchingFocus()) target = sourceNodes.value.get(props.focusNodeId)
+        if (target && !expandable(target)) target = null
+      } else if (taskView.value && pendingNodes.value.length === 1) {
+        target = pendingNodes.value[0]
+      }
+      if (target) { activeNodeId.value = target.sourceNodeId; await scrollToMaterial() }
+      focusHandled = true
+    }
   } catch (error) { if (current === generation) manufacturingError.value = error?.message || '制造件状态读取失败，请刷新重试' }
   finally { if (current === generation) setBusy('source', false) }
 }
-function sourceNode(row) { return manufacturing.value?.source?.nodes?.find(node => String(node.sourceNodeId) === String(row.sourceNodeId)) }
+const sourceNodes = computed(() => new Map((manufacturing.value?.source?.nodes || []).map(node => [String(node.sourceNodeId), node])))
+function sourceNode(row) { return sourceNodes.value.get(String(row.sourceNodeId)) }
 function expandable(row) {
   if (!manufacturing.value) return false
   if (manufacturing.value.historical) return manufacturing.value.saved?.items?.some(item => String(item.parentSourceNodeId) === String(row.sourceNodeId))
-  return sourceNode(row)?.state === 'MISSING_RAW'
+    || manufacturing.value.saved?.supplies?.some(item => String(item.sourceNodeId) === String(row.sourceNodeId))
+  const node = sourceNode(row)
+  return node && (node.supplyMode || ['MISSING_RAW', 'SUPPLY_NEEDED'].includes(node.state))
+}
+function nodeAction(row) {
+  if (String(activeNodeId.value) === String(row.sourceNodeId)) return '收起明细'
+  const node = sourceNode(row)
+  if (node?.state === 'SUPPLY_NEEDED') return props.manufacturingEditable ? '选择供货方式' : '查看供货方式'
+  const mode = manufacturing.value?.historical
+    ? manufacturing.value.saved?.supplies?.find(item => String(item.sourceNodeId) === String(row.sourceNodeId))?.mode : node?.supplyMode
+  if (mode) return supplyLabels[mode] + (mode === 'PURCHASE' || !props.manufacturingEditable ? ' · 查看明细' : ' · 填写原材料')
+  return props.manufacturingEditable ? '填写原材料' : '查看制造件明细'
 }
 function nodeMessage(row) {
   if (busyParts.source) return '检查中'
@@ -97,6 +170,10 @@ function nodeMessage(row) {
   if (['U9_READY', 'DRAWING_READY'].includes(node?.state)) return '已有下级关系'
   if (node?.message) return node.message
   return ({ PURCHASE: '沿用采购资料', EXCLUDED: '无需补录', WAIT_FINANCE: '待财务确认', ERROR: '来源待核实' })[row.processingState] || '查看图库明细'
+}
+async function scrollToMaterial() {
+  await nextTick()
+  activeMaterial.value?.scrollIntoView({ block: 'nearest' })
 }
 async function toggle(row) {
   if (busy.value) return
@@ -107,8 +184,17 @@ async function toggle(row) {
   }
   setDirty('manufacturing', false)
   activeNodeId.value = String(activeNodeId.value) === String(row.sourceNodeId) ? null : row.sourceNodeId
+  if (taskView.value && activeNodeId.value != null) await scrollToMaterial()
 }
-async function saved(result) { setDirty('drawing', false); setDirty('manufacturing', false); await drawingForm.value?.refresh(); emit('saved', result) }
+async function saved(result) {
+  setDirty('drawing', false); setDirty('manufacturing', false)
+  if (result.supplyNodeId != null) {
+    activeNodeId.value = result.supplyNodeId
+    savedFocus.value = { node: result.supplyNodeId, version: result.sourceVersionId }
+  }
+  await drawingForm.value?.refresh()
+  emit('saved', result)
+}
 function completeSaved(result) { bomState.value = result; setDirty('complete', false); emit('saved', result) }
 const activeForm = computed(() => technicalPath.value ? completeForm.value : activeNodeId.value == null ? drawingForm.value : manufacturingForm.value)
 defineExpose({ getPreviewInputs: () => activeForm.value?.getPreviewInputs?.() || {}, save: next => activeForm.value?.save(next), canSave: computed(() => !busy.value && activeForm.value?.canSave) })
@@ -116,5 +202,26 @@ onBeforeUnmount(() => { generation++; entryGeneration++ })
 </script>
 
 <style scoped>
-.manufacturing-node { padding: 12px 20px; background: #fff; }
+.bom-form { container-type:inline-size; }
+.task-list { max-width:960px; margin:16px auto; color:#26394a; }
+.task-list h3 { font-size:18px; margin:0 0 12px; }
+.task-list h3 span,.task-row span { font-size:13px; color:#536779; font-weight:400; }
+.task-head,.task-row { display:grid; grid-template-columns:minmax(80px,1fr) minmax(110px,1.4fr) minmax(80px,.85fr) minmax(72px,.8fr); }
+.task-head { gap:8px; padding:6px 12px; border-bottom:1px solid #d5dfe8; background:#f5f7fa; color:#626f7d; font-size:12px; }
+.task-row { width:100%; text-align:left; align-items:baseline; gap:8px; border:0; border-bottom:1px solid #dde4eb; padding:12px; color:inherit; background:white; cursor:pointer; font:inherit; }
+.task-row b { color:#225987; font-size:13px; }
+.task-row .shape-cell { color:#34475a; }
+.task-row:hover,.task-row[aria-expanded=true] { background:#edf4fa; }
+.task-row:focus-visible { outline:2px solid #225987; outline-offset:-2px; }
+.completed-inputs { margin-top:12px; font-size:13px; }
+.completed-inputs summary { cursor:pointer; color:#536779; }
+.task-editor { margin-top:16px; padding:16px; border:1px solid #d4e0eb; border-radius:6px; background:#fbfcfd; }
+@container (max-width:510px) {
+  .task-head,.task-row { grid-template-columns:minmax(0,1.25fr) minmax(64px,.8fr) minmax(64px,.8fr); gap:4px 8px; }
+  .task-head span:nth-child(2) { display:none; }
+  .task-row span:nth-child(2) { grid-area:2/1/3/4; font-size:12px; }
+  .task-editor { padding:12px; }
+}
+.manufacturing-node { box-sizing:border-box; width:min(100%,100cqw); padding:12px 20px; background:#fff; }
+@container (max-width:680px) { .manufacturing-node { padding:8px; } }
 </style>

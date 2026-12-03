@@ -15,6 +15,7 @@ function pageComputed(name, deps, fallback) {
 }
 function harness() {
   const deps = {
+    acceptedDrawingReady: ref(false), acceptedDrawing: ref(false),
     historyViewMode: ref(false), priceSourceReady: ref(true), pricingBomReadyForNextStep: ref(true),
     autoPriceSourceCheckedKey: ref('OA|12|2026-11'), priceSourceAutoCheckKey: () => 'OA|12|2026-11',
     priceSourceCheckError: ref(''), pricePrepareLoading: ref(false), autoPriceSourceChecking: ref(false),

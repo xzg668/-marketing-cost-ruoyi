@@ -13,14 +13,14 @@ test('single-product supplement navigation carries exact item and accounting mon
   new Function('router', 'oaNo', 'itemId', 'displayedPeriodMonth', `${functions('../src/pages/QuoteProductCostingWorkbenchPage.vue', ['openProductSupplement'])};openProductSupplement()`)(router, ref('OA-1'), ref(19), ref('2026-11'))
   assert.deepEqual(calls, [{ path: '/collaboration/tasks', query: { oaNo: 'OA-1', oaFormItemId: '19', accountingMonth: '2026-11' } }])
 })
-function harness(focus) {
+function harness(focus, overrides = {}) {
   const calls = [], deps = { sourceRefresh: { check: async () => {} }, generation: 0, loading: ref(false), accessDenied: ref(false), documentError: ref(''), persistState() {},
     route: { params: {} }, fixedSubmission: ref(''), isEntry: ref(false), scopedOaNo: ref(focus ? 'OA-1' : ''),
     scopedItemId: ref(focus ? '19' : ''), scopedMonth: ref(focus ? '2026-11' : ''),
     filters: { taskStatus: '', accountingMonth: '2026-10', keyword: '', current: 1 },
     records: ref([]), total: ref(0), summary: ref({}), canViewSupplementOverview: ref(false), selected: ref([]), personalDocuments: ref([]),
     fetchTechnicalDataProducts: async params => { calls.push(params); return { records: [{ product: { oaFormItemId: 19 } }], total: 1, summary: { total: 1 }, canViewSupplementOverview: true } },
-    showErrorOnce: failure => { throw failure }, emptySummary: () => ({}) }
+    showErrorOnce: failure => { throw failure }, emptySummary: () => ({}), ...overrides }
   const load = new Function(...Object.keys(deps), `${functions('../src/views/technical-data/tasks/index.vue', ['load'])};return load`)(...Object.values(deps))
   return { calls, deps, load }
 }
@@ -46,4 +46,44 @@ test('editor refresh failure preserves the loaded task and input component while
   assert.equal(task.value, originalTask); assert.equal(workflow.value, originalWorkflow)
   assert.equal(deps.confirmationReady.value, false); assert.equal(deps.loading.value, false)
   assert.match(deps.refreshError.value, /资料已保留.*刷新失败/)
+})
+
+test('a technician can open the product while its document submission status is loading', async () => {
+  let release
+  const pending = new Promise(resolve => { release = resolve })
+  const doc = { formId: 3, tasks: [] }
+  const row = { taskId: 9, oaNo: 'OA-1', product: { oaFormItemId: 19 } }
+  const h = harness(true, {
+    fetchTechnicalDataProducts: async () => ({ records: [row], total: 1, summary: {}, canViewSupplementOverview: false }),
+    fetchTechnicalDataTask: async () => ({ oaFormId: 3 }),
+    fetchTechnicalDataDocument: () => pending,
+  })
+  h.deps.personalDocuments.value = [{ formId: 2 }]
+  const loaded = h.load()
+  await new Promise(resolve => setImmediate(resolve))
+  try {
+    assert.deepEqual(h.deps.records.value, [row])
+    assert.equal(h.deps.loading.value, false)
+    assert.deepEqual(h.deps.personalDocuments.value, [])
+  } finally { release(doc); await loaded }
+  assert.deepEqual(h.deps.personalDocuments.value, [doc])
+})
+
+test('returning to the current product refreshes its tree and step status once; a historical cost is kept intact', async () => {
+  const calls = []
+  const deps = { document: { visibilityState: 'visible' }, historyViewMode: ref(false), initializingWorkbench: false,
+    oaNo: ref('OA-1'), itemId: ref('19'), refreshWorkbench() { calls.push('refresh') } }
+  const run = new Function(...Object.keys(deps), `let leftProductPage = false, lastDrawingState = 'previous';
+    ${functions('../src/pages/QuoteProductCostingWorkbenchPage.vue', ['resumeProductPage'])};
+    return resumeProductPage`)(...Object.values(deps))
+  run({})
+  assert.deepEqual(calls, [])
+  deps.document.visibilityState = 'hidden'
+  run({})
+  deps.document.visibilityState = 'visible'
+  run({}); run({})
+  assert.deepEqual(calls, ['refresh'])
+  deps.historyViewMode.value = true
+  run({ persisted: true })
+  assert.deepEqual(calls, ['refresh'])
 })

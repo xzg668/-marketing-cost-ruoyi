@@ -2,13 +2,14 @@
   <div v-loading="loading" class="drawing-form">
     <el-alert v-if="loadError" :title="loadError" type="warning" :closable="false"><el-button link type="primary" :disabled="loading || busy" @click="load(true)">重新读取图库明细</el-button></el-alert>
     <template v-if="state">
-      <div class="drawing-status" aria-label="图库处理状态">
+      <template v-if="!compact || !state.acquired || state.sourceChanged">
+      <div v-if="!compact" class="drawing-status" aria-label="图库处理状态">
         <el-tag :type="state.acquired ? 'success' : 'warning'">{{ state.acquired ? '明细已取得' : '明细待检查' }}</el-tag>
-        <el-tag :type="state.materialsMatched ? 'success' : 'info'">{{ state.materialsMatched ? '物料已匹配' : '物料待财务确认' }}</el-tag>
+        <el-tag :type="state.materialsMatched ? 'success' : 'info'">{{ state.materialsMatched ? '物料已匹配' : '物料待处理' }}</el-tag>
         <el-tag :type="state.bomPublished ? 'success' : 'info'">{{ state.bomPublished ? 'BOM 已就绪' : state.bomComposed ? 'BOM 已组好' : 'BOM 尚未就绪' }}</el-tag>
       </div>
-      <el-alert v-if="state.message" :title="state.message" :type="state.acquired ? 'success' : 'warning'" :closable="false" show-icon />
-      <el-alert v-if="state.sourceChanged" title="当前图库来源已有变化。下表保留本次保存或提交的明细，重新检查后才能采用新来源。" type="warning" :closable="false" />
+      <el-alert v-if="state.message && (!compact || !state.acquired)" :title="state.message" :type="state.acquired ? 'success' : 'warning'" :closable="false" show-icon />
+      <el-alert v-if="state.sourceChanged" :title="compact ? '图库来源已变化，请重新检查。' : '当前图库来源已有变化。下表保留本次保存或提交的明细，重新检查后才能采用新来源。'" type="warning" :closable="false" />
       <div v-if="canEdit" class="recheck-controls">
         <p>检查本产品的图库结果。有差异时由报价员在报价单打开编辑页确认；确认后的明细作为后续报价依据。</p>
         <el-select v-if="drawingOptions.length > 1" v-model="drawingNo" aria-label="本产品图号" placeholder="选择料品档案查到的图号" @change="changed">
@@ -20,7 +21,7 @@
           <el-checkbox v-model="maintained" :disabled="busy" @change="changed">确认检查本产品图库结果</el-checkbox>
         </div>
       </div>
-      <div v-if="state.drawing?.nodes?.length" class="drawing-details">
+      <div v-if="!compact && state.drawing?.nodes?.length" class="drawing-details">
         <p>图号 {{ state.drawing.evidence?.drawingNo || '—' }} · 核算月份 {{ state.accountingMonth }} · 取得时间 {{ state.drawing.evidence?.acquiredAt?.replace('T', ' ') || '—' }}</p>
         <el-table :data="rows" row-key="itemKey" :expand-row-keys="expandedKeys" border size="small" :class="{ 'integrated-bom': integrated }">
           <el-table-column v-if="integrated" type="expand" width="1"><template #default="{ row }"><slot v-if="String(row.sourceNodeId) === String(expandedNodeId)" name="manufacturing" :row="row" /></template></el-table-column>
@@ -30,13 +31,20 @@
           <el-table-column prop="sourceMaterial" label="材质" width="90" />
           <el-table-column prop="quantityPerParent" label="母件用量" width="95" />
           <el-table-column label="图库重量" width="110"><template #default="{ row }">{{ row.sourceWeight == null ? '未提供' : `${row.sourceWeight} ${row.sourceWeightUnit || '单位未注明'}` }}</template></el-table-column>
-          <el-table-column label="U9 料号" min-width="160"><template #default="{ row }"><span v-if="row.currentMaterialNo">{{ row.currentMaterialNo }}</span><el-tag v-else :type="row.processingState === 'DRAWING_READY' || row.processingState === 'EXCLUDED' ? 'info' : 'warning'" size="small">{{ row.processingState === 'DRAWING_READY' ? '沿图库下级处理' : row.processingState === 'EXCLUDED' ? '无需匹配' : '待财务确认' }}</el-tag></template></el-table-column>
+          <el-table-column label="U9 料号" min-width="160"><template #default="{ row }">
+            <el-tag v-if="row.matchStatus?.startsWith('TECH_')" size="small" type="info">技术已选{{ supplyLabels[row.matchStatus.slice(5)] }}</el-tag>
+            <span v-else-if="row.currentMaterialNo">{{ row.currentMaterialNo }}</span>
+            <el-tag v-else :type="['DRAWING_READY','EXCLUDED'].includes(row.processingState) ? 'info' : 'warning'" size="small">
+              {{ materialStatus[row.processingState] || '待财务确认' }}
+            </el-tag>
+          </template></el-table-column>
           <el-table-column v-if="integrated" label="补录情况" min-width="155"><template #default="{ row }"><slot name="node-status" :row="row" /></template></el-table-column>
         </el-table>
         <p class="hint">图库重量保留来源单位；毛重填 kg，净长填毫米。可沿图库下级处理的节点无需匹配 U9；实际需要确认的料号由财务处理。</p>
         <el-button v-if="state.canResolveMaterials && !state.bomPublished && !state.sourceChanged" @click="resolveMaterials">{{ state.materialsMatched ? '查看 U9 料号与 BOM' : '财务确认 U9 料号' }}</el-button>
       </div>
-      <el-empty v-else description="尚未保存本产品的有效图库明细" :image-size="60" />
+      <el-empty v-else-if="!compact" description="尚未保存本产品的有效图库明细" :image-size="60" />
+      </template>
     </template>
     <el-empty v-else-if="!loading" description="图库资料读取失败，请刷新重试" :image-size="60" />
   </div>
@@ -49,7 +57,10 @@ import { useRouter } from 'vue-router'
 import { fetchTechnicalDataDrawing, recheckTechnicalDataDrawing } from '../../api/technicalDataTasks'
 import { showErrorOnce } from '../../utils/errorHandler'
 
-const props = defineProps({ productId: { type: Number, required: true }, editable: Boolean, versionId: Number, oaNo: String, integrated: Boolean, expandedNodeId: [String, Number], sourceRevision: String })
+import { supplyLabels } from '../../utils/technicalBomWorkbench'
+
+const props = defineProps({ productId: { type: Number, required: true }, editable: Boolean, versionId: Number, oaNo: String, integrated: Boolean, compact: Boolean, holdSourceUpdates: Boolean, expandedNodeId: [String, Number], sourceRevision: String })
+const materialStatus = { SUPPLY_NEEDED: '可补供货方式', DRAWING_READY: '按子件核算', EXCLUDED: '无需匹配', WAIT_FINANCE: '待财务确认' }
 const emit = defineEmits(['dirty', 'busy', 'saved', 'loaded'])
 const router = useRouter()
 const loading = ref(false)
@@ -63,9 +74,9 @@ let lastSourceRevision = ''
 const canEdit = computed(() => props.editable && state.value?.editable)
 const drawingOptions = computed(() => [...new Map((state.value?.drawingOptions || []).map(option => [option.drawingNo, option])).values()])
 const rows = computed(() => {
-  const resolutions = new Map((state.value?.resolutions || []).map(row => [row.sourceNodeId, row]))
-  return (state.value?.drawing?.nodes || []).map(row => ({ ...row, currentMaterialNo: resolutions.get(row.sourceNodeId)?.materialNo || row.materialNo,
-    processingState: resolutions.get(row.sourceNodeId)?.processingState }))
+  const resolutions = new Map((state.value?.resolutions || []).map(row => [String(row.sourceNodeId), row]))
+  return (state.value?.drawing?.nodes || []).map(row => ({ ...row, currentMaterialNo: resolutions.get(String(row.sourceNodeId))?.materialNo || row.materialNo,
+    matchStatus: resolutions.get(String(row.sourceNodeId))?.matchStatus, processingState: resolutions.get(String(row.sourceNodeId))?.processingState }))
 })
 const expandedKeys = computed(() => rows.value.filter(row => props.expandedNodeId != null && String(row.sourceNodeId) === String(props.expandedNodeId)).map(row => row.itemKey))
 function changed() { emit('dirty', maintained.value || Boolean(drawingNo.value && drawingOptions.value.length > 1)) }
@@ -75,6 +86,10 @@ async function load(preserveSelection = false) {
   try {
     const result = await fetchTechnicalDataDrawing(props.productId, props.versionId)
     if (request !== generation) return
+    if (preserveSelection && props.holdSourceUpdates) {
+      lastSourceRevision = ''
+      return
+    }
     state.value = result
     loadError.value = ''
     emit('loaded', result)
@@ -105,7 +120,7 @@ function resolveMaterials() {
   router.push({ name: 'electronic-drawing-material-resolution', params: { oaNo: props.oaNo, itemId: state.value.workflowId, taskId: state.value.workflowId },
     query: { accountingMonth: state.value.accountingMonth } })
 }
-watch(() => [props.productId, props.versionId], () => { state.value = null; maintained.value = false; drawingNo.value = ''; lastSourceRevision = ''; loadError.value = ''; load() }, { immediate: true })
+watch(() => [props.productId, props.versionId], () => { state.value = null; maintained.value = false; drawingNo.value = ''; lastSourceRevision = props.sourceRevision || ''; loadError.value = ''; load() }, { immediate: true })
 watch(() => [props.sourceRevision, busy.value, Boolean(state.value)], ([revision, saving, loaded]) => {
   if (!revision || saving || !loaded || props.versionId || revision === lastSourceRevision) return
   lastSourceRevision = revision

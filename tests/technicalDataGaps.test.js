@@ -56,3 +56,9 @@ test('整产品退回时七个模块都待重新提交，保存草稿不清除�
   for (const type of modules) assert.match(modulePresentation(product, type, 'PARTIALLY_RETURNED').label, /已退回/)
   assert.equal(modulePresentation(product, 'DRAWING_BOM', 'PARTIALLY_RETURNED').label, '已有资料')
 })
+
+test('a complete submission awaiting leader approval stays blocked even when it has no empty modules', () => {
+  const workspace = currentSupplementWorkspace({ workspaceStatus: 'WAIT_TECH_DATA' }, { status: 'WAIT_APPROVAL', pendingModules: [] })
+  assert.equal(workspace.workspaceStatus, 'WAIT_TECH_DATA')
+  assert.match(workspace.lastErrorMessage, /待领导审批/)
+})

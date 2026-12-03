@@ -33,7 +33,7 @@ test('规格来源按完整条目标识匹配，空料号不能把两种规格�
   const data = workspace(); data.owners = [{ materialNo: '', itemKey: 'A', productId: 47 }]
   const { app, state } = await mount({ fetchTechnicalDataPrice: async () => data })
   try {
-    assert.equal(state.itemEditable, false); state.select(rows[1]); assert.equal(state.itemEditable, true)
+    assert.deepEqual(state.visibleRows.map(x => x.itemKey), ['B']); assert.equal(state.selectedKey, 'B'); assert.equal(state.itemEditable, true)
     state.draft.notes = '保留当前说明'; state.choose({ formula: 'net_weight', parameters: { netWeight: '1' } })
     assert.equal(state.draft.notes, '保留当前说明')
   } finally { app.unmount() }
@@ -58,19 +58,52 @@ test('只有供货比率未齐时不要求技术补价，也不混入价格保�
   const { app, state } = await mount({ fetchTechnicalDataPrice: async () => data })
   try {
     assert.equal(state.itemEditable, false)
-    assert.equal(state.ownerLabel(state.selected), '待财务补齐供货比率')
+    assert.equal(state.selected, undefined); assert.deepEqual(state.visibleRows, [])
     assert.deepEqual(rules.pricePayload(state.drafts, data.requirements.items, 2, 'v2').items, [])
   } finally { app.unmount() }
 })
 
-test('资料刷新沿用当前物料选择和未保存缓冲，同时展示新公共价格', async () => {
+test('已有公共价格时移出待补，保留输入缓冲并定位下一个缺价', async () => {
   let latest = workspace()
   const { app, state } = await mount({ fetchTechnicalDataPrice: async () => latest })
   try {
     state.select(rows[1]); state.changeMode('FIXED'); state.draft.unitPrice = '7.123456789'
     latest = { ...workspace(), requirements: { fingerprint: 'new', items: [rows[0], { ...rows[1], status: 'AVAILABLE', unitPrice: 5 }] } }
     await state.refresh()
-    assert.equal(state.selectedKey, 'B'); assert.equal(state.selected.status, 'AVAILABLE'); assert.equal(state.itemEditable, false)
-    assert.equal(state.draft.unitPrice, '7.123456789')
+    assert.equal(state.selectedKey, 'A'); assert.deepEqual(state.visibleRows.map(row => row.itemKey), ['A'])
+    assert.equal(state.drafts.B.unitPrice, '7.123456789')
+  } finally { app.unmount() }
+})
+
+test('普通补录入口只列本人可填的缺价和退回项，历史仍可查看提交资料', async () => {
+  const statuses = ['MISSING', 'REVISION', 'AVAILABLE', 'WAIT_FINANCE_SOURCE', 'WAIT_FINANCE_RATIO', 'SHARED', 'ASSIGNED', 'ERROR']
+  const data = workspace()
+  data.requirements.items = statuses.map(status => ({ itemKey: status, status }))
+  const { app, state } = await mount({ fetchTechnicalDataPrice: async () => data })
+  try {
+    assert.deepEqual(state.visibleRows.map(row => row.status), ['MISSING', 'REVISION'])
+    state.restore({ ...data, historical: true, content: { items: [{ itemKey: 'archived' }] } })
+    assert.equal(state.visibleRows[0].status, 'RECORDED')
+  } finally { app.unmount() }
+})
+
+test('未填提示按服务器条目标识显示，跳转可穿透左侧搜索且保留另一项输入', async () => {
+  const data = { ...workspace(), issuesByItemKey: { B: ['请选择参考公式'] } }
+  const { app, state } = await mount({ fetchTechnicalDataPrice: async () => data })
+  try {
+    state.materialKeyword = '规格A'
+    state.drafts.A.notes = '保留'
+    assert.deepEqual(state.missingRows.map(({ row }) => row.itemKey), ['B'])
+    await state.openMissingRow(state.missingRows[0].row)
+    assert.equal(state.selectedKey, 'B')
+    assert.equal(state.materialKeyword, '')
+    assert.equal(state.drafts.A.notes, '保留')
+    const demands = [{ entryKey: 'A', requiresEntry: false, inputIssues: [] }, { entryKey: 'B', requiresEntry: true, inputIssues: ['请填加工费'] },
+      { entryKey: 'B', requiresEntry: false, inputIssues: [] }]
+    assert.deepEqual(rules.incompletePriceRows(rows, {}, { demands }).map(x => x.problems), [['请填加工费']])
+    assert.deepEqual(rules.incompletePriceRows(rows, data.issuesByItemKey, { demands: [demands[2]] }), [])
+    assert.equal(rules.incompletePriceRows(rows, data.issuesByItemKey, { pending: true, demands }).length, 1)
+    state.restore({ ...data, historical: true })
+    assert.equal(state.missingRows.length, 0)
   } finally { app.unmount() }
 })

@@ -24,6 +24,7 @@ export function resolvedDrawingMismatch(task) {
 export function drawingIssueKind(code = '', message = '') {
   if (/LOAD_FAILED|QUERY_FAILED|READ_FAILED|SYSTEM_FAILED/.test(code)
       || /查询.*(?:失败|超时|异常|未取得明确结论)|读取.*(?:失败|超时)|连接.*(?:失败|超时)|返回空结果|续接失败，请按结果编号排查|系统未能从已有原始BOM生成本次计价BOM/.test(message)) return 'SYSTEM'
+  if (code === 'SUPPLY_NEEDED') return 'DRAWING_SUPPLY'
   if (code === 'WAIT_FINANCE') return 'MATERIAL_MATCH'
   if (/物料形态.*(?:未|待)|(?:未|待|先).*(?:确认|确定|选择).*形态|形态未确定/.test(message)) return 'MATERIAL_SHAPE'
   if (/MISSING_RAW|MANUFACTURING|MANUFACTURE_DETAIL/.test(code)
@@ -44,7 +45,19 @@ export function hasCurrentDrawingSource(drawing) {
 const titles = {
   SYSTEM: '资料读取或处理异常', MANUFACTURING: '待补图库制造件明细', CHILD_RELATION: '待补子件关系',
   MATERIAL_MATCH: '待确认物料料号', DRAWING_DETAIL: '图纸明细待修正', BOM_DATA: '待完善BOM资料',
-  MATERIAL_SHAPE: '待确认物料形态',
+  MATERIAL_SHAPE: '待确认物料形态', DRAWING_SUPPLY: '待选择供货方式',
+}
+
+function currentResolution(drawing, resolution) {
+  return hasCurrentDrawingSource(drawing) && String(resolution?.sourceVersionId) === String(drawing.sourceVersionId)
+    && String(resolution?.productTaskId) === String(drawing.itemId)
+    && resolution?.accountingMonth === drawing.accountingMonth
+}
+
+function supplyPhase(drawing, resolution) {
+  if (!currentResolution(drawing, resolution) || !resolution.items?.some(row => row.matchStatus?.startsWith('TECH_'))) return null
+  if (resolution.supplyStatus === 'WAIT_APPROVAL') return 'WAIT_APPROVAL'
+  return resolution.supplyStatus === 'ACCEPTED' && resolution.complete && resolution.bomComposed ? 'ACCEPTED' : null
 }
 
 export function drawingPreparationIssues({ drawing, effectiveBom = {}, resolution, supplement,
@@ -62,19 +75,20 @@ export function drawingPreparationIssues({ drawing, effectiveBom = {}, resolutio
         : kind === 'MATERIAL_SHAPE' ? 'SHAPE' : 'TECHNICAL' })
   }
   if (readError) add({ code: 'READ_FAILED', message: readError, kind: 'SYSTEM' })
-  const currentDetailedGaps = hasCurrentDrawingSource(drawing)
-    && String(resolution?.sourceVersionId) === String(drawing.sourceVersionId)
-    && String(resolution?.productTaskId) === String(drawing.itemId)
-    && resolution?.accountingMonth === drawing.accountingMonth
-    && resolution?.items?.some(row => row.requiresAction || ['MISSING_RAW', 'ERROR', 'WAIT_FINANCE'].includes(row.processingState))
+  const phase = supplyPhase(drawing, resolution)
+  const currentDetailedGaps = currentResolution(drawing, resolution)
+    && resolution?.items?.some(row => row.requiresAction || ['MISSING_RAW', 'ERROR', 'WAIT_FINANCE', 'SUPPLY_NEEDED'].includes(row.processingState))
   for (const issue of effectiveBom.blockIssues || []) {
     if (!readError && resolvedDrawingMismatch(drawing?.current)
         && issue.message === drawing.current.errorMessage) continue
     // 本次待消费或同版明细已给出具体缺项时，通用“未生成”不再充当异常原因。
-    if (!readError && (currentDetailedGaps || resolvedDrawingMismatch(drawing?.current) && !hasCurrentDrawingSource(drawing))
+    if (!readError && (phase || currentDetailedGaps || resolvedDrawingMismatch(drawing?.current) && !hasCurrentDrawingSource(drawing))
         && effectiveBom.state === 'BLOCKED' && !effectiveBom.nodes?.length
         && issue.issueCode === 'MONTHLY_BOM_NOT_READY'
         && issue.message === '系统未能从已有原始BOM生成本次计价BOM，请联系管理员检查数据') continue
+    if (phase && !readError && effectiveBom.state === 'BLOCKED' && !effectiveBom.nodes?.length
+        && issue.issueCode === 'BOM_MISSING' && resolution.complete
+        && /^图纸明细已接收，仍有\s*\d+\s*个物料需要选择 U9 料号/.test(issue.message)) continue
     add({ ...issue, code: issue.issueCode || '', kind: effectiveBom.state === 'ERROR' ? 'SYSTEM' : undefined })
   }
   const rows = resolution?.items || []
@@ -88,17 +102,19 @@ export function drawingPreparationIssues({ drawing, effectiveBom = {}, resolutio
     return path.filter(Boolean).join(' → ')
   }
   for (const row of rows) {
-    if (row.processingState === 'EXCLUDED') continue
-    if (row.requiresAction) add({ code: 'MAPPING_PENDING', kind: 'MATERIAL_MATCH',
+    if (row.processingState === 'EXCLUDED' || phase === 'WAIT_APPROVAL'
+        && row.processingState === 'MISSING_RAW' && !row.requiresAction && (resolution.complete || row.matchStatus?.startsWith('TECH_'))) continue
+    if (row.requiresAction && row.processingState !== 'SUPPLY_NEEDED') add({ code: 'MAPPING_PENDING', kind: 'MATERIAL_MATCH',
       message: row.processingMessage || '未唯一匹配到料品档案，请确认对应料号',
       materialCode: row.resolvedMaterialCode || row.drawingCode, materialName: row.sourceName, sourcePath: sourcePath(row) })
-    else if (['MISSING_RAW', 'ERROR', 'WAIT_FINANCE'].includes(row.processingState)) add({
+    else if (['MISSING_RAW', 'ERROR', 'WAIT_FINANCE', 'SUPPLY_NEEDED'].includes(row.processingState)) add({
       code: row.processingState, message: row.processingMessage || '此节点资料尚未完善',
       materialCode: row.resolvedMaterialCode || row.drawingCode, materialName: row.sourceName, sourcePath: sourcePath(row) })
   }
   for (const module of supplement?.pendingModules || []) {
     const code = typeof module === 'string' ? module : module.moduleType
-    if (code === 'MANUFACTURING' && !result.some(issue => issue.kind === 'MANUFACTURING'))
+    if (phase && ['MANUFACTURING', 'DRAWING_BOM'].includes(code)) continue
+    if (code === 'MANUFACTURING' && !result.some(issue => ['MANUFACTURING', 'DRAWING_SUPPLY'].includes(issue.kind)))
       add({ code, message: '本产品制造件原材料、毛重、净长等明细尚未完成提交或生效，请核对技术补录资料。' })
     if (code === 'DRAWING_BOM' && !result.some(issue => issue.kind === 'DRAWING_DETAIL'))
       add({ code, kind: 'DRAWING_DETAIL', message: '电子图库明细的确认或补录尚未完成，请核对图纸明细资料。' })
@@ -114,13 +130,44 @@ export function drawingPreparationView({ drawing, effectiveBom = {}, resolution,
   const issues = drawingPreparationIssues({ drawing, effectiveBom, resolution, supplement, readError, historyView })
   const pendingImport = received && !hasCurrentDrawingSource(drawing) && !effectiveBom.nodes?.length
   const bomReady = effectiveBom.state === 'DRAFT' && effectiveBom.nodes?.length > 0 && !effectiveBom.blockIssues?.length
-  return { received, pendingImport, issues,
+  const phase = !historyView && !issues.length && effectiveBom.state !== 'ERROR' && !effectiveBom.nodes?.length
+    ? supplyPhase(drawing, resolution) : null
+  const phaseLabel = phase === 'WAIT_APPROVAL' ? '待领导审批' : phase === 'ACCEPTED' ? '已确认，待生成计价 BOM' : ''
+  const phaseMessage = phase === 'WAIT_APPROVAL' ? '技术补录已提交，待领导审批。' : phase === 'ACCEPTED'
+    ? '图库 BOM 已组好，补录资料已确认，待生成本次计价 BOM。' : ''
+  return { received, pendingImport, issues, phase, phaseLabel,
     applies: !historyView && !bomReady && (received || hasCurrentDrawingSource(drawing)),
     type: issues.some(issue => issue.type === 'error') ? 'error' : 'warning',
-    title: issues.some(issue => issue.type === 'error') ? '资料读取或处理异常'
-      : issues.length ? `BOM资料待处理（${issues.length}项）` : pendingImport ? '图库明细已接收，待继续准备BOM' : 'BOM资料待检查',
-    message: issues.length ? '请按下列具体缺项处理，已有明细和结构已保留；资料齐全后才能核算成本。'
+    title: phaseLabel || (issues.some(issue => issue.type === 'error') ? '资料读取或处理异常'
+      : issues.length ? `BOM资料待处理（${issues.length}项）` : pendingImport ? '图库明细已接收，待继续准备BOM' : 'BOM资料待检查'),
+    message: phaseMessage || (issues.length ? '请按下列具体缺项处理，已有明细和结构已保留；资料齐全后才能核算成本。'
       : pendingImport ? '尚未完成本次BOM资料检查，请点击电子图库栏的“继续处理”，检查料号、子件关系及制造件明细。'
-      : '已有图库明细已保留，请继续核对BOM资料。',
+      : '已有图库明细已保留，请继续核对BOM资料。'),
   }
+}
+
+// OA 回到核算节点和管理员直提都由服务端给出同一份已生效结论。
+// 工作区可能仍保存上一次缺 BOM 的结果，当前页只展示此次实际检查。
+export function acceptedDrawingInputs(resolution, supplement, bomReady) {
+  return Boolean(bomReady && resolution?.complete && resolution.bomComposed
+    && resolution.supplyStatus === 'ACCEPTED' && supplement?.status === 'SUBMITTED'
+    && supplement.pendingModules?.length === 0)
+}
+
+export function checkedDrawingSteps(result, canCost) {
+  if (!result?.materials?.length) return {}
+  const steps = { QUOTE_BOM: { label: `已确定 ${result.materials.length} 条`, type: 'success' } }
+  if (!result.pricesChecked || !result.demands?.length) return steps
+  const available = result.demands.filter(row => row.status === 'AVAILABLE' && row.unitPrice != null).length
+  const total = result.demands.length
+  const ready = available === total && !result.issues?.length
+  const missing = new Set(result.demands.filter(row => row.requiresEntry).map(row => row.entryKey)).size
+  steps.PRICE_TYPE_CONFIRMATION = { label: `可取价 ${available}/${total} 项`, type: ready ? 'success' : 'warning' }
+  steps.PRICE_SOURCE_SUPPLEMENT = { label: ready ? '价格已齐全' : missing ? `待补 ${missing} 项` : '待核对价格来源',
+    type: ready ? 'success' : 'warning' }
+  if (ready && canCost) {
+    steps.PRICE_PREPARE = { label: '待核算时生成', type: 'info' }
+    steps.COST_RUN = { label: '可核算', type: 'success' }
+  }
+  return steps
 }

@@ -31,6 +31,9 @@
         :title="reviewWarning"
       />
       <el-alert
+        v-else-if="lockMessage" type="warning" show-icon :closable="false" class="drawer-alert" :title="lockMessage"
+      />
+      <el-alert
         v-else-if="!canSelect"
         type="info"
         show-icon
@@ -181,6 +184,7 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  lockMessage: { type: String, default: '' },
   histories: {
     type: Object,
     default: () => ({}),
@@ -251,7 +255,7 @@ function candidateTags(candidate, group) {
 }
 
 function groupDisabled(group) {
-  return alternativeSelectionDisabled({
+  return Boolean(props.lockMessage) || alternativeSelectionDisabled({
     canSelect: props.canSelect,
     summary: props.summary,
     group,

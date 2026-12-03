@@ -105,6 +105,16 @@ test('a saved repricing action resumes after reopening the page without saving a
   assert.deepEqual(f.reprices, [['OA-024', 217, [43]]])
 })
 
+test('已有供货确认的查询返回前本单进入调价时，不续取价格', async () => {
+  let finish
+  const f = fixture({ pending: () => new Promise(resolve => { finish = resolve }) })
+  const result = f.panel.restorePendingReprice()
+  f.props.canConfirm = false
+  finish([{ decisionId: 43, scopeKey: 'scope', fingerprint: 'fp', decision: 'FALLBACK_HIGH' }])
+  await result
+  assert.deepEqual(f.reprices, [])
+})
+
 test('a replayed completed decision refreshes the page without continuing costing again', async () => {
   const f = fixture({ reprice: async () => ({ repriceStatus: 'CURRENT', workbench }) })
   await f.panel.confirm()
@@ -115,11 +125,15 @@ test('the workbench continues costing only for a completed ready result', async 
   const page = readFileSync(new URL('../src/pages/QuoteProductCostingWorkbenchPage.vue', import.meta.url), 'utf8')
   const handler = page.slice(page.indexOf('async function completePriceSourceMaintenance('), page.indexOf('async function loadPricePrepare('))
   let costs = 0
-  const call = new Function('historyViewMode','costRunActionLoading','oaNo','itemId','workbench','pricePrepare','submitProductCosting','loadWorkbench','loadCostRun','activeTab',`${handler};return completePriceSourceMaintenance`)(
-    {value:false},{value:false},{value:'OA-024'},{value:'217'},{value:{periodMonth:'2026-11'}},{value:null},async()=>costs++,async()=>{},async()=>{},{value:''})
+  const allowed = { value: true }
+  const call = new Function('historyViewMode','quotationWritesAllowed','costRunActionLoading','oaNo','itemId','workbench','pricePrepare','submitProductCosting','loadWorkbench','loadCostRun','activeTab',`${handler};return completePriceSourceMaintenance`)(
+    {value:false},allowed,{value:false},{value:'OA-024'},{value:'217'},{value:{periodMonth:'2026-11'}},{value:null},async()=>costs++,async()=>{},async()=>{},{value:''})
   await call(workbench, false)
   await call({ ...workbench, readiness: { status: 'PARTIAL' } })
   assert.equal(costs, 0)
   await call(workbench)
   assert.equal(costs, 1)
+  allowed.value = false
+  await call(workbench)
+  assert.equal(costs, 1, '调价中可更新价格检查显示，不能续算')
 })

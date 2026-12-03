@@ -8,6 +8,11 @@ export function currentSupplementWorkspace(workspace, supplement) {
   if (!supplement) return workspace
   const view = { ...(workspace || {}), supplement }
   if (['QUEUED', 'RUNNING'].includes(view.workspaceStatus)) return view
+  if (supplement.status === 'WAIT_APPROVAL') {
+    return { ...view, workspaceStatus: 'WAIT_TECH_DATA', currentStep: 'PRODUCT_DETAIL',
+      inputChanged: false, gapCount: supplement.pendingModules.length, lastErrorCode: 'TECHNICAL_APPROVAL_PENDING',
+      lastErrorMessage: '技术补录已提交，待领导审批' }
+  }
   if (supplement.pendingModules.length) {
     view.workspaceStatus = 'WAIT_TECH_DATA'
     view.currentStep = 'PRODUCT_DETAIL'

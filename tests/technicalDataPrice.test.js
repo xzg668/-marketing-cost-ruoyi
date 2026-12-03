@@ -68,3 +68,10 @@ test('switching price entry methods retains each unfinished amount, formula and 
   assert.equal(draft.formula, 'A + B')
   assert.equal(draft.parameters.netWeight, '0.12')
 })
+
+test('technical purchase and processing fees display the entered identity instead of their price keys', async () => {
+  const { drawingPriceLabel } = await import('../src/utils/technicalDataPrice.js')
+  assert.equal(drawingPriceLabel('DRAW-F#9C9', '委外加工费 · PST2A-07001', 'PST2A-07001'), '委外加工费 · PST2A-07001')
+  assert.equal(drawingPriceLabel('DRAW-P:ABC'), 'ABC')
+  assert.equal(drawingPriceLabel('001', '规格'), '001')
+})

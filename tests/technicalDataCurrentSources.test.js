@@ -55,7 +55,7 @@ function editorHarness(read) {
   let loads = 0, timer
   const deps = { product: ref({ oaFormItemId: 19 }), props: { taskId: 5 }, busy: ref(false), task: ref({ accountingMonth: '2026-11' }),
     activeModule: ref('BOM'), formRef: ref(null), editable: ref(true), inputPending: ref(false), checkingSources: ref(false),
-    lastInputKey: '', inputCheckTimer: null, setTimeout: fn => { timer = fn; return 1 }, clearTimeout: () => { timer = null },
+    activePreview: null, lastInputKey: '', inputCheckTimer: null, setTimeout: fn => { timer = fn; return 1 }, clearTimeout: () => { timer = null },
     sourceGeneration: 0, previewTechnicalData: read, currentCheck: ref({ sourceRevision: 'A' }), sourceError: ref(''),
     confirmationReady: ref(true), dirty: ref(true), readOnly: ref(false), revision: ref(0), load: async () => { loads++ } }
   const names = ['currentPreviewRequest', 'invalidateInputs', 'formDirty', 'formBusy', 'queueInputCheck', 'refreshSources']
@@ -135,4 +135,16 @@ test('unchanged passive input event does not cancel a forced public-source refre
   await h.refresh(); const pending = h.refresh(); await h.refresh(false)
   release({ sourceRevision: 'NEW_SOURCE', technicalReadiness: 'INCOMPLETE' }); await pending
   assert.equal(count, 2); assert.equal(h.deps.currentCheck.value.sourceRevision, 'NEW_SOURCE'); assert.equal(h.deps.checkingSources.value, false)
+})
+
+test('a form focus event during the initial source read shares the in-flight preview', async () => {
+  let release, count = 0
+  const pending = new Promise(resolve => { release = resolve })
+  const h = editorHarness(() => { count++; return pending })
+  const opening = h.refresh()
+  const focusing = h.refresh(false)
+  release({ sourceRevision: 'OPEN', technicalReadiness: 'INCOMPLETE' })
+  await Promise.all([opening, focusing])
+  assert.equal(count, 1)
+  assert.equal(h.deps.currentCheck.value.sourceRevision, 'OPEN')
 })

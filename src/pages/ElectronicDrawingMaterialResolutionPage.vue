@@ -70,6 +70,8 @@
           </dl>
         </div>
 
+        <el-button v-if="activeItem.processingState === 'SUPPLY_NEEDED' && canOpenSupplement" type="primary" plain
+          @click="supplement(activeItem)">无对应 U9 料号，去 BOM 补录</el-button>
         <div v-if="activeItem.canModify && !isCorrecting" class="correction-entry">
           <el-button @click="editMaterial(activeItem)">修正料号、用量或拆分材料</el-button>
         </div>
@@ -188,9 +190,11 @@
         <el-table :data="processedItems" row-key="sourceNodeId" border size="small">
           <el-table-column prop="sourceName" label="物料" min-width="140" />
           <el-table-column prop="drawingCode" label="图库图号" min-width="150" />
-          <el-table-column label="U9 料号" min-width="145"><template #default="{ row }">{{ row.resolvedMaterialCode || '无 U9 料号' }}</template></el-table-column>
+          <el-table-column label="U9 料号" min-width="145"><template #default="{ row }">{{ isTechnicalSupply(row) ? [row.technicalItemNo || row.drawingCode, row.resolvedMaterialNature, drawingSupplyStatus(state)].filter(Boolean).join(' · ') : row.resolvedMaterialCode || '无 U9 料号' }}</template></el-table-column>
           <el-table-column prop="processingMessage" label="处理结果" min-width="230" />
           <el-table-column label="操作" width="110"><template #default="{ row }">
+            <el-button v-if="canOpenSupplement && row.processingState === 'SUPPLY_NEEDED'" link type="primary"
+              @click="supplement(row)">去 BOM 补录</el-button>
             <el-button v-if="row.canModify" v-hasPermi="['ingest:quote:cost-run:execute']"
               link type="primary" @click="editMaterial(row)">修正 BOM</el-button>
           </template></el-table-column>
@@ -233,7 +237,7 @@ import {
   searchElectronicDrawingMaterialOptions,
 } from '../api/quoteRequests'
 import {
-  ELECTRONIC_DRAWING_SEARCH_TYPES,
+  drawingSupplyStatus, isTechnicalSupply, ELECTRONIC_DRAWING_SEARCH_TYPES,
   buildElectronicDrawingResolutionRequest,
   isElectronicDrawingVersionConflict,
   nextUnselectedElectronicDrawingItem,
@@ -253,6 +257,12 @@ const searching = ref(false)
 const saving = ref(false)
 const state = ref({ items: [] })
 const accountingMonth = computed(() => state.value.accountingMonth || String(route.query.accountingMonth || ''))
+const canOpenSupplement = computed(() => router.getRoutes().some(route => route.path === '/collaboration/tasks'))
+function supplement(row) {
+  router.push({ path: '/collaboration/tasks', query: { oaNo: oaNo.value, oaFormItemId: itemId.value,
+    accountingMonth: accountingMonth.value, sourceNodeId: String(row.sourceNodeId), drawingSupply: '1',
+    drawingVersion: String(state.value.sourceVersionId) } })
+}
 const activeNodeId = ref('')
 const selectionDraft = reactive({})
 const searchType = ref('DRAWING_NO')

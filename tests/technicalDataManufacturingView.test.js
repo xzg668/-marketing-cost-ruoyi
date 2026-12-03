@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
 import { parse, babelParse } from '@vue/compiler-sfc'
 import { computed, reactive, ref as vueRef } from 'vue'
+import { manufacturingNodeRows } from '../src/utils/technicalBomWorkbench.js'
 import { findModule, isTechnicalModuleStatusOnly } from '../src/utils/technicalDataWorkbench.js'
 
 const source = parse(readFileSync(new URL('../src/views/technical-data/tasks/index.vue', import.meta.url), 'utf8')).descriptor.scriptSetup.content
@@ -55,19 +56,23 @@ test('assigned technician retains editing access and unassigned modules remain h
 
 const formSource = parse(readFileSync(new URL('../src/components/technical-data/TechnicalDataManufacturingForm.vue', import.meta.url), 'utf8')).descriptor.scriptSetup.content
 const formDeclarations = babelParse(formSource, { sourceType: 'module' }).program.body
-function formHarness(props, response) {
+function formHarness(props, response, overrides = {}) {
   const calls = [], state = vueRef(null), draft = reactive({})
   const deps = { props, state, draft, computed, loading: vueRef(false), saving: vueRef(false), error: vueRef(''),
-    options: reactive({}), lookupErrors: reactive({}), rawMaterialCodes: reactive({}), emit: () => {}, ElMessage: { success: () => {} },
+    manufacturingNodeRows, rawResults: reactive({}), rawFieldKeys: reactive({}), rawFields: new Map(), candidates: reactive({}), reported: reactive({}), pendingReports: new Map(), codeChecks: new Map(), noticeErrors: reactive({}), supplyFields: new Map(),
+    rawDirty: vueRef(false), supplyDirty: vueRef(false), pendingMode: vueRef(null), visibleSupplies: vueRef([]), editKnown: vueRef(false), options: reactive({}), rawMaterialCodes: reactive({}), emit: () => {}, ElMessage: { success: () => {} },
     fetchQuoteTechnicalDataManufacturing: async (...args) => { calls.push(['quote', ...args]); return response },
     fetchTechnicalDataManufacturing: async (...args) => { calls.push(['product', ...args]); return response },
-    saveTechnicalDataManufacturing: async (...args) => { calls.push(['save', ...args]); return { ...response, issues: [] } } }
+    fetchManufacturingMaterialOptions: async (...args) => { calls.push(['options', ...args]); return [] },
+    fetchMaterialScrapOptions: async (...args) => { calls.push(['candidates', ...args]); return [] },
+    recordTechnicalScrapGap: async (...args) => { calls.push(['gap', ...args]); return { missing: args[1].action === 'NOTIFY', noticeId: args[1].action === 'NOTIFY' ? 91 : null } },
+    saveTechnicalDataManufacturing: async (...args) => { calls.push(['save', ...args]); return { ...response, issues: [] } }, ...overrides }
   const body = formDeclarations.filter(node =>
-    node.type === 'FunctionDeclaration' && ['install', 'load', 'currentInput', 'save', 'displayValue', 'netWeightGrams', 'changed', 'rawMaterialChanged', 'clear'].includes(node.id.name)
-    || node.type === 'VariableDeclaration' && ['canEdit', 'editableRows'].includes(node.declarations[0].id.name)
+    node.type === 'FunctionDeclaration' && ['install', 'load', 'currentInput', 'save', 'displayValue', 'netWeightGrams', 'changed', 'rawMaterialChanged', 'clear', 'rawInput','readSupplyRaw','setRaw', 'rawResult', 'autoScrap','matchesNotice','canNotify','reflectCodeMapping','syncGap','reportMissing','confirmRaw','findScrapForSpec','switchBasis','withdrawGap','recheckScrap','lookupRaw','onlyScrap'].includes(node.id.name)
+    || node.type === 'VariableDeclaration' && ['canEdit', 'editableRows', 'visibleRows', 'visibleSaved'].includes(node.declarations[0].id.name)
   ).map(node => formSource.slice(node.start, node.end)).join('\n')
-  const methods = new Function(...Object.keys(deps), `${body}; return { load, save, canEdit, editableRows, displayValue, netWeightGrams, rawMaterialChanged, clear }`)(...Object.values(deps))
-  return { ...methods, calls, state, draft }
+  const methods = new Function(...Object.keys(deps), `${body}; return { load, save, canEdit, editableRows, displayValue, netWeightGrams, rawMaterialChanged, clear, setRaw, rawResult, autoScrap, currentInput, visibleRows, readSupplyRaw, confirmRaw, switchBasis, recheckScrap, reportMissing, withdrawGap, canNotify, onlyScrap }`)(...Object.values(deps))
+  return { ...methods, calls, state, draft, options: deps.options, candidates: deps.candidates, reported: deps.reported, error: deps.error, pendingMode: deps.pendingMode, visibleSupplies: deps.visibleSupplies }
 }
 
 test('changing one raw material clears its previous weights and length without touching sibling inputs', async () => {
@@ -107,6 +112,8 @@ test('saving one expanded node preserves the saved quantities and materials of i
   await h.save(false)
   const body = h.calls.find(call => call[0] === 'save')[2]
   assert.equal(body.expectedVersion, 7)
+  assert.equal(body.editedSourceNodeId, 10)
+  assert.equal(body.editedNoticeId, null)
   assert.equal(body.sourceFingerprint, 'unchanged-source')
   assert.equal(body.items[0].grossWeightKg, 0.15)
   assert.deepEqual(body.items[1], { parentSourceNodeId: 11, rawMaterialNo: '002', netLengthMm: 30, grossWeightKg: 0.2, reuseReference: undefined })
@@ -172,4 +179,243 @@ test('a matching manufactured component is filled from its saved sibling and sav
   assert.equal(body.sourceVersionId, 14)
   assert.deepEqual(body.items, [{ parentSourceNodeId: 366, rawMaterialNo: '301050747', netLengthMm: 1,
     grossWeightKg: 0.01067, reuseReference: 'TECH_MANUFACTURING:0088:7:348:hash' }])
+})
+
+test('manual raw, net grams and explicit scrap on two technical nodes survive saving one expanded node', async () => {
+  const response = {
+    expectedVersion: 7, editable: true,
+    source: { sourceVersionId: 4, fingerprint: 'same', nodes: [
+      { sourceNodeId: 8, state: 'MISSING_RAW', supplyMode: 'MANUFACTURE' },
+      { sourceNodeId: 9, state: 'MISSING_RAW', supplyMode: 'OUTSOURCE' },
+    ] },
+    saved: { items: [
+      { parentSourceNodeId: '8', rawMaterialNo: 'RAW-A', unit: 'g', netWeightKg: '0.0031', grossWeightKg: '0.005', netLengthMm: 2,
+        evidence: { manualRaw: true, manualNetWeight: true, manualScrap: true, scrapStatus: 'MATCHED', scrapMappings: [{ materialNo: 'SCRAP-A' }] } },
+      { parentSourceNodeId: '9', rawMaterialNo: 'RAW-B', unit: 'kg', grossWeightKg: '0.008', netLengthMm: 3,
+        evidence: { manualRaw: true, manualScrap: true, scrapStatus: 'NO_SCRAP_CONFIRMED' } },
+    ] },
+  }
+  const h = formHarness({ productId: 3, editable: true, sourceNodeId: '8' }, response)
+  await h.load()
+  h.draft[8].netWeightG = '3.2'
+  await h.save(false)
+  const body = h.calls.at(-1)[2]
+  assert.equal(body.items[0].netWeightG, '3.2')
+  assert.equal(body.items[0].rawUnit, 'g')
+  assert.equal(body.items[0].scrapMaterialNo, 'SCRAP-A')
+  assert.equal(body.items[1].noScrap, true)
+  assert.equal(body.items[1].rawUnit, 'kg')
+  assert.equal(body.items[1].netWeightG, undefined)
+})
+
+test('switching an unclassified drawing displays raw inputs immediately and preserves them until the combined save', async () => {
+  const row = { sourceNodeId: 81, drawingNo: 'PST2A-07001', state: 'SUPPLY_NEEDED' }
+  const h = formHarness({ productId: 9, editable: true, sourceNodeId: 81 }, { editable: true, source: { nodes: [row] } })
+  await h.load()
+  h.visibleSupplies.value = [row]
+  assert.equal(h.visibleRows.value.length, 0)
+  h.pendingMode.value = 'MANUFACTURE'
+  assert.equal(h.visibleRows.value[0].supplyMode, 'MANUFACTURE')
+  Object.assign(h.draft[81], { rawMaterialNo: 'PLATE', grossWeightKg: '0.04', netWeightG: '12', netLengthMm: '2', rawUnit: 'kg', noScrap: true })
+  h.pendingMode.value = 'PURCHASE'
+  assert.equal(h.visibleRows.value.length, 0)
+  h.pendingMode.value = 'OUTSOURCE'
+  assert.equal(h.visibleRows.value[0].supplyMode, 'OUTSOURCE')
+  assert.equal((await h.readSupplyRaw(81)).netWeightG, '12')
+  assert.equal((await h.readSupplyRaw(81)).rawMaterialNo, 'PLATE')
+  assert.deepEqual(h.calls, [['product', 9, undefined]])
+})
+
+const film = { sourceNodeId: 1473, name: '膜片', specification: 'SUS301-CSP EH t0.15', state: 'MISSING_RAW' }
+const filmScope = { productId: 62, sourceNodeId: 1473, editable: true }
+const filmData = { editable: true, expectedVersion: 3, source: { sourceVersionId: 60, fingerprint: 'drawing', nodes: [film] } }
+const steel = { materialNo: '337106621', name: '不锈钢带', unit: 'kg', scrapStatus: 'MISSING', scrapMappings: [] }
+const chips = { materialNo: '301990444', name: '废不锈钢沫和丝网', unit: 'kg' }
+test('试填、失焦、重新检查和尝试保存都不通知，技术明确通知一次；映射补齐后可直接复查', async () => {
+  let available = false
+  const h = formHarness(filmScope, filmData, {
+    fetchManufacturingMaterialOptions: async () => available ? [{ ...steel, scrapStatus: 'MATCHED', scrapMappings: [chips] }] : [steel],
+  })
+  await h.load()
+  h.setRaw(film, steel.materialNo)
+  Object.assign(h.draft[1473], { processType:'原材料加工', grossWeightKg: '0.002' })
+  const result = { status:'matched', keyword:steel.materialNo, option:steel }
+  h.rawResult(film,result)
+  assert.equal(h.reported[1473], undefined)
+  await h.confirmRaw(film,result)
+  assert.equal(h.canNotify(film), true)
+  await h.recheckScrap(film)
+  await h.save()
+  assert.equal(h.calls.filter(call => call[0] === 'gap').length, 0)
+  const reopened = formHarness(filmScope, filmData)
+  await reopened.load()
+  assert.equal(reopened.draft[1473].rawMaterialNo, '')
+  assert.equal(reopened.reported[1473], undefined)
+  await h.reportMissing(film)
+  await h.reportMissing(film)
+  const notifications = h.calls.filter(call => call[0] === 'gap')
+  assert.equal(notifications.length, 1)
+  assert.equal(notifications[0][2].action, 'NOTIFY')
+  assert.equal(notifications[0][2].expectedNoticeId, null)
+  assert.equal(h.reported[1473].missing,true)
+  await h.save()
+  assert.equal(h.calls.some(call => call[0] === 'save'),false)
+  assert.match(h.error.value,/337106621/)
+  available = true
+  await h.recheckScrap(film)
+  assert.equal(h.error.value,'')
+  assert.equal(h.draft[1473].grossWeightKg,'0.002')
+  assert.equal(h.reported[1473].missing,false)
+  assert.match(h.autoScrap(film),/301990444/)
+  assert.equal(h.calls.filter(call => call[0] === 'gap').length, 1)
+})
+test('材质路线保留完整规格，单项也需技术确认，保存发送选中的废料', async () => {
+  const h = formHarness(filmScope, filmData, { fetchMaterialScrapOptions: async () => [chips] })
+  await h.load()
+  h.draft[1473].processType='原材料加工'
+  await h.switchBasis(film)
+  assert.equal(h.draft[1473].rawMaterialNo, film.specification)
+  await assert.rejects(h.readSupplyRaw(1473),/选择/)
+  h.draft[1473].scrapMaterialNo=chips.materialNo
+  await h.save()
+  const item=h.calls.find(call => call[0] === 'save')[2].items[0]
+  assert.equal(item.materialBasis,'SPEC')
+  assert.equal(item.scrapMaterialNo,chips.materialNo)
+})
+test('已有料号通知后，试填其他料号、切换材质或退出仍保留原通知，明确撤回使用原料号和通知版本', async () => {
+  const gap = { sourceNodeId: 1473, materialBasis: 'CODE', materialNo: steel.materialNo, missing: true, noticeId: 19 }
+  const data = { ...filmData, scrapMappingGaps: [gap] }
+  const h = formHarness(filmScope, data, { fetchManufacturingMaterialOptions: async () => [steel] })
+  await h.load()
+  h.setRaw(film, 'RAW-B')
+  const result = { status: 'manual', keyword: 'RAW-B', option: { ...steel, materialNo: 'RAW-B' } }
+  h.rawResult(film, result)
+  await h.confirmRaw(film, result)
+  await h.switchBasis(film)
+  assert.equal(h.canNotify(film), true)
+  await h.recheckScrap(film)
+  await h.save()
+  await h.switchBasis(film)
+  assert.equal(h.calls.filter(call => call[0] === 'gap').length, 0)
+  assert.equal(h.reported[1473].materialNo, steel.materialNo)
+  await h.load()
+  assert.equal(h.draft[1473].rawMaterialNo, steel.materialNo)
+  await h.withdrawGap(film)
+  const request = h.calls.find(call => call[0] === 'gap')[2]
+  assert.equal(request.action, 'WITHDRAW')
+  assert.equal(request.rawMaterialNo, steel.materialNo)
+  assert.equal(request.expectedNoticeId, 19)
+  assert.equal(h.reported[1473], undefined)
+})
+for (const rows of [[], [chips, { ...chips, materialNo: '301990445' }]]) {
+  test(`材质查到 ${rows.length} 项时仅主动通知才报告；一并确认本次不适用的候选`, async () => {
+    const h = formHarness(filmScope, filmData, { fetchMaterialScrapOptions: async () => rows })
+    await h.load()
+    await h.switchBasis(film)
+    await h.save()
+    assert.equal(h.calls.filter(call => call[0] === 'gap').length, 0)
+    assert.equal(h.canNotify(film), true)
+    if (rows.length) {
+      h.draft[1473].scrapMaterialNo = rows[0].materialNo
+      assert.equal(h.canNotify(film), false)
+      delete h.draft[1473].scrapMaterialNo
+    }
+    await h.reportMissing(film)
+    const request = h.calls.find(call => call[0] === 'gap')[2]
+    assert.deepEqual(request.rejectedCandidates, rows.map(item => item.materialNo))
+    assert.equal(request.rawMaterialNo, film.specification)
+    assert.equal(request.materialBasis, 'SPEC')
+    assert.equal(request.action, 'NOTIFY')
+  })
+}
+test('旧查询和迟到的主动通知都不覆盖用户新输入，已发通知保留原确认料号', async () => {
+  let reply, found
+  const sent = []
+  const h = formHarness(filmScope, filmData, {
+    fetchManufacturingMaterialOptions: () => new Promise(resolve => { found = resolve }),
+    recordTechnicalScrapGap: (product, body) => { sent.push(body); return new Promise(resolve => { reply = resolve }) },
+  })
+  await h.load()
+  h.setRaw(film, steel.materialNo)
+  h.rawResult(film, { status: 'matched', keyword: steel.materialNo, option: steel })
+  const checking = h.recheckScrap(film)
+  const notifying = h.reportMissing(film)
+  await h.reportMissing(film)
+  h.setRaw(film, 'RAW-B')
+  found([steel])
+  reply({ missing: true, noticeId: 771 })
+  await Promise.all([checking, notifying])
+  assert.equal(h.draft[1473].rawMaterialNo, 'RAW-B')
+  assert.equal(h.options[1473], undefined)
+  assert.equal(h.reported[1473].materialNo, steel.materialNo)
+  assert.equal(sent.length, 1)
+  assert.equal(h.reported[1473].noticeId, 771)
+})
+test('该行清除时使用已确认通知版本，撤回冲突保留技术输入和先前通知', async () => {
+  const gap = { sourceNodeId: 1473, materialBasis: 'CODE', materialNo: steel.materialNo, missing: true, noticeId: 91 }
+  const requests = []
+  const h = formHarness(filmScope, { ...filmData, scrapMappingGaps: [gap] }, {
+    fetchManufacturingMaterialOptions: async () => [steel],
+    recordTechnicalScrapGap: async (_, body) => { requests.push(body); throw Error('通知已变化，请刷新') },
+  })
+  await h.load()
+  await h.clear(film)
+  assert.equal(requests[0].action, 'WITHDRAW')
+  assert.equal(requests[0].expectedNoticeId, gap.noticeId)
+  assert.equal(h.draft[1473].rawMaterialNo, steel.materialNo)
+  assert.equal(h.reported[1473].noticeId, 91)
+})
+test('实际保存已补映射行只处理当前节点及原通知，预览不携带撤回意图', async () => {
+  const gap = { sourceNodeId: 1473, materialBasis: 'CODE', materialNo: steel.materialNo, missing: false, noticeId: 27 }
+  const h = formHarness(filmScope, { ...filmData, scrapMappingGaps: [gap] }, {
+    fetchManufacturingMaterialOptions: async () => [{ ...steel, scrapStatus: 'MATCHED', scrapMappings: [chips] }],
+  })
+  await h.load()
+  Object.assign(h.draft[1473], { processType:'原材料加工', grossWeightKg: '0.002' })
+  assert.equal(h.currentInput().editedNoticeId, undefined)
+  await h.save()
+  const input = h.calls.find(call => call[0] === 'save')[2]
+  assert.equal(input.editedNoticeId, 27)
+  assert.equal(input.editedSourceNodeId, 1473)
+  assert.equal(h.calls.some(call => call[0] === 'gap'), false)
+})
+test('重新进入直接查询此前报告料号的当前映射，未保存内容不流入其他行', async () => {
+  const second = { sourceNodeId:1474, state:'MISSING_RAW' }
+  const data = { ...filmData, source:{ ...filmData.source, nodes:[film,second] },
+    scrapMappingGaps:[{ sourceNodeId:1473, materialBasis:'CODE', materialNo:steel.materialNo, missing:false }] }
+  const h=formHarness(filmScope,data,{ fetchManufacturingMaterialOptions: async () => [{ ...steel, scrapStatus:'MATCHED', scrapMappings:[chips] }] })
+  await h.load()
+  assert.equal(h.draft[1473].rawMaterialNo,steel.materialNo)
+  assert.match(h.autoScrap(film),/301990444/)
+  assert.equal(h.calls.filter(call => call[0] === 'gap').length,0)
+  const sibling=formHarness({ ...filmScope,sourceNodeId:1474 },data)
+  await sibling.load()
+  assert.deepEqual(sibling.currentInput().items, [])
+})
+
+test('旧用料草稿缺加工方式时保留技术选择入口，已确定方式且只缺废料时只补废料', async () => {
+  const old = { parentSourceNodeId:'1473',rawMaterialNo:steel.materialNo,netWeightKg:.0004,grossWeightKg:.001,evidence:{scrapStatus:'MISSING'} }
+  const data = { ...filmData,saved:{evidence:{sourceFingerprint:'drawing'},items:[old]} }
+  const h = formHarness({ ...filmScope,compact:true },data)
+  await h.load()
+  assert.ok(!h.onlyScrap(film));assert.equal(h.draft[1473].processType,undefined)
+  old.evidence.processType = '毛坯加工'
+  await h.load();assert.ok(h.onlyScrap(film));assert.equal(h.draft[1473].processType,'毛坯加工')
+})
+
+test('原型的单件净长按 mm 原值保存及回显，留空可保存，有值须为正数', async () => {
+  const h = formHarness(filmScope,filmData)
+  await h.load()
+  Object.assign(h.draft[1473],{rawMaterialNo:'301240123',processType:'原材料加工',grossWeightKg:'.001',netLengthMm:'120.5'})
+  await h.save()
+  const input=h.calls.find(call=>call[0]==='save')[2].items[0]
+  assert.equal(input.netLengthMm,'120.5')
+  const ownRow={parentSourceNodeId:'1473',rawMaterialNo:input.rawMaterialNo,netLengthMm:120.5,grossWeightKg:.001,evidence:{processType:input.processType}}
+  const reopened=formHarness(filmScope,{ ...filmData,saved:{items:[ownRow]} })
+  await reopened.load()
+  assert.equal(reopened.draft[1473].netLengthMm,120.5)
+  reopened.draft[1473].netLengthMm='-1'
+  await assert.rejects(reopened.readSupplyRaw(1473),/单件净长/)
+  reopened.draft[1473].netLengthMm=''
+  assert.equal((await reopened.readSupplyRaw(1473)).netLengthMm,'')
 })

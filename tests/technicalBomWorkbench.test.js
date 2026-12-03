@@ -3,6 +3,24 @@ import test from 'node:test'
 import { modulePresentation, unassignedModulePresentation } from '../src/utils/technicalDataWorkbench.js'
 import { TECHNICAL_WORKBENCH_COLUMNS, bomEntryModule, bomModuleStates, bomGroup, manufacturingNodeRows } from '../src/utils/technicalBomWorkbench.js'
 
+test('each owned draft has a direct edit action, including complete BOM and price entries', async () => {
+  const { hasEditableModuleDraft } = await import('../src/utils/technicalBomWorkbench.js')
+  const types = ['PROFILE', 'DRAWING_BOM', 'MANUFACTURING', 'PACKAGE', 'AUXILIARY', 'SOLDER', 'SALARY', 'NET_LOSS', 'PRICE']
+  for (const type of types) {
+    const module = { moduleType: type, required: true, currentVersionId: 67, moduleStatus: 'READY' }
+    const row = { taskId: 62, product: { modules: [module] }, editableModules: [type] }
+    const column = ['DRAWING_BOM', 'MANUFACTURING'].includes(type) ? 'BOM' : type
+    assert.equal(hasEditableModuleDraft(row, column), true)
+    assert.equal(hasEditableModuleDraft({ ...row, editableModules: [] }, column), false)
+    for (const patch of [{ currentVersionId: null }, { required: false }, { moduleStatus: 'FROZEN' }, { moduleStatus: 'SUBMITTED' },
+      { moduleStatus: 'APPROVED' }, { sourceReference: 'TECH_SHARED:99' }, { requirementReasonCode: 'TECH_BOM_COVERED' }]) {
+      assert.equal(hasEditableModuleDraft({ ...row, product: { modules: [{ ...module, ...patch }] } }, column), false)
+    }
+    module.moduleStatus = 'EDITING'
+    assert.equal(hasEditableModuleDraft(row, column), true)
+  }
+})
+
 const row = () => ({ assignedModules: ['MANUFACTURING'], editableModules: ['MANUFACTURING'], taskStatus: 'PENDING', product: { modules: [
   { moduleType: 'DRAWING_BOM', required: false, sourceAvailability: 'AVAILABLE', moduleStatus: 'NOT_REQUIRED', requirementReasonCode: 'DRAWING_SOURCE_AVAILABLE', assigneeName: '王工' },
   { moduleType: 'MANUFACTURING', required: true, sourceAvailability: 'MISSING', moduleStatus: 'PENDING', assigneeName: '李工' },
@@ -37,4 +55,41 @@ test('complete BOM has one detail status and no gallery manufacturing label', ()
     assert.equal(modulePresentation(value.product, moduleType).label, '已有（来自BOM）')
     assert.equal(unassignedModulePresentation(value.product, moduleType).label, '已有（来自BOM）')
   }
+})
+
+test('supply selection follows the source occurrence and uses the stored snapshot for history', async () => {
+  const { drawingSupplyRows } = await import('../src/utils/technicalBomWorkbench.js')
+  const saved = { supplies: [{ sourceNodeId: '9', drawingNo: 'PST2A-07001', itemNo: 'A', mode: 'PURCHASE' }] }
+  const source = { nodes: [
+    { sourceNodeId: 8, drawingNo: 'PST2A-07001', state: 'SUPPLY_NEEDED' },
+    { sourceNodeId: 9, drawingNo: 'PST2A-07001', state: 'MISSING_RAW', supplyMode: 'OUTSOURCE', itemNo: 'B' },
+    { sourceNodeId: 10, state: 'WAIT_FINANCE' }, { sourceNodeId: 11, state: 'DRAWING_READY' },
+  ] }
+  assert.deepEqual(drawingSupplyRows({ source, saved }).map(r => [r.sourceNodeId, r.mode, r.itemNo]), [
+    [8, undefined, undefined], [9, 'OUTSOURCE', 'B'],
+  ])
+  assert.deepEqual(drawingSupplyRows({ historical: true, source, saved }), saved.supplies)
+})
+
+test('single-part scrap uses grams, respects no recovery, and replaces negative quantities with a correction hint', async () => {
+  const { singlePartScrapWeight } = await import('../src/utils/technicalBomWorkbench.js')
+  assert.equal(singlePartScrapWeight('.04', 12).text, '单件废料重 28 g（毛重 − 净重）')
+  assert.equal(singlePartScrapWeight('.0003', '0.3').text, '单件废料重 0 g（毛重 − 净重）')
+  assert.equal(singlePartScrapWeight('.04', 12, true).text, '无废料回收')
+  assert.equal(singlePartScrapWeight('.04', 41, true).invalid, true)
+  assert.match(singlePartScrapWeight('.04', 41).text, /单件毛重小于净重/)
+  assert.equal(singlePartScrapWeight('.04', ''), null)
+  assert.equal(singlePartScrapWeight('.04', '单位未明确'), null)
+})
+
+test('technician queue only contains missing decisions and incomplete costing inputs for this drawing version', async () => {
+  const { pendingDrawingNodes } = await import('../src/utils/technicalBomWorkbench.js')
+  const nodes = ['DRAWING_READY','MISSING_RAW','PURCHASE','SUPPLY_NEEDED','WAIT_FINANCE','MISSING_RAW'].map((state, id) => ({state, sourceNodeId:id}))
+  const state = {source:{sourceVersionId:17, nodes}, saved:{evidence:{drawingSourceVersionId:17}, items:[
+    {parentSourceNodeId:'1', rawMaterialNo:'A', grossWeightKg:0.01, netWeightKg:0.008, evidence:{scrapStatus:'MATCHED'}},
+    {parentSourceNodeId:'5', rawMaterialNo:'B', evidence:{scrapStatus:'MISSING'}}
+  ]}}
+  assert.deepEqual(pendingDrawingNodes(state).map(n=>n.sourceNodeId), [3,5])
+  state.saved.evidence.drawingSourceVersionId = 16
+  assert.deepEqual(pendingDrawingNodes(state).map(n=>n.sourceNodeId), [1,3,5])
 })

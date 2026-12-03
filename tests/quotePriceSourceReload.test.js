@@ -37,7 +37,7 @@ for (const history of [false, true]) {
     const deps = {
       oaNo: ref('OA'), itemId: ref('162'), historyViewMode: ref(history),
       workbench: ref({ periodMonth: '2026-11' }), costRunActionLoading: ref(false), costRunError: ref(''),
-      costRunRepriceLocked: ref(false), classificationRevision: ref(0), activeTab: ref('PRICE_SOURCE_SUPPLEMENT'),
+      quotationWritesAllowed: ref(true), classificationRevision: ref(0), activeTab: ref('PRICE_SOURCE_SUPPLEMENT'),
       localWorkflowGuideText: ref(''),
       materials: { submit: async () => ({ checks: [{ oaFormItemId: 162, pipelineStatus: 'BLOCKED', currentStep: 'PRICE_PREPARE' }] }) },
       drawingContinuation: { remember: async () => {} },

@@ -1,5 +1,10 @@
 import { isSupplierRatioGap } from './priceSourceGaps.js'
 
+export function drawingPriceLabel(code, specification, model) {
+  if (/^DRAW-[PF][:#]/.test(code || '')) return specification || model || (/^DRAW-[PF]:/.test(code) ? code.slice(7) : '图库补录物料')
+  return code || specification || model
+}
+
 export const PRICE_MODES = { REFERENCE: '参考已有公式', MANUAL: '自行填写公式', FIXED: '固定不含税价' }
 
 // 只读查看使用本次真实缺口和 BOM 元数据，不创建任务，也不读取技术员未提交的草稿。
@@ -59,4 +64,22 @@ export function pricePayload(drafts, requirements, expectedVersion, requirements
     return item
   })
   return { expectedVersion, requirementsFingerprint, items }
+}
+
+// Server validation uses the price entry key, including for equal codes in different units.
+export function incompletePriceRows(rows, savedIssues, inspection) {
+  const problems = new Map(Object.entries(savedIssues || {}))
+  if (inspection && !inspection.pending && !inspection.error) {
+    // Several price uses can share one editable entry. Keep every failing use.
+    const inspected = new Map()
+    for (const demand of inspection.demands || []) {
+      const issues = inspected.get(demand.entryKey) || new Set()
+      for (const issue of demand.inputIssues || []) issues.add(issue)
+      if (demand.requiresEntry && !issues.size) issues.add('尚未填写完整的价格资料')
+      inspected.set(demand.entryKey, issues)
+    }
+    for (const [key, issues] of inspected) problems.set(key, [...issues])
+  }
+  return rows.filter(row => problems.get(row.itemKey)?.length)
+    .map(row => ({ row, problems: problems.get(row.itemKey) }))
 }

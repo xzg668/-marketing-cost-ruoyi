@@ -1,4 +1,4 @@
-import { TECHNICAL_DATA_MODULES, findModule, modulePresentation, unassignedModulePresentation, isCompleteBomCovered } from './technicalDataWorkbench.js'
+import { TECHNICAL_DATA_MODULES, canEditTechnicalModule, findModule, modulePresentation, unassignedModulePresentation, isCompleteBomCovered } from './technicalDataWorkbench.js'
 
 // BOM is a presentation group. Assignment, ownership and submitted version IDs remain per module.
 export const BOM_MODULE_CODES = Object.freeze(['DRAWING_BOM', 'MANUFACTURING'])
@@ -7,6 +7,14 @@ export const TECHNICAL_WORKBENCH_COLUMNS = Object.freeze(TECHNICAL_DATA_MODULES
   .map(module => module.code === 'DRAWING_BOM' ? { code: 'BOM', label: 'BOM补录' } : module))
 export const isBomModule = code => code === 'BOM' || BOM_MODULE_CODES.includes(code)
 export const bomGroup = codes => [...new Set(codes.map(code => isBomModule(code) ? 'BOM' : code))]
+
+export function hasEditableModuleDraft(row, column) {
+  return row?.taskId != null && row.product.modules.some(module =>
+    (module.moduleType === column || column === 'BOM' && isBomModule(module.moduleType))
+    && module.required && module.currentVersionId != null && !isCompleteBomCovered(module)
+    && !module.sourceReference?.startsWith('TECH_SHARED:')
+    && canEditTechnicalModule(row, module.moduleType, module.moduleStatus))
+}
 
 export function hasCompleteBom(product) {
   return Boolean(product?.supplementContent?.technicalBom || isCompleteBomCovered(findModule(product, 'MANUFACTURING')))
@@ -36,4 +44,45 @@ export function bomModuleStates(row, canViewAll = false) {
 // Compare node identities as strings; material codes can occur under different parents.
 export function manufacturingNodeRows(rows, sourceNodeId) {
   return sourceNodeId == null ? rows : rows.filter(row => String(row.sourceNodeId) === String(sourceNodeId))
+}
+
+export const supplyLabels = { MANUFACTURE: '自制', OUTSOURCE: '委外加工', PURCHASE: '采购' }
+
+export function drawingSupplyRows(state) {
+  const saved = state?.saved?.supplies || []
+  if (state?.historical) return saved
+  const byId = new Map(saved.map(row => [String(row.sourceNodeId), row]))
+  return (state?.source?.nodes || [])
+    .filter(row => row.state === 'SUPPLY_NEEDED' || row.supplyMode)
+    .map(row => ({ ...byId.get(String(row.sourceNodeId)), ...row, mode: row.supplyMode }))
+}
+
+export function singlePartScrapWeight(grossKg, netG, noScrap) {
+  const hasGross = grossKg != null && String(grossKg).trim() !== '' && Number.isFinite(Number(grossKg))
+  const hasNet = netG != null && String(netG).trim() !== '' && Number.isFinite(Number(netG))
+  if (hasGross && hasNet) {
+    const grams = Number((Number(grossKg) * 1000).toPrecision(15))
+    const net = Number(netG)
+    if (grams < net) return { invalid: true, text: '单件毛重小于净重，请核对重量和单位。' }
+    if (!noScrap) {
+      const difference = (grams - net).toLocaleString('zh-CN', { useGrouping: false, maximumSignificantDigits: 12 })
+      return { text: `单件废料重 ${difference} g（毛重 − 净重）` }
+    }
+  }
+  return noScrap ? { text: '无废料回收' } : null
+}
+
+export function pendingDrawingNodes(state) {
+  const source = state?.source
+  const saved = state?.saved
+  const completed = new Set()
+  if (source?.sourceVersionId != null && String(source.sourceVersionId) === String(saved?.evidence?.drawingSourceVersionId)
+      && (!source.fingerprint || source.fingerprint === saved.evidence.sourceFingerprint)) {
+    for (const item of saved.items || []) {
+      if (item.rawMaterialNo && Number(item.grossWeightKg) > 0 && Number(item.netWeightKg) > 0
+          && ['MATCHED','NO_SCRAP_CONFIRMED'].includes(item.evidence?.scrapStatus)) completed.add(String(item.parentSourceNodeId))
+    }
+  }
+  return (source?.nodes || []).filter(node => node.state === 'SUPPLY_NEEDED'
+    || node.state === 'MISSING_RAW' && !completed.has(String(node.sourceNodeId)))
 }

@@ -4,11 +4,12 @@
     <el-form :inline="true" @submit.prevent="query(true)">
       <el-form-item label="基准月份"><el-date-picker v-model="baseline" type="month" value-format="YYYY-MM" placeholder="选择基准月" @change="selectionEdited=true" /></el-form-item>
       <el-form-item label="对比月份"><el-date-picker v-model="comparison" type="month" value-format="YYYY-MM" placeholder="选择对比月" @change="selectionEdited=true" /></el-form-item>
-      <el-form-item><el-button @click="openMetrics">差异项目（{{ metrics.length }}项）</el-button><el-button type="primary" :loading="loading" @click="query(true)">查询对比</el-button><el-button :disabled="!result || loading" :loading="exporting" @click="download">导出Excel</el-button><el-button link type="primary" :disabled="!result || !selectedMetrics.length" @click="scrollToDifferences">跳到差异列 →</el-button></el-form-item>
+      <el-form-item><el-button @click="openMetrics">差异项目（{{ metrics.length }}项）</el-button><el-button type="primary" :loading="loading" @click="query(true)">查询对比</el-button><el-button :disabled="!result || loading" :loading="exporting" :aria-busy="exporting" @click="download">{{ exporting ? `正在导出 ${result.totalProducts} 项产品` : '导出Excel' }}</el-button><el-button link type="primary" :disabled="!result || !selectedMetrics.length" @click="scrollToDifferences">跳到差异列 →</el-button></el-form-item>
       <el-form-item class="oa-filter"><el-input v-model="oaNo" clearable placeholder="原报价OA（可选）" aria-label="原报价OA" /></el-form-item>
     </el-form>
-    <div class="report-help"><span>按料号＋客户对应两月保存结果；未核算金额留空，客户身份缺失时单独列出。</span><span>材料费逐部品比较，其余费用和制造成本在父件汇总行比较。</span></div>
+    <div class="report-help"><span>按料号和客户匹配两月结果，无客户时按原 OA 产品行匹配。</span><span>材料费逐部品比较，其余费用和制造成本在父件汇总行比较。</span></div>
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
+    <el-alert v-if="exportError" :title="exportError" type="error" :closable="false" show-icon />
     <el-collapse v-if="result?.warnings?.length" class="comparison-warnings">
       <el-collapse-item name="warnings" :title="`本页有 ${result.warnings.length} 条资料提示，点击查看`">
         <ul class="warning-list"><li v-for="warning in result.warnings" :key="warning">{{ warning }}</li></ul>
@@ -24,12 +25,12 @@
       </template></el-table-column>
       <el-table-column prop="parent.specification" label="父件规格" width="130" />
       <el-table-column prop="parent.model" label="父件型号" width="130" />
-      <el-table-column label="客户" width="170"><template #default="{row}">{{ row.identity?.customerValue || '无法按客户匹配' }}</template></el-table-column>
+      <el-table-column label="客户" width="170"><template #default="{row}">{{ comparisonCustomer(row) }}</template></el-table-column>
       <el-table-column label="变化" width="130"><template #default="{row}">{{ comparisonChangeLabels[row.change] }}</template></el-table-column>
       <el-table-column v-for="[side,month] in monthGroups" :key="side" :label="month">
         <el-table-column label="核算状态" width="160"><template #default="{row}"><span :title="row[side+'State']?.reason">{{ comparisonStatusLabels[row[side+'State']?.status] || '该月无核算记录' }}</span></template></el-table-column>
         <el-table-column label="采用的OA / 原OA" width="220"><template #default="{row}">
-          <span>{{ row[side+'State']?.oaNo || '' }}</span>
+          <span>{{ row[side+'State']?.oaNo || '' }}<template v-if="row.identity?.customerSource==='OA_NUMBER_FALLBACK' && row[side+'State']?.oaFormItemId"> / {{ row[side+'State'].oaFormItemId }}</template></span>
           <el-button v-if="row.kind==='PRODUCT' && row[side+'State']" link type="primary" @click="source=row[side+'State']">查看 {{ row[side+'State'].sourceCount }} 条来源</el-button>
         </template></el-table-column>
         <el-table-column v-for="[field,label] in comparisonMonthFields" :key="field" :label="label" :width="field==='completedAt'?180:150">
@@ -42,7 +43,7 @@
       </el-table-column>
     </el-table>
     <el-pagination v-if="result" v-model:current-page="page" :page-size="20" :total="result.totalProducts" layout="total, prev, pager, next" @current-change="query(false)" />
-    <p v-if="result" class="scope-note">按客户产品分页，点击展开查看该产品两月完整部品；导出包含全部产品和部品。未核算金额留空、不补零、不沿用上月，未核算或缺少身份的记录不判为部品新增、减少。</p>
+    <p v-if="result" class="scope-note">展开产品可查看两月完整部品，导出包含全部产品和部品。未核算的金额留空，部品新增或减少按两月均已保存的核算结果判断。</p>
     <el-empty v-else-if="!error && !loading" description="选择两个核算月份，查询已保存的成本明细及差异。" :image-size="70" />
     <el-dialog v-model="metricsOpen" title="选择差异项目" width="min(560px, calc(100vw - 32px))">
       <p class="metric-help">每个选中项目都会增加差异金额、差异率两列。</p>
@@ -53,17 +54,20 @@
   </el-card>
 </template>
 <script setup>
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useUserStore } from '../store/modules/user'
 import { fetchMonthlyCostComparison, downloadMonthlyCostComparison } from '../api/monthlyReprice'
-import { comparisonMetrics, comparisonMonthFields, comparisonChangeLabels, comparisonStatusLabels, comparisonDisplayRows, comparisonCell, comparisonDifferenceCell } from '../utils/monthlyCostComparison'
+import { comparisonMetrics, comparisonMonthFields, comparisonChangeLabels, comparisonStatusLabels, comparisonDisplayRows, comparisonCell, comparisonDifferenceCell, comparisonCustomer } from '../utils/monthlyCostComparison'
 import MonthlyRepriceSourceDialog from './MonthlyRepriceSourceDialog.vue'
 const user=useUserStore(), baseline=ref(''), comparison=ref(''), oaNo=ref(''), metrics=ref(['MATERIAL','MANUFACTURE_COST'])
-const props=defineProps({embedded:Boolean,month:String})
+const props=defineProps({embedded:Boolean,month:String,active:Boolean,batchKey:String})
 const metricsOpen=ref(false),draftMetrics=ref([]),comparisonTable=ref(null),source=ref(null)
 let selectionEdited=false
 const result=ref(null), loading=ref(false), error=ref(''), page=ref(1), exporting=ref(false), expandedObjects=ref(new Set())
-let savedSelection=null, downloadController
+let savedSelection=null, downloadController, requestedBatchKey=''
+const documentVisible=ref(false), exportError=ref('')
+function updateVisibility(){documentVisible.value=document.visibilityState!=='hidden'}
+onMounted(()=>{updateVisibility();document.addEventListener('visibilitychange',updateVisibility)})
 const rows=computed(()=>comparisonDisplayRows(result.value?.comparison,expandedObjects.value))
 const selectedMetrics=computed(()=>comparisonMetrics.filter(([key])=>result.value?.comparison.metrics.includes(key)))
 const monthGroups=computed(()=>result.value?[['baseline',result.value.comparison.baselineMonth],['comparison',result.value.comparison.comparisonMonth]]:[])
@@ -81,35 +85,52 @@ function scrollToDifferences(){
   if(column)comparisonTable.value.setScrollLeft(Math.max(0,column.offsetLeft-320))
 }
 watch(()=>props.month,month=>{
-  if(!month || selectionEdited || savedSelection)return
+  if(!month || selectionEdited)return
   const [year,number]=month.split('-').map(Number)
   comparison.value=month
   baseline.value=number===1?`${year-1}-12`:`${year}-${String(number-1).padStart(2,'0')}`
+  if(savedSelection && savedSelection.comparisonMonth!==month) savedSelection=null
 },{immediate:true})
-async function query(reset) {
+watch([()=>props.batchKey,()=>props.active,documentVisible,loading,exporting],()=>{
+  if(!props.embedded || !props.active || !documentVisible.value || loading.value || exporting.value) return
+  if(!props.batchKey || props.batchKey===requestedBatchKey) return
+  if((savedSelection?.comparisonMonth ?? comparison.value)!==props.month) return
+  query(false,true)
+},{immediate:true})
+async function query(reset,refreshSaved=false) {
   const request=++generation
-  source.value=null
-  downloadController?.abort();exporting.value=false
+  if(!refreshSaved) {
+    exportError.value=''
+    source.value=null
+    downloadController?.abort();exporting.value=false
+  }
   if(reset) page.value=1
-  if(!baseline.value || !comparison.value){error.value='请选择基准月和对比月';loading.value=false;result.value=null;return}
+  const selection=refreshSaved && savedSelection ? savedSelection : {baselineMonth:baseline.value,comparisonMonth:comparison.value,oaNo:oaNo.value || undefined,metrics:[...metrics.value],page:page.value,pageSize:20}
+  if(!selection.baselineMonth || !selection.comparisonMonth){error.value='请选择基准月和对比月';loading.value=false;result.value=null;savedSelection=null;return}
+  if(selection.comparisonMonth===props.month) requestedBatchKey=props.batchKey
   loading.value=true
   try {
-    const selection={baselineMonth:baseline.value,comparisonMonth:comparison.value,oaNo:oaNo.value || undefined,metrics:[...metrics.value],page:page.value,pageSize:20}
     const value=await fetchMonthlyCostComparison(selection)
-    if(request===generation){result.value=value;expandedObjects.value=new Set();error.value='';savedSelection=selection}
-  } catch(e){if(request===generation){error.value=e.message || '对比读取失败';result.value=null}}
+    if(request===generation){result.value=value;if(!refreshSaved)expandedObjects.value=new Set();error.value='';savedSelection=selection}
+  } catch(e){
+    if(request===generation){
+      error.value=e.message || '对比读取失败'
+      if(!refreshSaved){result.value=null;savedSelection=null}
+    }
+  }
   finally {if(request===generation)loading.value=false}
 }
 async function download() {
   if(!savedSelection || exporting.value)return
+  exportError.value=''
   const current=generation;downloadController?.abort();downloadController=new AbortController();exporting.value=true
   try {await downloadMonthlyCostComparison(savedSelection,{signal:downloadController.signal,isCurrent:()=>current===generation})}
-  catch(e){if(current===generation)error.value=e.message || '导出失败'}
+  catch(e){if(current===generation)exportError.value=e.message ? '导出Excel失败：'+e.message : '导出Excel失败，请重试。'}
   finally {if(current===generation)exporting.value=false}
 }
 function span({row,columnIndex}) {if(columnIndex>1)return [1,1];return row.kind==='PRODUCT'?[row.groupRows,1]:[0,0]}
-watch(()=>user.businessUnitType,()=>{generation++;downloadController?.abort();savedSelection=null;result.value=null;expandedObjects.value=new Set();error.value='';loading.value=false;exporting.value=false;page.value=1;metricsOpen.value=false})
-onUnmounted(()=>{generation++;downloadController?.abort()})
+watch(()=>user.businessUnitType,()=>{generation++;downloadController?.abort();savedSelection=null;requestedBatchKey='';source.value=null;result.value=null;expandedObjects.value=new Set();error.value='';exportError.value='';loading.value=false;exporting.value=false;page.value=1;metricsOpen.value=false})
+onUnmounted(()=>{generation++;downloadController?.abort();document.removeEventListener('visibilitychange',updateVisibility)})
 </script>
 <style scoped>
 .comparison-warnings{margin:0 18px 12px}.comparison-warnings :deep(.el-collapse-item__header){color:#936719;font-size:12px}.warning-list{max-height:180px;overflow:auto;padding:0 0 0 20px;margin:0;color:#936719;font-size:12px;line-height:1.8}

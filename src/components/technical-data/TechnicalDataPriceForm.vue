@@ -1,23 +1,32 @@
 <template>
   <section v-loading="loading" class="price-form">
     <template v-if="workspace">
+      <el-alert v-if="missingRows.length" class="missing-prices" type="warning" :closable="false" show-icon>
+        <template #title>还有 {{ missingRows.length }} 项价格资料未填完整，请补录齐全</template>
+        <ul aria-label="未填完整的价格资料">
+          <li v-for="{ row, problems } in missingRows" :key="row.itemKey">
+            <button type="button" @click="openMissingRow(row)">{{ drawingPriceLabel(row.materialNo, row.specification, row.model) }} {{ row.name }}</button>
+            <span>{{ problems.join('，') }}</span>
+          </li>
+        </ul>
+      </el-alert>
       <p class="hint">先查公共价，没有可用公共价才使用已确认可用的补录价。同一料号只补一次，可跨产品、报价和月份复用。</p>
       <el-alert v-if="workspace.requirements?.issues.length" type="warning" :closable="false" :title="workspace.requirements.issues.join('；')" />
       <div class="price-layout">
       <aside class="price-materials" aria-label="本次取价物料">
-        <b>本次取价物料 · {{ rows.length }} 项</b>
-        <el-input v-model="materialKeyword" clearable placeholder="查找料号 / 名称" size="small" />
-        <div class="price-material-list">
+        <b>{{ gapsOnly ? '本次补价明细' : '本次取价物料' }} · {{ visibleRows.length }} 项</b>
+        <el-input v-if="visibleRows.length" v-model="materialKeyword" clearable placeholder="查找料号 / 名称" size="small" />
+        <div ref="priceList" class="price-material-list">
         <button v-for="row in filteredRows" :key="row.itemKey" type="button" :class="{ active: selectedKey === row.itemKey }" @click="select(row)">
-          <b>{{ row.materialNo || row.specification }}</b><span>{{ row.name || '未提供名称' }}</span>
+          <b>{{ drawingPriceLabel(row.materialNo, row.specification, row.model) }}</b><span>{{ row.name || '未提供名称' }}</span>
           <small>{{ row.status === 'AVAILABLE' ? `已有价格 ${row.unitPrice}` : row.status === 'ERROR' ? row.message : ownerLabel(row) }}</small>
           <em v-if="drafts[row.itemKey] && ['MISSING', 'REVISION'].includes(row.status)">{{ PRICE_MODES[drafts[row.itemKey].entryMode] }}</em>
         </button>
-        <el-empty v-if="!filteredRows.length" :description="rows.length ? '没有匹配的料件' : '当前没有需处理的料件'" :image-size="50" />
+        <el-empty v-if="!filteredRows.length" :description="visibleRows.length ? '没有匹配的料件' : gapsOnly ? '当前没有待补价格' : '本次没有价格记录'" :image-size="50" />
         </div>
       </aside>
       <div v-if="selected && draft" class="price-editor">
-        <h3>{{ selected.materialNo || selected.specification }} · {{ selected.name || '价格资料' }}</h3>
+        <h3 ref="editorHeading" tabindex="-1">{{ drawingPriceLabel(selected.materialNo, selected.specification, selected.model) }} · {{ selected.name || '价格资料' }}</h3>
         <el-alert v-if="publication && selected.status !== 'AVAILABLE'" :type="publication.status === 'AVAILABLE' ? 'success' : 'warning'" :closable="false" :title="publication.message" />
         <el-button v-if="canEdit && publication && ['FAILED','UNPUBLISHED'].includes(publication.status)" :disabled="busy" @click="recheck">重新检查补录价格</el-button>
         <p>不含税价格 · {{ selected.unit }} · {{ selected.organizationCode }}</p>
@@ -26,8 +35,8 @@
           <el-alert type="success" :closable="false" title="已有可用价格，本项无需补录" />
           <p class="hint">{{ selected.message }}</p>
         </template>
-        <template v-else-if="selected.status === 'WAIT_FINANCE_RATIO'">
-          <el-alert type="warning" :closable="false" title="已有价格资料，待财务补齐供货比率" />
+        <template v-else-if="['WAIT_FINANCE_RATIO','WAIT_FINANCE_SOURCE'].includes(selected.status)">
+          <el-alert type="warning" :closable="false" :title="selected.status === 'WAIT_FINANCE_SOURCE' ? '待财务在取价来源确认加工费' : '已有价格资料，待财务补齐供货比率'" />
           <p class="hint">{{ selected.message }}</p>
         </template>
         <el-alert v-else-if="selected.status === 'ERROR'" type="error" :closable="false" :title="selected.message || '取价失败，请重新检查价格来源'" />
@@ -75,21 +84,24 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { fetchTechnicalDataPrice, fetchTechnicalDataPriceReferences, saveTechnicalDataPrice, recheckTechnicalDataPrice } from '../../api/technicalDataTasks'
-import { PRICE_MODES, priceDraft, pricePayload, switchPriceDraft } from '../../utils/technicalDataPrice'
+import { drawingPriceLabel, incompletePriceRows, PRICE_MODES, priceDraft, pricePayload, switchPriceDraft } from '../../utils/technicalDataPrice'
 import { showErrorOnce } from '../../utils/errorHandler'
 
-const props = defineProps({ productId: Number, editable: Boolean, versionId: Number, previewData: Object })
+const props = defineProps({ productId: Number, editable: Boolean, versionId: Number, previewData: Object, priceInspection: Object })
 const router = useRouter(), route = useRoute()
 const emit = defineEmits(['dirty', 'busy', 'saved'])
 const workspace = ref(null), drafts = ref({}), selectedKey = ref(''), original = ref('')
 const modeDrafts = ref({})
 const loading = ref(false), saving = ref(false), searching = ref(false), referenceOpen = ref(false)
 const materialKeyword = ref('')
-const filteredRows = computed(() => rows.value.filter(row => `${row.materialNo || ''} ${row.name || ''} ${row.model || ''} ${row.specification || ''}`.toLowerCase().includes(materialKeyword.value.trim().toLowerCase())))
+const priceList = ref(null), editorHeading = ref(null)
+const gapsOnly = computed(() => !workspace.value?.historical)
+const visibleRows = computed(() => gapsOnly.value ? rows.value.filter(row => ['MISSING', 'REVISION'].includes(row.status) && (!owner(row) || owner(row).productId === props.productId)) : rows.value)
+const filteredRows = computed(() => visibleRows.value.filter(row => `${row.materialNo || ''} ${row.name || ''} ${row.model || ''} ${row.specification || ''}`.toLowerCase().includes(materialKeyword.value.trim().toLowerCase())))
 const searchBy = ref('CODE'), keyword = ref(''), references = ref([])
 const parameterLabels = { blankWeight: '下料重', netWeight: '净重', processFee: '加工费', agentFee: '代理费' }
 const canEdit = computed(() => !props.previewData && props.editable && workspace.value?.editable)
@@ -97,17 +109,19 @@ const busy = computed(() => loading.value || saving.value || searching.value)
 const rows = computed(() => workspace.value?.historical
   ? [...(workspace.value.content?.items || []).map(row => ({ ...row, status: 'RECORDED' })), ...(workspace.value.requirements?.items || [])]
   : workspace.value?.requirements?.items || [])
-const selected = computed(() => rows.value.find(row => row.itemKey === selectedKey.value))
+const selected = computed(() => visibleRows.value.find(row => row.itemKey === selectedKey.value))
 const draft = computed(() => drafts.value[selectedKey.value])
 const publication = computed(() => workspace.value?.publications?.find(row => row.itemKey === selectedKey.value))
-const owner = row => workspace.value?.owners.find(value => value.itemKey ? value.itemKey === row.itemKey : !!row.materialNo && value.materialNo === row.materialNo)
+const owner = row => workspace.value?.owners?.find(value => value.itemKey ? value.itemKey === row.itemKey : !!row.materialNo && value.materialNo === row.materialNo)
 const itemEditable = computed(() => canEdit.value && ['MISSING', 'REVISION'].includes(selected.value?.status) && (!owner(selected.value) || owner(selected.value).productId === props.productId))
 const signature = computed(() => JSON.stringify(drafts.value))
+const missingRows = computed(() => canEdit.value && gapsOnly.value
+  ? incompletePriceRows(visibleRows.value, workspace.value.issuesByItemKey, props.priceInspection) : [])
 let disposed = false, generation = 0, searchGeneration = 0
 watch([searchBy, keyword], () => { searchGeneration++; searching.value = false; references.value = [] }, { flush: 'sync' })
 watch(busy, value => emit('busy', value))
 watch(signature, value => emit('dirty', value !== original.value))
-const ownerLabel = row => row.status === 'MISSING' && row.message ? row.message : row.status === 'WAIT_FINANCE_RATIO' ? '待财务补齐供货比率' : row.status === 'SHARED' ? '已有资料' : row.status === 'ASSIGNED' ? '原任务办理中' : row.status === 'REVISION' ? '修改原补录来源' : row.status === 'RECORDED' ? '已提交资料' : owner(row) ? `${owner(row).assigneeName || '原技术员'}办理 · ${['SUBMITTED', 'APPROVED'].includes(owner(row).moduleStatus) ? '已提交，待可用性检查' : '等待原资料完成'}` : '需要补价'
+const ownerLabel = row => row.status === 'MISSING' && row.message ? row.message : row.status === 'WAIT_FINANCE_SOURCE' ? '待财务确认加工费来源' : row.status === 'WAIT_FINANCE_RATIO' ? '待财务补齐供货比率' : row.status === 'SHARED' ? '已有资料' : row.status === 'ASSIGNED' ? '原任务办理中' : row.status === 'REVISION' ? '修改原补录来源' : row.status === 'RECORDED' ? '已提交资料' : owner(row) ? `${owner(row).assigneeName || '原技术员'}办理 · ${['SUBMITTED', 'APPROVED'].includes(owner(row).moduleStatus) ? '已提交，待可用性检查' : '等待原资料完成'}` : '需要补价'
 function viewOriginal() {
   const source = selected.value && owner(selected.value)
   if (source) router.push({ query: { ...route.query, supplement: String(source.taskId), module: 'PRICE' } })
@@ -119,7 +133,7 @@ function restore(data, keepDrafts = false) {
   modeDrafts.value = {}
   const saved = Object.fromEntries((data.content?.items || []).map(row => [row.itemKey, row]))
   drafts.value = Object.fromEntries(rows.value.map(row => [row.itemKey, priceDraft(saved[row.itemKey])]))
-  if (!rows.value.some(row => row.itemKey === selectedKey.value)) selectedKey.value = rows.value.find(row => ['MISSING', 'REVISION'].includes(row.status))?.itemKey || rows.value[0]?.itemKey || ''
+  if (!visibleRows.value.some(row => row.itemKey === selectedKey.value)) selectedKey.value = visibleRows.value.find(row => ['MISSING', 'REVISION'].includes(row.status))?.itemKey || visibleRows.value[0]?.itemKey || ''
   original.value = signature.value
   if (keepDrafts) {
     for (const row of rows.value) if (previous[row.itemKey]) {
@@ -142,6 +156,14 @@ watch(() => [props.productId, props.versionId, props.previewData], async ([id, ,
   finally { if (!disposed && generation === current) loading.value = false }
 }, { immediate: true })
 function select(row) { selectedKey.value = row.itemKey }
+async function openMissingRow(row) {
+  materialKeyword.value = ''
+  select(row)
+  await nextTick()
+  priceList.value?.querySelector('button.active')?.scrollIntoView({ block: 'nearest' })
+  editorHeading.value?.focus({ preventScroll: true })
+  editorHeading.value?.scrollIntoView({ block: 'nearest' })
+}
 function changeMode(mode) {
   const buffers = modeDrafts.value[selectedKey.value] ||= {}
   drafts.value[selectedKey.value] = switchPriceDraft(draft.value, mode, buffers)
@@ -164,7 +186,7 @@ async function save(next) {
   const current = generation
   saving.value = true
   try {
-    const payload = pricePayload(drafts.value, rows.value, workspace.value.expectedVersion, workspace.value.requirements.fingerprint)
+    const payload = pricePayload(drafts.value, visibleRows.value, workspace.value.expectedVersion, workspace.value.requirements.fingerprint)
     const data = await saveTechnicalDataPrice(props.productId, payload)
     if (disposed || generation !== current) return
     restore(data); ElMessage.success(data.issues.length ? '草稿已保存，请补齐缺价项后提交' : '价格已保存')
@@ -193,10 +215,13 @@ async function refresh() {
 onBeforeUnmount(() => { disposed = true; generation++; searchGeneration++ })
 
 // The workbench owns the shared footer; validation and saving stay in this form.
-defineExpose({ refresh, getPreviewInputs: () => ({ prices: pricePayload(drafts.value, rows.value, workspace.value.expectedVersion, workspace.value.requirements.fingerprint) }), save, canSave: computed(() => canEdit.value && !busy.value) })
+defineExpose({ refresh, getPreviewInputs: () => ({ prices: pricePayload(drafts.value, visibleRows.value, workspace.value.expectedVersion, workspace.value.requirements.fingerprint) }), save, canSave: computed(() => canEdit.value && !busy.value) })
 </script>
 
 <style scoped>
+.missing-prices ul { display: grid; gap: 5px; margin: 6px 0 0; padding: 0; list-style: none; }
+.missing-prices li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 12px; }
+.missing-prices button { padding: 0; border: 0; background: none; color: var(--el-color-primary-dark-2); font: inherit; text-align: left; text-decoration: underline; cursor: pointer; }
 .hint{color:#637085;font-size:13px;line-height:1.8}.price-editor{padding:0 0 0 22px;min-width:0}.price-editor label{display:block;margin:16px 0 8px}.parameters{display:grid;grid-template-columns:repeat(3,minmax(120px,1fr));gap:0 20px}.search-bar{display:flex;gap:12px;margin-bottom:16px}.search-bar .el-select{width:120px;flex-shrink:0}.el-alert{margin:12px 0}.reference-selection{margin-top:16px}
 .price-layout{display:grid;grid-template-columns:240px minmax(0,1fr);gap:0;margin-top:18px}.price-materials{border-right:1px solid #e1e7ef;padding-right:18px}.price-materials>.el-input{margin:12px 0}.price-material-list{max-height:440px;overflow:auto;padding-right:4px}.price-material-list>button{display:flex;flex-direction:column;gap:7px;width:100%;padding:13px;margin:8px 0;background:white;border:1px solid #e2e7ef;border-radius:5px;text-align:left;color:#53647a;cursor:pointer}.price-material-list>button.active{background:#f1f7ff;border-color:#409eff}.price-material-list small{color:#8793a6;line-height:1.5}.price-material-list em{font-style:normal;color:#4287c7;font-size:12px}.price-editor h3{margin-top:0;font-size:16px}@media(max-width:800px){.price-layout{grid-template-columns:1fr}.price-materials{border-right:0}.price-editor{padding:18px 0}.parameters{grid-template-columns:1fr 1fr}}
 </style>

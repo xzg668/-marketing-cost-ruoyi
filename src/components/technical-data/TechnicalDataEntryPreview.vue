@@ -1,6 +1,6 @@
 <template>
   <section class="entry-preview" :aria-label="`${moduleName(moduleType)}填写页预览`">
-    <el-alert v-if="moduleType !== 'DRAWING_BOM' || bomAllowsEntry" :title="bomPreviewContext ? '可按技术员的方式查询参考BOM、试填用量或上传检查，使用相同校验；预览不会保存或提交资料。' : moduleType === 'MANUFACTURING' ? '当前账号只能查看。原材料、净长和毛重由负责技术员补录，提交后在此查看。' : '填写页只读预览，可切换填写方式查看字段；资料由负责技术员填写并提交。'" type="info" :closable="false" />
+    <el-alert v-if="moduleType !== 'DRAWING_BOM' || bomAllowsEntry" :title="bomPreviewContext ? '可按技术员的方式查询参考BOM、试填用量或上传检查，使用相同校验；预览不会保存或提交资料。' : moduleType === 'MANUFACTURING' ? '当前账号只读。供货方式及原料关系由负责技术员补录。' : '填写页只读预览，可切换填写方式查看字段；资料由负责技术员填写并提交。'" type="info" :closable="false" />
     <p v-if="reason && moduleType !== 'DRAWING_BOM'" class="gap-reason">{{ reason }}</p>
     <div v-loading="loading" class="preview-content">
       <template v-if="error">
@@ -24,7 +24,7 @@
         </template>
       </template>
       <TechnicalDataManufacturingForm v-else-if="moduleType === 'MANUFACTURING'" :key="`${row.product.oaFormItemId}:${row.accountingMonth}`"
-        :quote-item-id="row.product.oaFormItemId" :accounting-month="row.accountingMonth" :editable="false" />
+        :quote-item-id="row.product.oaFormItemId" :accounting-month="row.accountingMonth" :source-node-id="focusNodeId" :focus-version="focusVersion" :editable="false" />
       <component v-else-if="preview && formComponent" :is="formComponent" :key="moduleType" :preview-data="preview" :editable="false" />
     </div>
   </section>
@@ -49,7 +49,7 @@ import TechnicalDataNetLossForm from './TechnicalDataNetLossForm.vue'
 import TechnicalDataPriceForm from './TechnicalDataPriceForm.vue'
 import DrawingVerificationPanel from '../quotation/DrawingVerificationPanel.vue'
 
-const props = defineProps({ row: { type: Object, required: true }, moduleType: { type: String, required: true } })
+const props = defineProps({ row: { type: Object, required: true }, moduleType: { type: String, required: true }, focusNodeId: String, focusVersion: String })
 const user = useTechnicalDataIdentity()
 const bomPreviewContext = computed(() => props.moduleType === 'DRAWING_BOM'
   && (user.roles?.includes('admin') || user.permissions?.some(permission => ['*:*:*', 'technical:data:admin:operate'].includes(permission)))

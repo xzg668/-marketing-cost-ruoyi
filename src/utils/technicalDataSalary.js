@@ -1,22 +1,24 @@
 export const salaryAmountText = value => value == null ? '—' : String(value)
 
 export function salaryReferencePayload(reference, expectedVersion) {
-  if (!reference || reference.issues?.length || !reference.direct || !reference.indirect) {
-    throw new Error('请选择同时具有直接人工和辅助人员工资的参考成品')
+  if (!reference?.direct || reference.issues?.length) {
+    throw new Error('请选择具有有效直接人工工资的参考成品')
   }
   return { entryMode: 'REFERENCE', expectedVersion, referenceMaterialNo: reference.materialNo,
     referenceFingerprint: reference.fingerprint }
 }
 
-export function salaryUploadPayload(upload, reference, expectedVersion) {
+export function salaryUploadPayload(upload, reference, expectedVersion, hasIndirectSalary) {
   if (!upload?.fileSha256 || upload.issues?.length || !upload.items?.length || upload.amountYuan == null) {
     throw new Error('请上传校验通过的工时表')
   }
+  if (typeof hasIndirectSalary !== 'boolean') throw new Error('请选择是否有辅助人员工资')
+  const body = { entryMode: 'UPLOAD', expectedVersion, fileSha256: upload.fileSha256, hasIndirectSalary }
+  if (!hasIndirectSalary) return body
   if (!reference?.indirect || reference.direct || reference.issues?.length) {
     throw new Error('请选择有效的辅助人员工资参考')
   }
-  return { entryMode: 'UPLOAD', expectedVersion, fileSha256: upload.fileSha256,
-    referenceMaterialNo: reference.materialNo, referenceFingerprint: reference.fingerprint }
+  return { ...body, referenceMaterialNo: reference.materialNo, referenceFingerprint: reference.fingerprint }
 }
 
 export function salaryTotal(direct, indirect) {

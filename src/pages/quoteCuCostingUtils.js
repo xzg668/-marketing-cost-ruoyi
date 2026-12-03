@@ -1,11 +1,4 @@
 const DECIMAL_PATTERN = /^([+-]?)(\d+)(?:\.(\d+))?$/
-const MONTHLY_REPRICE_OPERATE_PERMISSION = 'price:monthly-reprice:operate'
-const MONTHLY_REPRICE_OPERATOR_ROLES = new Set([
-  'ADMIN',
-  'ROLE_ADMIN',
-  'BU_DIRECTOR',
-  'ROLE_BU_DIRECTOR',
-])
 
 export const formatSnapshotDecimal = (value, maximumFractionDigits = 8) => {
   if (value === null || value === undefined || value === '') return '—'
@@ -27,18 +20,3 @@ export const differenceAmountClass = (value) => {
   if (!normalized || /^[-+]?0+(?:\.0+)?$/.test(normalized)) return 'difference-zero'
   return normalized.startsWith('-') ? 'difference-negative' : 'difference-positive'
 }
-
-export const canOperateMonthlyReprice = ({ permissions, roles } = {}) => {
-  const permissionValues = Array.isArray(permissions) ? permissions : []
-  if (
-    permissionValues.includes('*:*:*')
-    || permissionValues.includes(MONTHLY_REPRICE_OPERATE_PERMISSION)
-  ) {
-    return true
-  }
-  const roleValues = Array.isArray(roles) ? roles : []
-  return roleValues.some((role) => MONTHLY_REPRICE_OPERATOR_ROLES.has(String(role || '').trim().toUpperCase()))
-}
-
-export const isCostRunLockedByMonthlyReprice = (lock, user = {}) =>
-  Boolean(lock?.locked) && !canOperateMonthlyReprice(user)

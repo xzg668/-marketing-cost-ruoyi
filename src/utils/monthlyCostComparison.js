@@ -7,8 +7,9 @@ export const comparisonMonthFields = [
   ...comparisonMetrics.map(([key, label], i) => [key, `${label}（${i + 1}）`]),
   ['productProperty', '产品属性'], ['lossRate', '净损失率'], ['wageSource', '直接人工工资来源'], ['unapproved', '未审批项'],
 ]
-export const comparisonChangeLabels = { UNCHANGED: '', CHANGED: '变化', ADDED: '新增', REMOVED: '减少', MONTH_MISSING: '该月未核算', IDENTITY_UNMATCHED: '客户身份缺失，无法匹配', PATH_UNMATCHED: '历史部品待匹配' }
-export const comparisonStatusLabels = { SUCCESS: '已核算', FAILED: '核算失败', PENDING: '等待核算', RUNNING: '正在核算', WAIT_CUSTOMER: '客户待完善', DATA_ISSUE: '资料异常' }
+export const comparisonChangeLabels = { UNCHANGED: '', CHANGED: '变化', ADDED: '新增', REMOVED: '减少', MONTH_MISSING: '该月未核算', IDENTITY_UNMATCHED: '原报价未匹配', PATH_UNMATCHED: '历史部品待匹配' }
+export const comparisonStatusLabels = { SUCCESS: '已核算', FAILED: '核算失败', PENDING: '等待核算', RUNNING: '正在核算', PENDING_ADMISSION: '待加入核算', WAIT_CUSTOMER: '待加入核算', DATA_ISSUE: '资料异常' }
+export const comparisonCustomer = row => row.identity?.customerSource === 'OA_NUMBER_FALLBACK' ? '' : row.identity?.customerValue ?? ''
 export function comparisonDisplayRows(comparison, expandedObjects = new Set()) {
   if (!comparison) return []
   const grouped = new Map()

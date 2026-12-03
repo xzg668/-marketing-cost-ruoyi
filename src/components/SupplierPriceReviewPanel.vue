@@ -210,6 +210,7 @@ async function confirm() {
 }
 
 async function reprice(saved, context, openImport = false) {
+  if (context.isCurrent() && (props.readonly || !props.canConfirm)) return
   if (context.isCurrent()) {
     pendingReviews.value = saved
     repricing.value = true
@@ -249,7 +250,7 @@ async function restorePendingReprice() {
   } catch {
     return
   }
-  if (!context.isCurrent() || props.readonly || saving.value || repricing.value || pendingReviews.value.length
+  if (!context.isCurrent() || props.readonly || !props.canConfirm || saving.value || repricing.value || pendingReviews.value.length
     || !saved?.length) return
   showSaved(saved)
   await reprice(saved, context)

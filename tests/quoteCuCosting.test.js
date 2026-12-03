@@ -3,10 +3,8 @@ import { describe, it } from 'node:test'
 import fs from 'node:fs'
 import path from 'node:path'
 import {
-  canOperateMonthlyReprice,
   differenceAmountClass,
   formatSnapshotDecimal,
-  isCostRunLockedByMonthlyReprice,
 } from '../src/pages/quoteCuCostingUtils.js'
 
 const PAGE_FILE = path.resolve(import.meta.dirname, '../src/pages/QuoteProductCostingWorkbenchPage.vue')
@@ -61,31 +59,10 @@ describe('FCQ-11 页面与接口契约', () => {
     assert.doesNotMatch(pageSource, /整单核算|批次进度|一键核算/)
   })
 
-  it('普通报价员受月度调价锁限制，调价操作人与总监可继续单产品核算', () => {
-    const lock = { locked: true, message: '当前业务单元正在月度调价' }
-    assert.equal(
-      isCostRunLockedByMonthlyReprice(lock, {
-        permissions: ['ingest:quote:list'],
-        roles: ['bu_staff'],
-      }),
-      true,
-    )
-    assert.equal(canOperateMonthlyReprice({ permissions: ['price:monthly-reprice:operate'] }), true)
-    assert.equal(canOperateMonthlyReprice({ permissions: ['*:*:*'] }), true)
-    assert.equal(canOperateMonthlyReprice({ roles: ['bu_director'] }), true)
-    assert.equal(
-      isCostRunLockedByMonthlyReprice(lock, { roles: ['BU_DIRECTOR'] }),
-      false,
-    )
-    assert.equal(isCostRunLockedByMonthlyReprice({ locked: false }, {}), false)
-  })
-
   it('页面禁用锁定期试算且同步接口在后端再次强制校验', () => {
-    assert.match(pageSource, /fetchMonthlyRepriceActiveLock/)
-    assert.match(pageSource, /:disabled="[^"\n]*\bcostRunRepriceLocked\b[^"\n]*"/)
+    assert.match(pageSource, /:disabled="[^"\n]*\bquotationWritesAllowed\b[^"\n]*"/)
     assert.match(pageSource, /submitProductCosting\('USER_REQUEST'\)/)
-    assert.match(pageSource, /costRunRepriceLocked/)
-    assert.match(pageSource, /当前业务单元正在月度调价，暂不能发起成本核算/)
+    assert.match(pageSource, /业务总监确认调价后可继续报价/)
     assert.match(controllerSource, /repriceLockGuard\.assertCostRunAllowed\(oaNo\)/)
     assert.match(controllerSource, /@PreAuthorize\("@ss\.hasAnyPermi\('ingest:quote:list'\)"\)/)
   })

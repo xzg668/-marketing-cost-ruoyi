@@ -24,7 +24,7 @@
     <template v-if="view">
       <div class="summary">
         <strong>{{ view.periodMonth }} · 商用报价</strong>
-        <el-tag :type="view.close ? 'success' : 'info'">{{ view.close ? '已结账' : '结账预览' }}</el-tag>
+        <el-tag :type="view.close ? 'success' : 'info'">{{ view.close ? '已结账' : view.canConfirm ? '待结账' : '结账清单' }}</el-tag>
         <span v-if="view.close">{{ view.close.closedBy }} · {{ dateTime(view.close.closedAt) }}</span>
         <span>{{ view.orderCount }} 张 OA 单 · {{ view.readyCount }} 条{{ view.close ? '已结账' : '可结账' }}</span>
       </div>
