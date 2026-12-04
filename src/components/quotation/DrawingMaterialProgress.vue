@@ -29,7 +29,7 @@
           <el-table-column label="状态" min-width="115"><template #default="{ row }">{{ status[row.status] || '待核实' }}</template></el-table-column>
           <el-table-column v-if="sources" label="依据" min-width="170" show-overflow-tooltip prop="message" />
         </el-table>
-        <p v-else-if="!loading" role="status">{{ sources ? '当前尚无可查的用价物料。' : (errorCount ? '尚有物料取价失败，请重新检查。' : '当前已检查的物料没有待补价格。') }}</p>
+        <p v-else-if="!loading" role="status">{{ sources ? '当前尚无可查的用价物料。' : corrections.length ? '技术已提交联动公式，请财务核对上方明细。' : (errorCount ? '尚有物料取价失败，请重新检查。' : '当前已检查的物料没有待补价格。') }}</p>
         <el-button v-if="!sources && priceRows.length && canSupplement" class="entry" type="primary" plain @click="$emit('supplement')">去补录缺价</el-button>
         <p v-if="!sources && errorCount && priceRows.length">{{ errorCount }} 项取价失败，详见取价来源。</p>
         <p v-if="!sources && financeCount">另有 {{ financeCount }} 项需确认来源或供货比例，详见取价来源。</p>
@@ -42,7 +42,7 @@
 import { computed } from 'vue'
 import { drawingPriceLabel } from '../../utils/technicalDataPrice'
 import { monthlySource } from '../../pages/monthlyMaterialPriceQuery'
-const props = defineProps({ step: String, result: Object, loading: Boolean, error: String, canSupplement: Boolean })
+const props = defineProps({ step: String, result: Object, loading: Boolean, error: String, canSupplement: Boolean, corrections: { type: Array, default: () => [] } })
 defineEmits(['supplement', 'refresh'])
 const sources = computed(() => props.step === 'PRICE_TYPE_CONFIRMATION')
 const title = computed(() => props.step === 'QUOTE_BOM' ? '已确定的报价物料' : sources.value ? '已确定物料的取价来源' : '待补价格')
@@ -52,12 +52,17 @@ const status = { AVAILABLE: '已有可用价', MISSING: '缺价', SHARED: '沿�
   INPUT_COMPLETE: '已填写', WAIT_APPROVAL: '待审批', WAIT_FINANCE_RATIO: '待确认供货比例', WAIT_FINANCE_SOURCE: '待确认价格来源',
   WAIT_FINANCE_IMPORT: '待财务导入', ERROR: '检查异常' }
 const names = computed(() => new Map((props.result?.materials || []).map(row => [row.materialCode, row.materialName])))
+const demandsWithStatus = computed(() => {
+  const pending = new Map(props.corrections.map(row => [row.itemKey, row.message]))
+  return (props.result?.demands || []).map(row => pending.has(row.entryKey) && row.status !== 'AVAILABLE'
+    ? { ...row, status: 'WAIT_FINANCE_IMPORT', requiresEntry: false, message: pending.get(row.entryKey) } : row)
+})
 const priceRows = computed(() => {
-  const demands = props.result?.demands || []
+  const demands = demandsWithStatus.value
   return sources.value ? demands : [...new Map(demands.filter(row => row.requiresEntry).map(row => [row.entryKey, row])).values()]
 })
-const errorCount = computed(() => (props.result?.demands || []).filter(row => row.status === 'ERROR').length)
-const financeCount = computed(() => new Set((props.result?.demands || []).filter(row => row.status.startsWith('WAIT_FINANCE')).map(row => row.entryKey)).size)
+const errorCount = computed(() => demandsWithStatus.value.filter(row => row.status === 'ERROR').length)
+const financeCount = computed(() => new Set(demandsWithStatus.value.filter(row => ['WAIT_FINANCE_SOURCE', 'WAIT_FINANCE_RATIO'].includes(row.status)).map(row => row.entryKey)).size)
 const scopeText = computed(() => props.step === 'QUOTE_BOM'
   ? `当前可确定 ${props.result.materials.length} 条。正式明细生成前可在此查看。` : `按本单 ${props.result.month} 的已确定用料检查价格。`)
 </script>

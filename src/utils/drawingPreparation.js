@@ -42,6 +42,11 @@ export function hasCurrentDrawingSource(drawing) {
     && String(task.currentResultId) === String(task.consumedResultId))
 }
 
+export function currentDrawingPublished(drawing) {
+  return hasCurrentDrawingSource(drawing) && drawing.current.consumptionState === 'COMPLETE'
+    && ['PUBLISHED', 'E_DRAWING_PUBLISHED'].includes(drawing.workflowStage)
+}
+
 const titles = {
   SYSTEM: '资料读取或处理异常', MANUFACTURING: '待补图库制造件明细', CHILD_RELATION: '待补子件关系',
   MATERIAL_MATCH: '待确认物料料号', DRAWING_DETAIL: '图纸明细待修正', BOM_DATA: '待完善BOM资料',
@@ -130,13 +135,16 @@ export function drawingPreparationView({ drawing, effectiveBom = {}, resolution,
   const issues = drawingPreparationIssues({ drawing, effectiveBom, resolution, supplement, readError, historyView })
   const pendingImport = received && !hasCurrentDrawingSource(drawing) && !effectiveBom.nodes?.length
   const bomReady = effectiveBom.state === 'DRAFT' && effectiveBom.nodes?.length > 0 && !effectiveBom.blockIssues?.length
-  const phase = !historyView && !issues.length && effectiveBom.state !== 'ERROR' && !effectiveBom.nodes?.length
+  const published = !historyView && currentDrawingPublished(drawing)
+  const supply = !historyView && !issues.length && effectiveBom.state !== 'ERROR' && !effectiveBom.nodes?.length
     ? supplyPhase(drawing, resolution) : null
+  const phase = published && supply === 'ACCEPTED' ? null : supply
   const phaseLabel = phase === 'WAIT_APPROVAL' ? '待领导审批' : phase === 'ACCEPTED' ? '已确认，待生成计价 BOM' : ''
   const phaseMessage = phase === 'WAIT_APPROVAL' ? '技术补录已提交，待领导审批。' : phase === 'ACCEPTED'
     ? '图库 BOM 已组好，补录资料已确认，待生成本次计价 BOM。' : ''
-  return { received, pendingImport, issues, phase, phaseLabel,
-    applies: !historyView && !bomReady && (received || hasCurrentDrawingSource(drawing)),
+  return { received, pendingImport, issues, phase, phaseLabel, published,
+    applies: !historyView && !bomReady && (received || hasCurrentDrawingSource(drawing))
+      && (!published || Boolean(phase) || issues.length > 0 || effectiveBom.state === 'ERROR'),
     type: issues.some(issue => issue.type === 'error') ? 'error' : 'warning',
     title: phaseLabel || (issues.some(issue => issue.type === 'error') ? '资料读取或处理异常'
       : issues.length ? `BOM资料待处理（${issues.length}项）` : pendingImport ? '图库明细已接收，待继续准备BOM' : 'BOM资料待检查'),

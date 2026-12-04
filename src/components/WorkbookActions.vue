@@ -14,7 +14,7 @@ import { collectExportRows, createWorkbook, saveWorkbook } from '../utils/workbo
 
 const props = defineProps({
   kind: { type: String, required: true }, query: { type: Object, default: () => ({}) },
-  fetchPage: Function, normalize: Function, transformRows: Function, definition: Object,
+  fetchPage: Function, buildExport: Function, normalize: Function, transformRows: Function, definition: Object,
   pageKey: { type: String, default: 'page' }, sizeKey: { type: String, default: 'pageSize' },
   exportPageSize: { type: Number, default: 200 },
   importPermission: String, exportPermission: String, showTemplate: { type: Boolean, default: true },
@@ -43,7 +43,9 @@ async function download(template) {
     })
     if (!template && props.transformRows) rows = await props.transformRows(rows)
     if (!isCurrent()) return
-    const book = createWorkbook(XLSX, definition, rows, template)
+    const book = !template && props.buildExport
+      ? await props.buildExport(XLSX, definition, rows, isCurrent) : createWorkbook(XLSX, definition, rows, template)
+    if (!isCurrent()) return
     saveWorkbook(XLSX, book, `${definition.title}${template ? '填写模板' : '数据'}.xlsx`)
     ElMessage.success(template ? '填写模板已下载' : `已导出 ${rows.length} 条数据`)
   } catch (error) {

@@ -7,6 +7,7 @@ test('header displays saved band metals separately from the customer copper inpu
     customerCuPrice: '105.000000', brassPrice: '58.470000', brassScrapPrice: '60.996000' } } })
     .flatMap(row => row.cells.map(cell => cell.value))
   for (const value of ['100000.000000', '23146.000000', '105.000000', '58.470000', '60.996000']) assert.ok(values.includes(value))
+  assert.ok(values.includes('父件编码'))
   assert.ok(values.includes('美国柜装黄铜\n（元/公斤）'))
 })
 

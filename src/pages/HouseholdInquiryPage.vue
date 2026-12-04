@@ -1,7 +1,7 @@
 <template>
   <div class="household-inquiry-page price-source-page">
     <el-card>
-      <template #header><div class="page-heading"><div><h2>家用部件询价</h2><p>按月份查询适用的部件询价。当月导入优先，未重新导入的询价沿用最近以前月份；已保存的核算结果保留。</p></div><WorkbookActions kind="household" :fetch-page="canList ? fetchHouseholdInquiries : undefined" :query="{ materialCode, model, sourceMonth: sourceMonth || undefined }" size-key="size" :export-page-size="100" import-permission="price:household-inquiry:import" /><el-button v-if="canImport" @click="historyOpen = true">导入记录</el-button><el-button v-if="canImport" type="primary" @click="importOpen = true">导入询价原件</el-button></div></template>
+      <template #header><div class="page-heading"><div><h2>家用部件询价</h2><p>按月份查询适用的部件询价。当月导入优先，未重新导入的询价沿用最近以前月份；已保存的核算结果保留。</p></div><WorkbookActions kind="household" :fetch-page="canList ? fetchHouseholdExportPage : undefined" :build-export="buildHouseholdExport" :query="{ materialCode, model, sourceMonth: sourceMonth || undefined }" size-key="size" :export-page-size="100" import-permission="price:household-inquiry:import" /><el-button v-if="canImport" @click="historyOpen = true">导入记录</el-button><el-button v-if="canImport" type="primary" @click="importOpen = true">导入询价原件</el-button></div></template>
       <el-form inline @submit.prevent="search">
         <el-form-item label="适用月份"><el-date-picker v-model="sourceMonth" type="month" value-format="YYYY-MM" placeholder="全部当前来源" clearable @change="search" /></el-form-item>
         <el-form-item label="料号"><el-input v-model="materialCode" placeholder="填写完整料号" clearable style="width:290px" @keyup.enter="search" /></el-form-item>
@@ -53,6 +53,7 @@
   </div>
 </template>
 <script setup>
+import { createHouseholdExport } from '../utils/householdInquiryWorkbook'
 import PriceRowVoidButton from '../components/PriceRowVoidButton.vue'
 import '../styles/priceSources.css'
 import PriceImportHistory from '../components/PriceImportHistory.vue'
@@ -60,7 +61,7 @@ import WorkbookActions from '../components/WorkbookActions.vue'
 import { computed, onBeforeUnmount, ref, toRefs, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '../store/modules/user'
-import { fetchHouseholdInquiries, fetchHouseholdImports, voidHouseholdImport, fetchHouseholdImport, downloadHouseholdImportOriginal } from '../api/householdInquiries'
+import { fetchHouseholdInquiries, fetchHouseholdExportPage, readHouseholdOriginal, fetchHouseholdImports, voidHouseholdImport, fetchHouseholdImport, downloadHouseholdImportOriginal } from '../api/householdInquiries'
 import { inquiryDecimal, inquiryPercent, inquiryTaxLabel, inquiryScope, inquiryActionLabel, inquiryMessage } from './householdInquiryUtils'
 import { createInquiryList } from './householdInquiryList'
 import HouseholdInquiryImportDialog from '../components/household-inquiry/HouseholdInquiryImportDialog.vue'
@@ -90,6 +91,9 @@ watch([() => route.fullPath, scope, canList], () => {
 watch([scope, canList], () => { importOpen.value = false; detailOpen.value = false; selected.value = null; batchOpen.value = false; batch.value = null; batchSequence++ }, { flush: 'sync' })
 watch(canDownload, value => { batchSequence++; if (!value) { batch.value = null; batchOpen.value = false } }, { flush: 'sync' })
 watch([scope, canQuery], () => { trialOpen.value = false; trialEntry.value = null }, { flush: 'sync' })
+function buildHouseholdExport(XLSX, definition, sources, isCurrent) {
+  return createHouseholdExport(XLSX, definition, sources, canDownload.value ? readHouseholdOriginal : null, isCurrent)
+}
 function load() { return list.load({ materialCode: materialCode.value, ...(model.value.trim() ? { model: model.value.trim() } : {}), sourceMonth: sourceMonth.value || undefined, page: page.value, size: size.value }) }
 function search() { page.value = 1; navigate() }
 function paginate() { navigate() }

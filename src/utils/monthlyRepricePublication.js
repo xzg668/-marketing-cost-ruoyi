@@ -7,15 +7,12 @@ export function monthlyRepricePublication(view) {
   const processed = successful + failed
   const finished = total > 0 && processed === total
   const percentage = finished ? 100 : total ? Math.min(99, Math.round(processed / total * 100)) : 0
-  const uncalculated = Math.max(0, total - successful)
   const unresolved = batch?.unresolvedSourceCount ?? 0
 
   const released = Boolean(batch?.confirmedAt)
   const currentPublication = released && status === 'CONFIRMED'
     && (batch.publishedRevision == null || batch.publishedRevision === batch.resultRevision)
   const publishedCount = currentPublication && batch.publishedRevision != null ? successful : null
-  const allDone = currentPublication && successful > 0 && !uncalculated && !unresolved
-  const releaseLabel = allDone ? '已调价' : '部分已调价'
 
   const currentCheck = batch?.checkedRevision != null && batch.checkedRevision === batch.resultRevision
   const passed = currentCheck && batch.checkStatus === 'PASSED'
@@ -29,7 +26,7 @@ export function monthlyRepricePublication(view) {
   const queued = view?.statistics?.pending > 0
 
   let statusLabel = '未开始'
-  if (released) statusLabel = releaseLabel
+  if (released) statusLabel = '已调价'
   else if (checkFailed) statusLabel = '检查未通过'
   else if (checking) statusLabel = '正在检查成功结果'
   else if (status === 'WAIT_CONFIRM' && passed || finished && successful > 0) statusLabel = '待确认调价'
@@ -72,6 +69,6 @@ export function monthlyRepricePublication(view) {
     { title: '重新核算历史报价', description: '计算已加入本轮的产品，保留原报价结果。', ...calculation },
     { title: '生成成本对比并校验', description: '检查成功产品的成本明细及差异。', ...check },
   ]
-  return { total, successful, failed, processed, percentage, uncalculated, unresolved,
-    released, publishedCount, allDone, canConfirm, checking, checkFailed, steps, statusLabel, releaseLabel, confirmLabel }
+  return { total, successful, failed, processed, percentage, unresolved,
+    released, publishedCount, canConfirm, checking, checkFailed, steps, statusLabel, confirmLabel }
 }

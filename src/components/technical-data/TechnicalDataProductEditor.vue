@@ -258,10 +258,16 @@ async function refresh() {
   }
 }
 async function save(next) { if (!editable.value || busy.value) return; sourceGeneration++; checkingSources.value = false; if (coveredState.value) await afterSave({ next }); else await formRef.value?.save(next) }
-async function afterSave({ next = false } = {}) {
+async function afterSave({ next = false, expectedVersion } = {}) {
   dirty.value = false
   const refreshed = await load(false)
   if (refreshed === false) return
+  if (expectedVersion != null && expectedVersion !== product.value?.rowVersion) {
+    confirmationReady.value = false
+    await formRef.value?.refresh()
+    ElMessage.warning('本轮资料已有更新，请核对后再检查')
+    return
+  }
   await sourceRefresh.check()
   if (!next || !task.value) return
   if (activeModule.value === 'BOM' && editableScope.value.some(code => isBomModule(code)

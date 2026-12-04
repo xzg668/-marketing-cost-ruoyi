@@ -30,6 +30,23 @@ export const checkAndConfirmReprice = (no, resultRevision) => request(`/api/v1/m
 
 export const fetchMonthlyCostComparison = (params) => request('/api/v1/monthly-reprice/1130/comparison', { params: { ...params, metrics: params.metrics == null ? undefined : params.metrics.length ? params.metrics.join(',') : 'NONE' }, suppressErrorToast: true })
 
+export const fetchMonthlyFinanceReport = (params) =>
+  request('/api/v1/monthly-reprice/1130/comparison/finance', { params, suppressErrorToast: true })
+
+export const downloadMonthlyFinanceReport = (params, options) => {
+  const query = new URLSearchParams()
+  for (const [key, value] of Object.entries(params)) {
+    if (value == null || value === '') continue
+    query.set(key, key === 'metrics' ? (value.length ? value.join(',') : 'NONE') : String(value))
+  }
+  const names = { FINISHED: '成品', MAKE: '自制件', PURCHASE: '采购件', OUTSOURCE: '委外加工件' }
+  const name = params.all ? '制造成本明细对比' : names[params.category] + '成本对比'
+  return downloadAuthenticatedBlob(
+    `/api/v1/monthly-reprice/1130/comparison/finance/export?${query}`,
+    `${name}_${params.baselineMonth}_${params.comparisonMonth}.xlsx`, options,
+  )
+}
+
 export const downloadMonthlyCostComparison = (params, options) => {
   const query = new URLSearchParams()
   for (const [key, value] of Object.entries(params)) if (value !== undefined && value !== null && value !== '') query.set(key, key === 'metrics' ? (value.length ? value.join(',') : 'NONE') : String(value))

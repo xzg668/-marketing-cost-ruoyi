@@ -18,7 +18,7 @@ function methods(names, deps) {
 test('a summary reload invalidates the memo for the unsaved gap details', async () => {
   const summary = { readiness: { status: 'PARTIAL', gapCount: 5 }, gaps: { records: [] } }
   const deps = {
-    oaNo: ref('OA'), itemId: ref('162'), workbench: ref({ periodMonth: '2026-11' }),
+    oaNo: ref('OA'), itemId: ref('162'), pricePrepareReadRequest: 0, historyViewMode: ref(false), workbench: ref({ periodMonth: '2026-11' }),
     pricePrepare: ref({ gaps: { records: [{ gapMaterialCode: '301260158' }] } }),
     pricePrepareLoading: ref(false), autoPriceSourceCheckedKey: ref('OA|162|2026-11'),
     fetchQuotePricePrepare: async () => summary, emptyPricePrepareResponse: () => ({}),
@@ -28,6 +28,21 @@ test('a summary reload invalidates the memo for the unsaved gap details', async 
   assert.equal(deps.pricePrepare.value, summary)
   assert.equal(deps.autoPriceSourceCheckedKey.value, '')
   assert.equal(deps.pricePrepareLoading.value, false)
+})
+
+test('旧产品迟到的财务缺口不能覆盖新产品或历史页', async () => {
+  let finish
+  const deps = {
+    oaNo: ref('OA'), itemId: ref('718'), pricePrepareReadRequest: 0, historyViewMode: ref(false),
+    workbench: ref({ periodMonth: '2026-11' }), pricePrepare: ref({}), pricePrepareLoading: ref(false),
+    autoPriceSourceCheckedKey: ref(''), fetchQuotePricePrepare: () => new Promise(resolve => { finish = resolve }),
+  }
+  const { loadPricePrepare } = methods(['loadPricePrepare'], deps)
+  const request = loadPricePrepare()
+  deps.itemId.value = '719'
+  finish({ technicalPriceCorrection: { items: ['718'] } })
+  await request
+  assert.deepEqual(deps.pricePrepare.value, {})
 })
 
 for (const history of [false, true]) {

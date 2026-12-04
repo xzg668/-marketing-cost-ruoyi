@@ -195,6 +195,19 @@ test('a complete accepted gallery reports pending pricing BOM and retains real e
   const input = { drawing, resolution, effectiveBom }
   assert.equal(drawingPreparationView(input).phaseLabel, '已确认，待生成计价 BOM')
   assert.deepEqual(drawingPreparationView(input).issues, [])
+  for (const stage of ['PUBLISHED', 'E_DRAWING_PUBLISHED']) {
+    const published = { ...drawing, workflowStage: stage, current: { ...drawing.current, consumptionState: 'COMPLETE' } }
+    const status = drawingPreparationView({ ...input, drawing: published })
+    assert.equal(status.published, true)
+    assert.equal(status.phase, null)
+    assert.equal(status.applies, false)
+    const revised = { ...published, current: { ...published.current, currentResultId: 32 } }
+    assert.equal(drawingPreparationView({ ...input, drawing: revised }).published, false)
+    assert.equal(drawingPreparationView({ ...input, drawing: published, readError: '读取失败' }).applies, true)
+    assert.equal(drawingPreparationView({ ...input, drawing: published, resolution: {
+      ...resolution, supplyStatus: 'WAIT_APPROVAL',
+    } }).phase, 'WAIT_APPROVAL')
+  }
   assert.equal(drawingPreparationView({ ...input, readError: '读取失败' }).type, 'error')
   assert.equal(drawingPreparationView({ ...input, resolution: { ...resolution, productTaskId: 17 } }).phase, null)
   assert.equal(drawingPreparationView({ ...input, resolution: { ...resolution, bomComposed: false } }).phase, null)

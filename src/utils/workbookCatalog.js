@@ -64,6 +64,8 @@ export const workbookDefinitions = {
     ['source.rule.supplierCode','供应商代码'],
     ['source.rule.range.factorKey','行情因素','text','照抄财务基价里的完整名称，确保能唯一匹配','1#电解铜'],['source.rule.range.marketUnit','行情单位'],
     ['_lower','区间下限','number'],['_upper','区间上限','number'],['_price','区间单价(元)','number'],
+    ['source.rule.originalFields.毛重(克)','毛重（克）','number','按询价原稿填写，可留空'],
+    ['source.rule.originalFields.净重(克)','净重（克）','number','按询价原稿填写，可留空'],
   ], ['料号和规格型号至少填写一项；没有料号、供方名称和供应商代码时，按实际型号／规格识别，不要补造编码。',
     '填写表提供无料号、无供方的固定价、联动价和三档区间价示例。按实际报价修改或删除不需要的示例。',
     '固定价填写批量价总价；联动价在“不含税价格”保留实际Excel公式和影响因素工作表。',
@@ -74,7 +76,10 @@ export const workbookDefinitions = {
   household: define('家用询价', '明细表2', [
     ['materialCode','料号'],['materialName','名称'],['specification','规格'],['_unit','单位'],['unitPrice','报价总成本（含两项费用、不含运费）','number'],
     ['copperWeight','铜重（克）','number'],['zincWeight','锌重（克）','number'],['householdRate','两项费用比例%','percent','例如8.5%','8.5%'],
-  ], ['保留第1行B列“明细表2”和第2行表头。来源年月在页面选择，价格及两项费用率按原规则填写。']),
+    ['stainlessWeight','不锈钢重（克）','number'],['aluminumWeight','铝重（克）','number'],
+    ['stainless304Weight','304不锈钢重（克）','number'],['stainless316LWeight','316L不锈钢重（克）','number'],
+    ['carbonSteelWeight','碳钢重（克）','number'],['silverWeight','白银重（克）','number'],
+  ], ['工作表可以改名。保留模板中的料号、名称、规格、报价总成本、铜重、锌重列及其位置。两项费用比例按列名识别，列名可带 %。', '普通数值 8.5 或百分比 8.5% 都表示 8.5%。来源年月在上传时选择。']),
   linked: define('联动价', 'ImportData', [
     ['priceOrgCode','组织','text','210商用；220板换'],['materialCode','物料代码'],['materialName','物料名称'],
     ['supplierCode','供应商代码'],['supplierName','供应商名称'],['specModel','规格型号'],['unit','单位'],['taxIncluded','是否含税','boolean','填写是或否'],
@@ -99,6 +104,7 @@ export const workbookDefinitions = {
 
 workbookDefinitions.plate.leadingRows = [['板片材质映射']]
 workbookDefinitions.household.leadingRows = [['', '明细表2']]
+workbookDefinitions.household.exportLeadingRows = workbookDefinitions.household.leadingRows
 workbookDefinitions.settlement.leadingRows = [
   ['结算价格填写表'], ['铜（元/公斤）', '', '', 'B列填写预算价；C列填写原稿参考价'], ['锌（元/公斤）', '', ''],
 ]
@@ -199,9 +205,14 @@ workbookDefinitions.settlement.columns = [...workbookDefinitions.settlement.temp
 workbookDefinitions.household.columns = workbookDefinitions.household.columns.map(column =>
   column.field === '_unit' ? { ...column, field: 'priceContext.unit' } : column)
 workbookDefinitions.household.templateColumns = workbookDefinitions.household.columns
-workbookDefinitions.household.columns = [...workbookDefinitions.household.columns, ...columns([
-  ['sourceMonth','来源年月'],['revisionNo','来源版本'],['priceContext.currency','币种'],['priceContext.taxBasis','税口径'],
-])]
+// List-only exports follow the November original's business-column order.
+workbookDefinitions.household.columns = columns([
+  ['materialCode','料号'],['materialName','名称'],['specification','规格'],['_annual','年用量（万）'],
+  ['unitPrice','报价总成本（含两项费用、不含运费）','number'],['copperWeight','铜重（克）','number'],['zincWeight','锌重（克）','number'],
+  ['stainlessWeight','不锈钢重（克）','number'],['stainless304Weight','304不锈钢重（克）','number'],['stainless316LWeight','316L不锈钢重（克）','number'],
+  ['carbonSteelWeight','碳钢（克）','number'],['silverWeight','白银（克）','number'],['householdRate','两项费用比例%','percent'],
+  ['aluminumWeight','铝重（克）','number'],
+])
 workbookDefinitions.scrap.columns = workbookDefinitions.scrap.columns.map(column =>
   column.field === 'price' ? { ...column, field: 'fixedPrice' } : column.field === 'formulaExpression' ? { ...column, field: 'sourceFormula' } : column.field === 'unit' ? { ...column, field: () => '公斤' } : column)
 workbookDefinitions.scrap.templateColumns = [...workbookDefinitions.scrap.columns, c('specification','回收料规格')]
@@ -297,8 +308,6 @@ for (const kind of ['linked','range']) workbookDefinitions[kind].columns.push(..
 workbookDefinitions.linked.columns.push(...columns([
   ['pricingMonth','价格月份'],['ruleRevision','原稿版本'],['sourceFormulaExpr','原稿Excel公式'],['sourceName','来源'],['effectiveFrom','生效日期'],['effectiveTo','失效日期'],
 ]))
-// The household list exposes price/rate/context; weights remain in the separately authorized original file.
-workbookDefinitions.household.columns = workbookDefinitions.household.columns.filter(column => !['copperWeight','zincWeight'].includes(column.field))
 
 for (const [kind, entries] of [
   ['property',[['upliftRate','上浮比例','percent'],['coefficient','系数','number']]],

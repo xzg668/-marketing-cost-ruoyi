@@ -29,11 +29,14 @@ export function writeInquiryWorkbook(book, XLSX, definition, rows) {
   let outputRow = 1
   for (const entry of rows) {
     const rule = entry.source.rule
-    for (const band of rule.range?.bands || [null]) {
+    for (const [index, band] of (rule.range?.bands || [null]).entries()) {
+      const weight = entry.rangeWeights?.[index]
+      const fields = rule.originalFields || {}
       const values = [rule.materialCode, rule.materialName, rule.specification, rule.supplierName,
         rule.unit, rule.priceType, rule.priceType === '固定价' ? rule.originalPrice : '',
         rule.priceType === '固定价' ? rule.originalPrice : '', rule.formula || '', rule.supplierCode || '',
-        rule.range?.factorKey || '', rule.range?.marketUnit || '', band?.lower ?? '', band?.upper ?? '', band?.price ?? '']
+        rule.range?.factorKey || '', rule.range?.marketUnit || '', band?.lower ?? '', band?.upper ?? '', band?.price ?? '',
+        weight ? weight.gross : fields['毛重(克)'], weight ? weight.net : fields['净重(克)']]
       values.forEach((value, index) => { sheet[XLSX.utils.encode_cell({ r: outputRow, c: index })] = excelCell(value, columns[index]) })
       if (rule.priceType === '联动价') {
         if (!rule.compiled?.expression) throw new Error('此询价缺少保存的公式，请下载原件核对')

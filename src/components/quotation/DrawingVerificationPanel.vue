@@ -84,9 +84,10 @@ import { useUserStore } from '../../store/modules/user'
 import { fetchDrawingVerificationWorkspace, fetchDrawingVerificationResult, operateDrawingVerification } from '../../api/quoteRequests'
 import { useDrawingVerification } from '../../composables/useDrawingVerification'
 import { useDrawingReceipt } from '../../composables/useDrawingReceipt'
+import { currentDrawingPublished } from '../../utils/drawingPreparation'
 import { drawingColumns, drawingTaskLabel, drawingEditUrl, drawingResultLabel, drawingText, safeDrawingUrl, drawingDateTime, drawingDetailGroups } from '../../utils/drawingVerification'
 
-const props = defineProps({ oaNo: String, itemId: [Number, String], accountingMonth: String, readonly: Boolean, inline: Boolean })
+const props = defineProps({ oaNo: String, itemId: [Number, String], accountingMonth: String, costVersionId: [Number, String], readonly: Boolean, inline: Boolean })
 const emit = defineEmits(['changed', 'state-change'])
 const user = useUserStore()
 const scope = computed(() => ({ oaNo: props.oaNo, itemId: props.itemId, month: props.accountingMonth }))
@@ -109,11 +110,11 @@ const displayedState = computed(() => state.value ? {
 const preparationLabel = computed(() => {
   if (receiptLoading.value) return '正在核对已接收明细'
   if (receiptError.value) return '明细读取失败，待重试'
+  if (currentDrawingPublished(state.value)) return '图库 BOM 已发布'
   if (current.value?.consumptionState === 'PENDING') return '正在准备'
   if (state.value?.workflowStage === 'MAPPING_PENDING') return '待确认物料料号'
   if (current.value?.consumptionState === 'COMPLETE') {
     if (state.value?.workflowStage === 'E_DRAWING_COMPOSED') return '图库 BOM 已组好'
-    if (state.value?.workflowStage === 'E_DRAWING_PUBLISHED') return '图库 BOM 已发布'
   }
   return current.value?.consumptionState === 'FAILED' ? '上次处理未完成，请从已有结果继续检查' : '待完善资料'
 })
@@ -137,6 +138,7 @@ async function restart() {
   await perform('RESTART')
 }
 function showResult(resultId) { detailVisible.value = true; openResult(resultId) }
+watch(() => props.costVersionId, refresh)
 watch(displayedState, value => { if (value) emit('state-change', value) })
 function returnToPage() { if (document.visibilityState === 'visible') refresh() }
 onMounted(() => { window.addEventListener('focus', returnToPage); document.addEventListener('visibilitychange', returnToPage) })

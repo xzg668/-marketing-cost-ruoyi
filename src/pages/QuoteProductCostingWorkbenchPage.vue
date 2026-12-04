@@ -150,7 +150,7 @@
 
     <DrawingVerificationPanel v-if="!historyViewMode && /^\d{4}-\d{2}$/.test(displayedPeriodMonth)" :oa-no="oaNo" :item-id="itemId"
       :accounting-month="displayedPeriodMonth" :readonly="historyViewMode || header.oaWorkflow?.canCost === false"
-      @state-change="onDrawingState" />
+      :cost-version-id="storedCostingWorkspace.currentCostVersionId" @state-change="onDrawingState" />
 
     <el-drawer v-model="drawingBomVisible" title="图库 BOM 与已保存的财务修正" size="90%" append-to-body destroy-on-close>
       <DrawingBomPreview v-if="drawingBomVisible && drawingBomAvailable" :oa-no="oaNo" :item-id="itemId"
@@ -193,6 +193,19 @@
               </span>
             </span>
           </template>
+
+          <section v-if="isPriceSourceSupplementTab(tab.code) && !historyViewMode && technicalPriceCorrection?.items?.length" class="technical-price-correction">
+            <el-alert type="warning" :closable="false" :title="`本产品有 ${technicalPriceCorrection.items.length} 项补录联动公式尚未形成可用价格，请下载核对后导入。`" />
+            <p class="technical-price-correction__help">下载技术员填写的公式后，财务按联动价模板整理“联动价-部品6”和“影响因素10”两个业务 Sheet，核对公式与影响因素绑定，再预检、导入。请保留下载文件中的“补录说明”Sheet；只有导入后确认取价可用，才能继续核算。</p>
+            <el-table :data="technicalPriceCorrection.items" border>
+              <el-table-column prop="materialNo" label="料号" width="220" />
+              <el-table-column prop="message" label="待处理原因" />
+            </el-table>
+            <div class="toolbar-actions">
+              <el-button :disabled="!technicalPriceCorrection.canDownload" :loading="correctionDownloading" @click="downloadTechnicalFormulas">下载待修正公式</el-button>
+              <el-button v-hasPermi="['price:linked-item:import']" type="primary" :disabled="!technicalPriceCorrection.canDownload" @click="openTechnicalPriceImport">导入修正结果</el-button>
+            </div>
+          </section>
 
           <div
             v-if="tab.code === 'PRODUCT_DETAIL'"
@@ -396,7 +409,7 @@
 
           <DrawingMaterialProgress v-else-if="partialDrawing && partialSteps.includes(tab.code)"
             :step="tab.code" :result="drawingMaterials" :loading="drawingResolutionLoading || drawingMaterialLoading"
-            :error="drawingResolutionError || drawingMaterialError"
+            :error="drawingResolutionError || drawingMaterialError" :corrections="technicalPriceCorrection?.items || []"
             :can-supplement="router.getRoutes().some(item => item.path === '/collaboration/tasks')"
             @refresh="refreshDrawingMaterials" @supplement="openDrawingPriceSupplement">
             <el-button v-if="isQuoteBomTab(tab.code) && composedDrawingAwaitingRows"
@@ -669,18 +682,6 @@
               :can-confirm="quotationWritesAllowed && hasCostRunPermission"
               @updated="completePriceSourceMaintenance"
             />
-            <section v-if="technicalPriceCorrection?.items?.length" class="technical-price-correction">
-              <el-alert type="warning" :closable="false" :title="`本产品有 ${technicalPriceCorrection.items.length} 项补录联动公式尚未形成可用价格，请下载核对后导入。`" />
-              <p class="technical-price-correction__help">下载技术员填写的公式后，报价员按联动价模板整理“联动价-部品6”和“影响因素10”两个业务 Sheet，核对公式与影响因素绑定，再预检、导入。请保留下载文件中的“补录说明”Sheet；只有导入后确认取价可用，才能继续核算。</p>
-              <el-table :data="technicalPriceCorrection.items" border>
-                <el-table-column prop="materialNo" label="料号" width="220" />
-                <el-table-column prop="message" label="待处理原因" />
-              </el-table>
-              <div class="toolbar-actions">
-                <el-button :disabled="historyViewMode || !technicalPriceCorrection.canDownload" :loading="correctionDownloading" @click="downloadTechnicalFormulas">下载待修正公式</el-button>
-                <el-button v-hasPermi="['price:linked-item:import']" type="primary" :disabled="historyViewMode" @click="openTechnicalPriceImport">导入修正结果</el-button>
-              </div>
-            </section>
             <div v-if="priceSourceGapSummary.all" class="source-gap-cards">
               <div class="source-gap-card">
                 <span>待处理缺口</span>
@@ -1518,6 +1519,8 @@ const rollupDisplayRowCount = computed(
 const currentItemRows = computed(() => item.value?.id ? [item.value] : [])
 const supplement = computed(() => historyViewMode.value ? null
   : productSupplement(materialState.value, itemId.value, workbench.value.periodMonth))
+const submittedPriceModule = computed(() => supplement.value?.status === 'SUBMITTED'
+  && supplement.value.requiredModules?.includes('PRICE'))
 const storedCostingWorkspace = computed(() => workbench.value.costingWorkspace || {})
 const costingWorkspace = computed(() => currentSupplementWorkspace(storedCostingWorkspace.value, supplement.value))
 const submittedGapResolved = computed(() => supplement.value?.status === 'SUBMITTED'
@@ -1653,6 +1656,7 @@ const effectiveBomStateInfo = computed(() => {
   if (drawingPreparation.value.applies && (drawingPreparation.value.pendingImport || drawingPreparation.value.issues.length))
     return { label: drawingPreparation.value.type === 'error' ? '资料读取或处理异常' : drawingPreparation.value.pendingImport ? '待继续准备BOM' : '待补齐BOM资料',
       type: drawingPreparation.value.type === 'error' ? 'danger' : 'warning' }
+  if (drawingPreparation.value.published && showDrawingBomPreview.value) return { label: '图库 BOM 已发布', type: 'success' }
   if (showDrawingBomPreview.value) return { label: '待完善图库资料', type: 'warning' }
   if (String(costingWorkspace.value.workspaceStatus || '').toUpperCase() === 'STALE') {
     return { label: '待重算', type: 'warning' }
@@ -1875,7 +1879,8 @@ const acceptedDrawing = computed(() => partialDrawing.value && composedDrawingAw
     drawingResolution.value, supplement.value, effectiveBomCanPrepare(effectiveBom.value)))
 const acceptedSteps = computed(() => acceptedDrawing.value && !drawingMaterialError.value
   ? checkedDrawingSteps(drawingMaterials.value, materialState.value?.canCost === true && !costRunRepriceLocked.value
-      && !hasRunningCostVersion.value && ['WAIT_BOM', 'WAIT_TECH_DATA', 'WAIT_PRICE', 'READY'].includes(storedCostingWorkspace.value.workspaceStatus)) : {})
+      && !hasRunningCostVersion.value && (workbench.value.costingWorkspace == null
+        || ['WAIT_BOM', 'WAIT_TECH_DATA', 'WAIT_PRICE', 'READY'].includes(storedCostingWorkspace.value.workspaceStatus))) : {})
 const acceptedDrawingReady = computed(() => Boolean(acceptedSteps.value.COST_RUN))
 const missingDrawingPrices = computed(() => new Set((drawingMaterials.value?.demands || [])
   .filter(row => row.requiresEntry).map(row => row.entryKey)).size)
@@ -1972,7 +1977,7 @@ const costingStatusSummary = computed(() => {
     return drawingMaterialError.value ? '补录资料已生效，取价检查失败' : '补录资料已生效，待核对取价'
   if (drawingPreparation.value.applies && (drawingPreparation.value.pendingImport || drawingPreparation.value.issues.length)) return drawingPreparation.value.title
   if (submittedGapResolved.value) return '补录已提交，待核算'
-  if (showDrawingBomPreview.value) return '图库明细已接收，待完善物料后继续核算'
+  if (showDrawingBomPreview.value && !drawingPreparation.value.published) return '图库明细已接收，待完善物料后继续核算'
   if (hasPriceGaps.value) return `价格缺口 ${currentPriceSourceGapCount()} 项`
   if (costingWorkspace.value.workspaceStatus === 'WAIT_TECH_DATA') return '待补齐技术资料'
   return costRunWorkbenchStatusText.value
@@ -2101,6 +2106,7 @@ async function loadWorkbench(options = {}) {
       if (effectiveBom.value.nodes.length === 0 && effectiveBom.value.state !== 'ERROR' && !effectiveBom.value.blockIssues.length) applyStoredBomGap()
       resetCurrentInputTabs()
       resetCostRunResult()
+      if (partialDrawing.value || submittedPriceModule.value) await loadPricePrepare(false)
       applyInputGapGuide()
       return
     }
@@ -2167,7 +2173,7 @@ async function refreshCurrentWorkbench() {
 async function refreshAllTabData() {
   if (effectiveBom.value.state === 'NOT_PREPARED') {
     resetCurrentInputTabs()
-    await loadCostRun(false)
+    await Promise.all([loadCostRun(false), (partialDrawing.value || submittedPriceModule.value) && loadPricePrepare(false)])
     return
   }
   refreshingTabs.value = true
@@ -2182,6 +2188,8 @@ async function refreshAllTabData() {
 }
 
 function resetCurrentInputTabs() {
+  pricePrepareReadRequest++
+  pricePrepareLoading.value = false
   alternativeFeatureEnabled.value = false
   alternativeSummary.value = emptyAlternativeSummary()
   priceType.value = emptyPriceTypeResponse()
@@ -2512,20 +2520,25 @@ async function completePriceSourceMaintenance(result, continueCosting = true) {
   activeTab.value = 'PRICE_SOURCE_SUPPLEMENT'
 }
 
+let pricePrepareReadRequest = 0
 async function loadPricePrepare(showError = true) {
-  if (!oaNo.value || !itemId.value) return
+  if (!oaNo.value || !itemId.value || historyViewMode.value) return
+  const request = ++pricePrepareReadRequest
+  const no = oaNo.value, id = itemId.value, month = workbench.value.periodMonth
+  const current = () => request === pricePrepareReadRequest && !historyViewMode.value
+    && no === oaNo.value && id === itemId.value && month === workbench.value.periodMonth
   pricePrepareLoading.value = true
   try {
-    pricePrepare.value = await fetchQuotePricePrepare(oaNo.value, itemId.value, {
-      periodMonth: workbench.value.periodMonth,
-    })
-    // A persisted summary can replace an unsaved preview. Check its details again.
+    const result = await fetchQuotePricePrepare(no, id, { periodMonth: month })
+    if (!current()) return
+    pricePrepare.value = result
     autoPriceSourceCheckedKey.value = ''
   } catch (error) {
+    if (!current()) return
     pricePrepare.value = emptyPricePrepareResponse()
     if (showError) ElMessage.error(error?.message || '获取最终价格生成失败')
   } finally {
-    pricePrepareLoading.value = false
+    if (request === pricePrepareReadRequest) pricePrepareLoading.value = false
   }
 }
 
@@ -2869,15 +2882,21 @@ function priceSourceReturnTo() {
 async function refreshPriceSourceFromReturn() {
   if (route.query.refreshPriceSource !== '1' || returnPriceSourceRefreshing.value) return
   const tab = currentPriceSourceTab()
-  if (isBlockedTab(tab)) return
+  const fromTechnicalImport = route.query.technicalPriceReturn === '1'
+  if (!fromTechnicalImport && !partialDrawing.value && isBlockedTab(tab)) return
   returnPriceSourceRefreshing.value = true
   activeTab.value = 'PRICE_SOURCE_SUPPLEMENT'
   const query = { ...route.query }
   delete query.refreshPriceSource
+  delete query.technicalPriceReturn
   query.tab = 'PRICE_SOURCE_SUPPLEMENT'
   await router.replace({ path: route.path, query }).catch(() => {})
   try {
     autoPriceSourceCheckedKey.value = ''
+    if (fromTechnicalImport || partialDrawing.value) {
+      await refreshWorkbench()
+      return
+    }
     const result = await runPriceSourceCheck('', true)
     if (result) {
       autoPriceSourceCheckedKey.value = priceSourceAutoCheckKey()
@@ -2902,7 +2921,7 @@ async function downloadTechnicalFormulas() {
 }
 function openTechnicalPriceImport() {
   const correction = technicalPriceCorrection.value
-  if (!correction || historyViewMode.value) return
+  if (!correction?.canDownload || historyViewMode.value) return
   router.push({ path: '/price/linked/result', query: {
     oaNo: correction.oaNo, oaFormItemId: String(correction.oaFormItemId),
     pricingMonth: correction.periodMonth, businessUnitType: correction.businessUnitType,
@@ -3439,6 +3458,8 @@ function beforeWorkbenchTabLeave() {
 
 function tabBadgeLabel(tab) {
   const code = normalizeTabCode(tab?.code)
+  if (code === 'PRICE_SOURCE_SUPPLEMENT' && technicalPriceCorrection.value?.items?.length)
+    return `待财务导入 ${technicalPriceCorrection.value.items.length} 项`
   if (acceptedSteps.value[code]) return acceptedSteps.value[code].label
   if (partialDrawing.value && partialSteps.includes(code)) return partialTabLabel(code)
   if (inputTabsNeedRefresh.value && costingWorkspace.value.workspaceStatus === 'SUCCESS') {
@@ -3499,6 +3520,7 @@ function tabBadgeLabel(tab) {
 
 function tabBadgeType(tab) {
   const code = normalizeTabCode(tab?.code)
+  if (code === 'PRICE_SOURCE_SUPPLEMENT' && technicalPriceCorrection.value?.items?.length) return 'warning'
   if (acceptedSteps.value[code]) return acceptedSteps.value[code].type
   if (partialDrawing.value && partialSteps.includes(code))
     return code === 'PRICE_SOURCE_SUPPLEMENT' && missingDrawingPrices.value ? 'warning' : 'info'

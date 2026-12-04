@@ -9,7 +9,7 @@ const script = readFileSync(filename, 'utf8').match(/<script setup>([\s\S]*?)<\/
   .replace(/import [^\n]+\n/g, '')
 const settle = () => new Promise(resolve => setImmediate(resolve))
 
-function mount(t, fetcher, overrides = {}, downloadMonthlyCostComparison) {
+function mount(t, fetcher, overrides = {}, downloadMonthlyFinanceReport) {
   const requests = []
   const props = reactive({ embedded:true, active:true, month:'2026-12', batchKey:'batch|289|38', ...overrides })
   const user = reactive({businessUnitType:'COMMERCIAL'})
@@ -17,14 +17,14 @@ function mount(t, fetcher, overrides = {}, downloadMonthlyCostComparison) {
   const document = {visibilityState:'visible',addEventListener:(event,listener)=>listeners.set(event,listener),
     removeEventListener:event=>listeners.delete(event)}
   let mounted, unmount
-  const ctx = {computed, ref, watch, AbortController, downloadMonthlyCostComparison, defineProps:()=>props, useUserStore:()=>user, document,
+  const ctx = {computed, ref, watch, AbortController, setTimeout, clearTimeout, downloadMonthlyFinanceReport, defineProps:()=>props, useUserStore:()=>user, document,
     onMounted:callback=>{mounted=callback}, onUnmounted:callback=>{unmount=callback},
-    fetchMonthlyCostComparison: query=>{
+    fetchMonthlyFinanceReport: query=>{
       requests.push(JSON.parse(JSON.stringify(query)))
-      return fetcher ? fetcher(query) : Promise.resolve({ totalProducts:1 })
+      return fetcher ? fetcher(query) : Promise.resolve({ total:1 })
     }}
   const scope = effectScope()
-  scope.run(()=>runInNewContext(script+'\nglobalThis.component={query,download,result,loading,error,exportError,exporting,expandedObjects,metrics,page,baseline,comparison,oaNo,source};',ctx))
+  scope.run(()=>runInNewContext(script+'\nglobalThis.component={query,download,result,loading,error,exportError,exporting,category,changeCategory,changePage,metrics,draftMetrics,metricsOpen,page,baseline,comparison,oaNo,productCode};',ctx))
   mounted()
   t.after(()=>{unmount();scope.stop()})
   return {props, component:ctx.component, requests, hide(hidden){
@@ -68,32 +68,33 @@ test('慢首次查询不中断；连续补算只在完成后补查一次最新�
   await nextTick()
   assert.equal(requests.length,1)
   assert.equal(component.loading.value,true)
-  resolvers.shift()({totalProducts:10})
+  resolvers.shift()({total:10})
   await settle()
   assert.equal(requests.length,2)
-  resolvers.shift()({totalProducts:12})
+  resolvers.shift()({total:12})
   await settle()
-  assert.equal(component.result.value.totalProducts,12)
+  assert.equal(component.result.value.total,12)
   assert.equal(component.loading.value,false)
   assert.equal(requests.length,2)
 })
 
-test('后台更新沿用已查询的OA、月份、差异项、分页与展开；浏览历史月份不触发重查',async t=>{
+test('后台更新沿用已查询的OA、月份、差异项、分页和正在编辑的条件；浏览历史月份不触发重查',async t=>{
   const {props,component,requests}=mount(t)
   await settle()
   component.metrics.value=['MATERIAL']
   component.oaNo.value='OA-SELECTED'
   component.page.value=3
   await component.query(false)
-  component.expandedObjects.value.add('PRODUCT-1')
-  component.source.value={resultId:18}
+  component.draftMetrics.value=['LOSS']
+  component.metricsOpen.value=true
   component.oaNo.value='OA-UNAPPLIED'
   props.batchKey='batch|290|37'
   await settle()
   assert.equal(requests.length,3)
   assert.deepEqual(requests[2],requests[1])
-  assert.equal(component.expandedObjects.value.has('PRODUCT-1'),true)
-  assert.equal(component.source.value.resultId,18)
+  assert.equal(component.metricsOpen.value,true)
+  assert.equal(component.draftMetrics.value[0],'LOSS')
+  assert.equal(component.oaNo.value,'OA-UNAPPLIED')
   component.comparison.value='2026-10'
   component.baseline.value='2026-09'
   await component.query(true)
@@ -138,9 +139,34 @@ test('导出只请求一次，期间批次变化不取消下载；刷新报表�
   assert.equal(requests.length,2)
   assert.match(component.exportError.value,/服务器返回失败/)
   assert.equal(component.exporting.value,false)
-  const retry=component.download()
+  const retry=component.download(true)
   assert.equal(component.exportError.value,'')
   finish.resolve(true)
   await retry
   assert.equal(downloads.length,2)
+  assert.equal(downloads[0].selection.all,false)
+  assert.equal(downloads[1].selection.all,true)
+  assert.equal(downloads[1].selection.category,'FINISHED')
+  assert.equal(downloads[1].selection.page,undefined)
+})
+
+test('快速切换分类只显示最后的结果，翻页沿用已查询条件', async t => {
+  const pending=[]
+  const {component,requests}=mount(t,()=>new Promise(resolve=>pending.push(resolve)))
+  await nextTick()
+  component.changeCategory('MAKE')
+  component.changeCategory('OUTSOURCE')
+  assert.deepEqual(requests.map(r=>r.category),['FINISHED','MAKE','OUTSOURCE'])
+  assert.ok(requests.every(r=>r.page===1 && r.baselineMonth==='2026-11' && r.comparisonMonth==='2026-12'))
+  pending[2]({category:'OUTSOURCE',total:31,ready:true})
+  pending[1]({category:'MAKE',total:562,ready:true})
+  pending[0]({category:'FINISHED',total:253,ready:true})
+  await settle()
+  assert.equal(component.result.value.category,'OUTSOURCE')
+  component.productCode.value='正在输入'
+  component.changePage(2)
+  assert.equal(requests[3].productCode,undefined)
+  assert.equal(requests[3].page,2)
+  pending[3]({category:'OUTSOURCE',total:31,ready:true})
+  await settle()
 })

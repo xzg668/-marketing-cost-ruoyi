@@ -10,6 +10,7 @@ const form = (file, fields) => {
   return body
 }
 export const fetchInquiryPrices = params => request(base, { ...quiet, params })
+export const fetchInquiryExportRows = params => request(`${base}/export`, { ...quiet, params })
 export const fetchInquiryHistory = params => request(`${base}/history`, { ...quiet, params })
 export const fetchInquiryBatch = id => request(`${base}/imports/${id}`, quiet)
 export const downloadInquiryOriginal = (id, filename, options) => downloadAuthenticatedBlob(`${base}/imports/${id}/original`, filename, options)

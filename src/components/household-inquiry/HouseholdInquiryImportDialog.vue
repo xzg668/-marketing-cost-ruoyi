@@ -1,11 +1,11 @@
 <template>
   <el-dialog v-model="visible" title="导入家用询价来源" width="1080px" :close-on-click-modal="false" :before-close="close" destroy-on-close>
-    <el-alert title="有料号按料号匹配；无料号按型号/规格匹配。按表头读取原报价成本P、两项费用率H及铜锌重量。客户铜锌与当月商用基价的差额用于本单材料差异；原报价成本保留。" type="info" :closable="false" />
+    <el-alert title="料号为空或与型号/规格相同时，按型号/规格匹配。其余按料号匹配。明细工作表可改名，保留模板表头即可。客户铜锌与当月商用基价的差额用于本单材料差异；原报价成本保留。" type="info" :closable="false" />
     <el-form label-width="125px" class="source-form" :disabled="state.busy || locked" @submit.prevent="inspect">
       <el-form-item label="来源年月"><el-date-picker v-model="form.sourceMonth" type="month" value-format="YYYY-MM" placeholder="明确选择来源年月" /></el-form-item>
       <el-form-item label="询价原件"><input aria-label="家用询价原件" type="file" accept=".xls,.xlsx" :disabled="state.busy || locked" @change="selectFile" /><span v-if="file" class="file-name">{{ file.name }}</span></el-form-item>
     </el-form>
-    <p class="hint">固定格式：人民币（CNY）、元/件、不含税。来源年月用于按月选取：当月优先，缺少时沿用最近以前月份。请填写实际询价月份。</p>
+    <p class="hint">价格按人民币、元/件、不含税导入。两项费用比例可填普通数值 8.5 或百分比 8.5%。请选择实际询价月份，当月缺少报价时沿用最近以前月份。</p>
     <el-alert v-if="state.error || localError" :title="localError || state.error" type="error" :closable="false" role="alert" />
     <el-alert v-if="state.phase === 'UNCERTAIN'" :title="state.preview?.status === 'PUBLISHED' ? '原请求已发布，请读取当时的发布回执；当前来源请在列表重新查询。' : '发布结果尚未确认。原请求已保留，可关闭后继续核验；核验不会创建替代请求。'" type="warning" :closable="false" />
     <el-alert v-if="expired && state.phase !== 'UNCERTAIN' && state.phase !== 'DONE'" title="预览已过期，请重新预览后发布。" type="warning" :closable="false" />

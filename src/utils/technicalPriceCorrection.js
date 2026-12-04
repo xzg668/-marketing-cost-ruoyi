@@ -18,5 +18,6 @@ export function priceWorkbenchReturn(query = {}) {
   if (context && url.searchParams.has('periodMonth') && url.searchParams.get('periodMonth') !== context.pricingMonth) return ''
   url.searchParams.set('tab', 'PRICE_SOURCE_SUPPLEMENT')
   url.searchParams.set('refreshPriceSource', '1')
+  if (context) url.searchParams.set('technicalPriceReturn', '1')
   return url.pathname + url.search
 }

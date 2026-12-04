@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
 import { parse, babelParse } from '@vue/compiler-sfc'
 import { isBomModule } from '../src/utils/technicalBomWorkbench.js'
+import { isTechnicalDataAdmin } from '../src/utils/technicalDataWorkbench.js'
 const ref = value => ({ value })
 function functions(path, names) {
   const source = parse(readFileSync(new URL(path, import.meta.url), 'utf8')).descriptor.scriptSetup.content
@@ -79,12 +80,16 @@ test('direct entry is currently granted to admin, not the business director or o
   const source = parse(readFileSync(new URL('../src/views/technical-data/tasks/index.vue', import.meta.url), 'utf8')).descriptor.scriptSetup.content
   const node = babelParse(source, { sourceType: 'module' }).program.body
     .flatMap(statement => statement.declarations || []).find(declaration => declaration.id.name === 'canAdminDirect').init
-  const allowed = (roles, permissions, canManage = true) => new Function('user', 'canManage', 'computed', `return ${source.slice(node.start, node.end)}`)(
-    { roles, permissions }, ref(canManage), fn => fn())
+  const allowed = (roles, permissions, canManage = true, username = 'admin') => new Function('user', 'canManage', 'computed', 'isTechnicalDataAdmin', `return ${source.slice(node.start, node.end)}`)(
+    { roles, permissions, username }, ref(canManage), fn => fn(), isTechnicalDataAdmin)
   assert.equal(allowed(['admin'], ['*:*:*']), true)
   assert.equal(allowed(['admin'], ['*:*:*'], false), false)
   assert.equal(allowed(['bu_director'], ['ingest:quote:cost-run:execute']), false)
   assert.equal(allowed(['technician'], ['technical:data:task:edit']), false)
+  for (const role of ['bu_staff', 'bu_director']) {
+    assert.equal(allowed([role], ['*:*:*', 'technical:data:admin:operate'], true, 'quote-user'), false)
+  }
+  assert.equal(allowed(['admin'], ['*:*:*'], true, 'quote-user'), false)
 })
 const after = functions('../src/components/technical-data/TechnicalDataProductEditor.vue', ['afterSave'])
 function saveHarness(direct, result) {

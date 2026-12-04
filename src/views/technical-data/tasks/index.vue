@@ -183,7 +183,7 @@ import TechnicalDataPriceGapDialog from '../../../components/technical-data/Tech
 import TechnicalDataEntryPreviewDialog from '../../../components/technical-data/TechnicalDataEntryPreviewDialog.vue'
 import { currentTechnicalModule, startTechnicalSourceRefresh } from '../../../utils/technicalDataCurrentSources'
 import { showErrorOnce } from '../../../utils/errorHandler'
-import { findModule, moduleName, unassignedModulePresentation, modulePresentation, technicalModuleSummary, isTechnicalModuleStatusOnly, taskStatusLabel, taskStatusType, workbenchRowKey, canDispatchWorkbenchRow, workbenchDispatchRow, needsBomPriceCheck } from '../../../utils/technicalDataWorkbench'
+import { findModule, moduleName, unassignedModulePresentation, modulePresentation, technicalModuleSummary, isTechnicalModuleStatusOnly, taskStatusLabel, taskStatusType, workbenchRowKey, canDispatchWorkbenchRow, workbenchDispatchRow, needsBomPriceCheck, isTechnicalDataAdmin } from '../../../utils/technicalDataWorkbench'
 
 import { TECHNICAL_WORKBENCH_COLUMNS, bomEntryModule, bomModuleStates, hasEditableModuleDraft, isBomModule } from '../../../utils/technicalBomWorkbench.js'
 
@@ -196,7 +196,7 @@ const fixedSubmission = computed(() => String(route.query.submission || ''))
 const editorTaskId = computed(() => String(route.query.supplement || (route.query.module && route.params.taskId) || ''))
 const isEntry = computed(() => Boolean(route.meta.technicalDataEntry))
 const canManage = computed(() => canViewSupplementOverview.value && !fixedSubmission.value && !isEntry.value)
-const canAdminDirect = computed(() => canManage.value && (user.permissions?.some(value => ['*:*:*', 'technical:data:admin:operate'].includes(value)) || user.roles?.includes('admin')))
+const canAdminDirect = computed(() => canManage.value && isTechnicalDataAdmin(user))
 const adminStarting = ref('')
 const personalDocuments = ref([]), documentError = ref(''), submissionBusy = ref(false)
 const storageKey = computed(() => `technical-data-product-workbench-state:${user.userId}:${user.businessUnitType}${scopedItemId.value ? `:${scopedOaNo.value}:${scopedItemId.value}:${scopedMonth.value}` : ''}`)

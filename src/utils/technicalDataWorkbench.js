@@ -1,6 +1,10 @@
 import { currentTechnicalModule, currentTechnicalPresentation } from './technicalDataCurrentSources.js'
 import { plateMaterialSummary } from './technicalDataPlateMaterial.js'
 
+export function isTechnicalDataAdmin(user) {
+  return user.username?.toLowerCase() === 'admin' && user.roles?.some(role => role.toLowerCase() === 'admin') === true
+}
+
 export const TECHNICAL_DATA_MODULES = Object.freeze([
   { code: 'PROFILE', label: '产品资料' },
   { code: 'DRAWING_BOM', label: '电子图库明细表' },

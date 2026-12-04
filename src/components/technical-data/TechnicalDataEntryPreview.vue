@@ -36,7 +36,7 @@ import { checkQuotePriceSources, fetchQuoteCostingWorkbench } from '../../api/qu
 import { fetchQuoteBomPreviewSource } from '../../api/technicalDataTasks'
 import { drawingColumns, drawingText } from '../../utils/drawingVerification'
 import { priceEntryPreview } from '../../utils/technicalDataPrice'
-import { findModule, moduleName } from '../../utils/technicalDataWorkbench'
+import { findModule, moduleName, isTechnicalDataAdmin } from '../../utils/technicalDataWorkbench'
 import { useTechnicalDataIdentity } from '../../composables/useTechnicalDataIdentity'
 import TechnicalDataProfileForm from './TechnicalDataProfileForm.vue'
 import TechnicalCompleteBomForm from './TechnicalCompleteBomForm.vue'
@@ -52,7 +52,7 @@ import DrawingVerificationPanel from '../quotation/DrawingVerificationPanel.vue'
 const props = defineProps({ row: { type: Object, required: true }, moduleType: { type: String, required: true }, focusNodeId: String, focusVersion: String })
 const user = useTechnicalDataIdentity()
 const bomPreviewContext = computed(() => props.moduleType === 'DRAWING_BOM'
-  && (user.roles?.includes('admin') || user.permissions?.some(permission => ['*:*:*', 'technical:data:admin:operate'].includes(permission)))
+  && isTechnicalDataAdmin(user)
   ? { itemId: props.row.product.oaFormItemId, accountingMonth: props.row.accountingMonth } : undefined)
 const forms = { PACKAGE: TechnicalDataPackageForm, AUXILIARY: TechnicalDataAuxiliaryForm,
   SOLDER: TechnicalDataSolderForm, SALARY: TechnicalDataSalaryForm, NET_LOSS: TechnicalDataNetLossForm, PRICE: TechnicalDataPriceForm }

@@ -23,10 +23,10 @@ function fragmentByClass(node, name) {
 const template = parse(page).descriptor.template.ast
 const toolbar = ['head-actions', 'progress-caption', 'progress-row', 'release-section']
   .map(name => fragmentByClass(template, name)).join('\n')
-async function renderToolbar(canOperate, fields,confirmError='') {
+async function renderToolbar(canOperate, fields, { confirmError = '', quotationBlocked = true } = {}) {
   const batch = { status: 'FAILED', repriceNo: 'MRP', pricingMonth: '2026-12', totalCount: 327,
     successCount: 289, failedCount: 38, resultRevision: 330, checkedRevision: null, ...fields }
-  const view = { batch, canOperate, statistics: { successful: 289, failed: 38, running: 0, pending: 0 } }
+  const view = { batch, canOperate, quotationBlocked, statistics: { successful: 289, failed: 38, running: 0, pending: 0 } }
   const publication = monthlyRepricePublication(view)
   const app = createSSRApp({
     render: compile(toolbar),
@@ -87,13 +87,14 @@ describe('1130 调价入口与旧历史读取',()=>{
       assert.ok(!(await renderToolbar(true, fields)).buttons.includes('确认调价'))
     }
     const partial = await renderToolbar(false, { status: 'CONFIRMED', confirmedAt: '2026-12-02T20:25:00',
-      publishedRevision: 330, checkedRevision: 330, checkStatus: 'PASSED' })
-    assert.match(partial.html, /部分已调价/)
-    assert.match(partial.html, /289 项已调价/)
+      publishedRevision: 330, checkedRevision: 330, checkStatus: 'PASSED' }, { quotationBlocked: false })
+    assert.match(partial.html, />已调价<\/span>/)
+    assert.match(partial.html, /289 项已调价，报价已恢复/)
+    assert.match(partial.html, /38 项核算失败/)
     assert.doesNotMatch(partial.html, /327 项已调价/)
   })
   it('检查报告中的特殊字符仅作为纯文本显示',async()=>{
-    const {html}=await renderToolbar(true,{},'检查失败 <img src=x onerror=alert(1)>')
+    const {html}=await renderToolbar(true,{}, { confirmError: '检查失败 <img src=x onerror=alert(1)>' })
     assert.match(html,/&lt;img src=x onerror=alert\(1\)&gt;/)
     assert.doesNotMatch(html,/<img src=x/)
   })

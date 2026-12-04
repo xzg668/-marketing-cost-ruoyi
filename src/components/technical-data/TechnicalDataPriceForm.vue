@@ -183,6 +183,11 @@ function choose(reference) {
 }
 async function save(next) {
   if (!canEdit.value) return
+  if (next && workspace.value?.moduleStatus === 'READY' && !workspace.value.issues?.length
+      && signature.value === original.value && workspace.value.content?.items?.length) {
+    emit('saved', { next: true, expectedVersion: workspace.value.expectedVersion })
+    return
+  }
   const current = generation
   saving.value = true
   try {

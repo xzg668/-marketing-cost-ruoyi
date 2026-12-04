@@ -76,7 +76,7 @@ function appendTemplateExamples(XLSX, book, definition, columns) {
 export function createWorkbook(XLSX, definition, rows, template = false) {
   const book = XLSX.utils.book_new()
   const columns = template ? definition.templateColumns || definition.columns : definition.columns
-  const leading = template ? definition.leadingRows || [] : []
+  const leading = (template ? definition.leadingRows : definition.exportLeadingRows) || []
   const sheet = XLSX.utils.aoa_to_sheet([...leading, columns.map(column => column.label)])
   const offset = leading.length + 1
   const data = template ? [Object.create(null)] : rows
