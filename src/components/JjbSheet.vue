@@ -18,6 +18,8 @@
               <button v-else-if="cell.key === 'amount' && row.amount != null" class="jjb-trace-link" type="button" @click="$emit('trace', row)">{{ savedMoney(row.amount) }}</button>
               <button v-else-if="cell.key === 'name' && row.multiPriceSource && canEditShape" class="jjb-trace-link" type="button"
                 :aria-label="`修改 ${row.code} 的本次报价形态`" @click="$emit('edit-shape', row)">{{ cell.value }}</button>
+              <button v-else-if="cell.productFeeCode && feeAccess" type="button" class="jjb-fee-link"
+                :aria-label="`补录${row.name}（元/件）`" @click="openProductFee(cell.productFeeCode)">补录</button>
               <template v-else>{{ cell.value }}</template>
             </td>
           </tr>
@@ -37,11 +39,21 @@
 </template>
 <script setup>
 import { computed, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { fetchQuoteProductFees } from '../api/quoteRequests'
+import { useProductFeeAccess } from '../composables/useProductFeeAccess'
+import { feeEntryRoute } from '../utils/quoteProductFeeEntry'
 import FixedTableScrollbar from './FixedTableScrollbar.vue'
 import { jjbColumns, jjbColumnWidths, sheetHeaderRows, sheetGroups, sheetRowCells, savedMoney, rowBasis, sheetTotals } from '../utils/jjbSheet'
-const props = defineProps({ sheet: { type: Object, required: true }, canEditShape: Boolean })
+const props = defineProps({ sheet: { type: Object, required: true }, canEditShape: Boolean, canSupplementFees: Boolean })
 const viewport = ref(null), table = ref(null)
 defineEmits(['trace', 'edit-shape'])
+const router = useRouter()
+const feeAccess = useProductFeeAccess(() => props.canSupplementFees, () => props.sheet.identity, fetchQuoteProductFees)
+function openProductFee(feeCode) {
+  const target = feeEntryRoute(props.sheet.identity, feeCode)
+  if (feeAccess.value && target) router.push(target)
+}
 const headers = computed(() => sheetHeaderRows(props.sheet))
 const groups = computed(() => sheetGroups(props.sheet))
 const totals = computed(() => sheetTotals(props.sheet))
@@ -76,5 +88,6 @@ tr[data-row-code="MATERIAL"] td[data-column="amount"] { font-weight:700; }
 .multi-price-material td { background: #fff4d6; }
 .jjb-table .jjb-note td { white-space:normal; text-align:left; height:38px; font-size:11px; }
 .jjb-warning { background:#fff6e1; padding:8px 12px; margin-bottom:10px; font:13px sans-serif; }
-@media print { .jjb-sheet { padding:0; } .jjb-scroll { overflow:visible; } .jjb-table { min-width:0; font-size:8pt; } }
+.jjb-fee-link { border:0; background:transparent; color:#1262a3; text-decoration:underline; font:inherit; cursor:pointer; }
+@media print { .jjb-fee-link { display:none; } .jjb-sheet { padding:0; } .jjb-scroll { overflow:visible; } .jjb-table { min-width:0; font-size:8pt; } }
 </style>

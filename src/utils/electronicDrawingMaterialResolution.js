@@ -8,6 +8,12 @@ export function isTechnicalSupply(node) {
   return ['TECH_MANUFACTURE', 'TECH_OUTSOURCE', 'TECH_PURCHASE'].includes(node?.matchStatus)
 }
 
+export function correctionLineQuantity(line, drawingItem) {
+  if (!line.useDrawingQuantity) return line.quantity
+  const manufactured = ['制造件', '自制件', 'MANUFACTURE'].includes(line.materialNature)
+  return drawingItem.quantityUnit || manufactured ? drawingItem.quantity ?? null : null
+}
+
 export function drawingSupplyStatus(state) {
   return ({ EDITING: '补录中', WAIT_APPROVAL: '待领导审批', ACCEPTED: '补录已确认' })[state?.supplyStatus]
     || (state?.bomPublished ? '补录已确认' : '补录中')

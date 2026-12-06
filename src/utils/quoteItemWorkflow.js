@@ -213,10 +213,16 @@ export function quoteItemWorkflow(item, drawingWorkspace) {
 
 /** 图库进度只修正展示，不把“已接收明细”等同于“BOM或价格已就绪”。 */
 function drawingBomProgress(item, workspace) {
+  const bom = item?.bomStatus
+  const costing = item?.costingWorkspace
+  // 已按同一成品的有效 U9 BOM 生成计价明细后，图库草稿仅供查看。
+  const usesU9Bom = bom?.bomSource === 'U9' && READY_BOM_STATUSES.has(bom.bomStatus)
+    && Boolean(bom.productCode) && bom.productCode === costing?.productCode
+    && costing.currentBomBuildBatchId && costing.workspaceStatus !== 'WAIT_BOM'
   const sameItem = workspace && String(workspace.itemId) === String(item?.id)
     && (!item?.electronicDrawingAccountingMonth || workspace.accountingMonth === item.electronicDrawingAccountingMonth)
   const current = sameItem ? workspace.current : null
-  if (item?.bomStatus?.bomStatus === 'U9_BOM_EXISTS'
+  if (usesU9Bom || bom?.bomStatus === 'U9_BOM_EXISTS'
       || (current?.taskState === 'RECEIVED' && current.consumptionState === 'NOT_READY')) return null
   const stage = String(sameItem ? workspace.workflowStage || '' : item?.electronicDrawingStage || '').toUpperCase()
   const progress = (bomStatus, bomStatusLabel, currentStatus, currentStatusLabel, message, nextAction = null, nextActionLabel = '') =>

@@ -4,11 +4,19 @@
     <el-alert v-if="state && quoteItemId && sourceNodeId && (String(state.source?.sourceVersionId) !== focusVersion || !state.source?.nodes?.some(node => String(node.sourceNodeId) === String(sourceNodeId)))"
       title="该图库节点已有变化，请返回核算页查看当前明细。" type="warning" :closable="false" />
     <template v-else-if="state">
-      <TechnicalDrawingSupplyForm v-for="row in visibleSupplies" :key="row.sourceNodeId" :ref="instance => registerSupply(row, instance)"
+      <template v-for="row in visibleSupplies" :key="row.sourceNodeId">
+      <p v-if="state.historical && row.quantityPerParent != null">
+        {{ row.drawingNo }} · {{ row.catalogMatched ? row.itemNo : '按型号' }} · 每份配方 {{ row.quantityPerParent }} {{ row.unit }}
+      </p>
+      <TechnicalDrawingRecipeForm v-else-if="row.recipeComponents?.length" :ref="instance => registerSupply(row, instance)"
+        :row="row" :state="state" :product-id="productId" :editable="canEdit"
+        @dirty="supplyChanged" @busy="supplyBusy" @error="error = $event" @saved="supplySaved" />
+      <TechnicalDrawingSupplyForm v-else :ref="instance => registerSupply(row, instance)"
         :row="row" :state="state" :product-id="productId" :editable="canEdit" :read-raw="readSupplyRaw"
         :price-editable="priceEditable && !state.historical" @dirty="supplyChanged" @busy="supplyBusy"
         @mode="pendingMode = $event" @error="error = $event"
         @saved="supplySaved" @open-price="$emit('open-price')" />
+      </template>
       <el-alert v-if="state.source?.unavailableReason" :title="state.source.unavailableReason" type="warning" :closable="false" show-icon />
       <p v-if="state.historical" class="note">以下为本次提交时保存的原材料及图库重量，当前来源变化不会覆盖这些内容。</p>
       <div v-if="inherited.length" class="source-status">
@@ -159,6 +167,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { drawingPriceLabel } from '../../utils/technicalDataPrice'
 import TechnicalDrawingSupplyForm from './TechnicalDrawingSupplyForm.vue'
+import TechnicalDrawingRecipeForm from './TechnicalDrawingRecipeForm.vue'
 import TechnicalMaterialLookup from './TechnicalMaterialLookup.vue'
 import { manufacturingNodeRows, drawingSupplyRows, singlePartScrapWeight } from '../../utils/technicalBomWorkbench.js'
 import { fetchTechnicalDataManufacturing, fetchQuoteTechnicalDataManufacturing, fetchMaterialScrapOptions, recordTechnicalScrapGap, fetchManufacturingMaterialOptions, saveTechnicalDataManufacturing } from '../../api/technicalDataTasks'
@@ -351,7 +360,8 @@ function scrapEditable(row) {
 
 const rawMaterialCodes = reactive({})
 const canEdit = computed(() => !props.quoteItemId && props.editable && state.value?.editable && !state.value?.historical)
-const inherited = computed(() => manufacturingNodeRows((state.value?.source?.nodes || []).filter(row => ['U9_READY', 'DRAWING_READY'].includes(row.state)), props.sourceNodeId))
+const inherited = computed(() => manufacturingNodeRows((state.value?.source?.nodes || []).filter(row =>
+  !row.recipeComponents?.length && ['U9_READY', 'DRAWING_READY'].includes(row.state)), props.sourceNodeId))
 const waiting = computed(() => manufacturingNodeRows((state.value?.source?.nodes || []).filter(row => ['WAIT_FINANCE', 'ERROR'].includes(row.state)), props.sourceNodeId))
 const editableRows = computed(() => state.value?.historical
   ? (state.value.saved?.items || []).map(row => ({ sourceNodeId: row.parentSourceNodeId,
@@ -556,7 +566,8 @@ onMounted(() => props.initialState ? install(props.initialState) : load())
 // The workbench owns the shared footer; validation and saving stay in this form.
 defineExpose({ getPreviewInputs: () => supplyDirty.value ? {} : ({ manufacturing: currentInput() }), save,
   canSave: computed(() => canEdit.value && !loading.value && !saving.value && Boolean(state.value?.source?.sourceVersionId)
-    && (visibleRows.value.length > 0 || visibleSupplies.value.some(row => row.mode) || visibleSupplies.value.length > 0 && !!pendingMode.value)) })
+    && (visibleRows.value.length > 0 || visibleSupplies.value.some(row => row.mode || row.recipeComponents?.length)
+      || visibleSupplies.value.length > 0 && !!pendingMode.value)) })
 </script>
 
 <style scoped>

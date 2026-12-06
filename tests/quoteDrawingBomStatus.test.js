@@ -172,6 +172,30 @@ test('真实U9可用或图库已让位U9时，保留U9状态', () => {
   assert.equal(quoteItemWorkflow(u9, drawing({ consumptionState: 'NOT_READY' })).currentStatus, 'READY_FOR_COSTING')
 })
 
+test('工作区已采用本产品 U9 BOM 时，图库草稿不能接管主操作', () => {
+  const adopted = {
+    ...item, electronicDrawingStage: 'MAPPING_PENDING',
+    bomStatus: { bomStatus: 'REUSED_CURRENT_MONTH', bomSource: 'U9', productCode: '1053100052587' },
+    costingWorkspace: { workspaceStatus: 'BOM_READY', currentBomBuildBatchId: 'build-005', productCode: '1053100052587' },
+  }
+  for (const detail of [undefined, drawing({}, 'MAPPING_PENDING')]) {
+    const row = quoteItemWorkflow(adopted, detail)
+    assert.equal(row.bomStatusLabel, '复用本月BOM')
+    assert.equal(row.nextActionLabel, '核算本产品')
+  }
+  const withGap = { ...adopted.costingWorkspace, workspaceStatus: 'WAIT_TECH_DATA', lastErrorMessage: '缺包装' }
+  assert.equal(quoteItemWorkflow({ ...adopted, costingWorkspace: withGap }).nextAction, 'VIEW_COSTING_GAP')
+  for (const override of [
+    { costingWorkspace: { ...adopted.costingWorkspace, currentBomBuildBatchId: null } },
+    { costingWorkspace: { ...adopted.costingWorkspace, productCode: 'another-product' } },
+    { costingWorkspace: { ...adopted.costingWorkspace, workspaceStatus: 'WAIT_BOM' } },
+    { bomStatus: { ...adopted.bomStatus, bomSource: 'ELECTRONIC_DRAWING' } },
+    { bomStatus: { ...adopted.bomStatus, bomStatus: 'EXPIRED' } },
+  ]) {
+    assert.equal(quoteItemWorkflow({ ...adopted, ...override }).nextAction, 'RESOLVE_ELECTRONIC_DRAWING_MATERIAL')
+  }
+})
+
 test('其他产品、其他月份和已替换任务不能覆盖本行状态', () => {
   for (const workspace of [{ ...drawing({}, 'E_DRAWING_COMPOSED'), itemId: 22 }, { ...drawing({}, 'E_DRAWING_COMPOSED'), accountingMonth: '2026-09' }, drawing({ taskState: 'SUPERSEDED' }, 'E_DRAWING_COMPOSED')]) {
     assert.equal(quoteItemWorkflow(item, workspace).bomStatus, 'NO_BOM')

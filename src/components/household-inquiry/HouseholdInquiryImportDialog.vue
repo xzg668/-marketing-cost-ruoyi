@@ -2,7 +2,7 @@
   <el-dialog v-model="visible" title="导入家用询价来源" width="1080px" :close-on-click-modal="false" :before-close="close" destroy-on-close>
     <el-alert title="料号为空或与型号/规格相同时，按型号/规格匹配。其余按料号匹配。明细工作表可改名，保留模板表头即可。客户铜锌与当月商用基价的差额用于本单材料差异；原报价成本保留。" type="info" :closable="false" />
     <el-form label-width="125px" class="source-form" :disabled="state.busy || locked" @submit.prevent="inspect">
-      <el-form-item label="来源年月"><el-date-picker v-model="form.sourceMonth" type="month" value-format="YYYY-MM" placeholder="明确选择来源年月" /></el-form-item>
+      <el-form-item label="来源年月"><el-date-picker v-model="form.sourceMonth" type="month" value-format="YYYY-MM" placeholder="选择来源年月" /></el-form-item>
       <el-form-item label="询价原件"><input aria-label="家用询价原件" type="file" accept=".xls,.xlsx" :disabled="state.busy || locked" @change="selectFile" /><span v-if="file" class="file-name">{{ file.name }}</span></el-form-item>
     </el-form>
     <p class="hint">价格按人民币、元/件、不含税导入。两项费用比例可填普通数值 8.5 或百分比 8.5%。请选择实际询价月份，当月缺少报价时沿用最近以前月份。</p>
@@ -49,6 +49,7 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { householdImportApi, downloadHouseholdImportOriginal } from '../../api/householdInquiries'
 import { createInquiryImportSession } from '../../pages/householdInquirySession'
+import { businessPricingMonth } from '../../pages/materialPricePriorityUtils'
 import { inquiryDecimal, inquiryPercent, inquiryActionLabel, inquiryTaxLabel, inquiryMessage } from '../../pages/householdInquiryUtils'
 const visible = defineModel({ type: Boolean })
 const props = defineProps({ scope: { type: String, required: true }, sourceMonth: { type: String, default: '' }, canDownload: Boolean })
@@ -66,7 +67,7 @@ const actionSummary = computed(() => ['CREATE', 'NEW_VERSION', 'UNCHANGED'].map(
 watch([visible, () => props.scope], async ([open, scope]) => {
   session.value?.dispose(); session.value = null
   if (!open || !scope) return
-  file.value = null; localError.value = ''; form.value = { sourceMonth: props.sourceMonth }
+  file.value = null; localError.value = ''; form.value = { sourceMonth: props.sourceMonth || businessPricingMonth() }
   const current = createInquiryImportSession({ api: householdImportApi, storage: sessionStorage, scope })
   session.value = current; await current.resume()
   if (session.value !== current) return

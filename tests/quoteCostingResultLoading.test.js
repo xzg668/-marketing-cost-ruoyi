@@ -90,6 +90,7 @@ function harness(overrides = {}) {
     loadCostRun: record('cost'),
     clearEffectiveBom: record('clearBom'), loadEffectiveBom: record('bom'),
     refreshAllTabData: record('allTabs'), materials: { refresh: record('materials') },
+    loadPartialBomPrices: record('partialPrices'),
     isWaitingForBom: () => false, applyInputGapGuide: record('guide'),
     ensurePriceSourceChecked: async () => {},
     ElMessage: { error: record('error') }, ...overrides,
@@ -100,6 +101,32 @@ function harness(overrides = {}) {
   const load = new Function(...Object.keys(deps), `${body}; return loadWorkbench`)(...Object.values(deps))
   return { deps, calls, load }
 }
+
+test('partial BOM price summary loads once when the drawing arrives and belongs to the current product', () => {
+  const functions = ['loadPartialBomPrices', 'readPartialPricesWhenReady'].map(name => {
+    const node = declarations.find(entry => entry.type === 'FunctionDeclaration' && entry.id.name === name)
+    return source.slice(node.start, node.end)
+  }).join('\n')
+  const deps = { workbench: ref({ header: { oaNo: 'OA' }, item: { id: 1 } }), oaNo: ref('OA'),
+    itemId: ref('1'), partialDrawing: ref(false), submittedPriceModule: ref(false), historyViewMode: ref(false),
+    loadPricePrepare: () => { reads++ } }
+  let reads = 0
+  const [load, ready] = new Function(...Object.keys(deps),
+    `let pendingPartialPricesFor = null; ${functions}; return [loadPartialBomPrices, readPartialPricesWhenReady]`)(...Object.values(deps))
+  load()
+  assert.equal(reads, 0)
+  deps.partialDrawing.value = true
+  ready(); ready()
+  assert.equal(reads, 1)
+  load(); ready()
+  assert.equal(reads, 2)
+  deps.partialDrawing.value = false
+  load()
+  deps.itemId.value = '2'
+  deps.submittedPriceModule.value = true
+  ready()
+  assert.equal(reads, 2)
+})
 
 test('successful costing waits only for the result/header and preserves the visible BOM', async () => {
   const header = pending(), result = pending()
@@ -370,17 +397,17 @@ test('仅有报价查看权限时显示已保存的价格，不调用要求核�
   let requests = 0
   const saved = { readiness: { status: 'READY' } }
   const deps = {
-    hasCostRunPermission: ref(false), pricePrepareActionLoading: ref(false), autoPriceSourceChecking: ref(false),
+    canCheckGapMaterials: ref(false), priceSourceAutoCheckKey: () => 'OA-R|3|2026-12', historyViewMode: ref(false), pricePrepareActionLoading: ref(false), autoPriceSourceChecking: ref(false),
     priceSourceCheckError: ref(''), pricePrepare: ref(saved), oaNo: ref('OA-R'), itemId: ref('3'),
     workbench: ref({ periodMonth: '2026-12' }), ElMessage: { success() {} },
-    checkQuotePriceSources: async () => { requests++; return { readiness: { status: 'READY' } } },
+    fetchQuoteGapMaterials: async () => { requests++; return { readiness: { status: 'READY' } } },
   }
   const node = declarations.find(n => n.type === 'FunctionDeclaration' && n.id.name === 'runPriceSourceCheck')
   const check = new Function(...Object.keys(deps), source.slice(node.start, node.end) + '; return runPriceSourceCheck')(...Object.values(deps))
   await check()
   assert.equal(requests, 0)
   assert.equal(deps.pricePrepare.value, saved)
-  deps.hasCostRunPermission.value = true
+  deps.canCheckGapMaterials.value = true
   await check()
   assert.equal(requests, 1)
 })

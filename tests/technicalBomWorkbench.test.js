@@ -93,3 +93,17 @@ test('technician queue only contains missing decisions and incomplete costing in
   state.saved.evidence.drawingSourceVersionId = 16
   assert.deepEqual(pendingDrawingNodes(state).map(n=>n.sourceNodeId), [1,3,5])
 })
+
+test('a finance revision with resolved supply decisions allows the assignee to verify the new source without re-entering raw lines', async () => {
+  const { canConfirmDrawingRelations } = await import('../src/utils/technicalBomWorkbench.js')
+  const state = { editable: true, expectedVersion: 6, source: { sourceVersionId: 77, fingerprint: 'updated',
+    nodes: [{ state: 'U9_READY' }, { state: 'PURCHASE' }] }, saved: { evidence: { drawingSourceVersionId: 66 }, items: [] },
+    issues: ['图库料号或下级 BOM 已变化，请重新核实制造件资料'] }
+  assert.equal(canConfirmDrawingRelations(state), true)
+  for (const change of [{ editable: false }, { historical: true }, { issues: [], bomComposed: true },
+    { source: { ...state.source, nodes: [{ state: 'WAIT_FINANCE' }] } },
+    { source: { ...state.source, unavailableReason: '查询未完成' } },
+    { saved: { ...state.saved, items: [{ parentSourceNodeId: '9' }] } }]) {
+    assert.equal(canConfirmDrawingRelations({ ...state, ...change }), false)
+  }
+})

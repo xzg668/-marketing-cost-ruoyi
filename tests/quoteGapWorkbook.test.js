@@ -1,0 +1,47 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import * as XLSX from 'xlsx'
+import { buildQuoteGapWorkbook, buildScrapGapWorkbook, buildOtherGapWorkbook } from '../src/utils/quoteGapWorkbook.js'
+import { workbookDefinitions } from '../src/utils/workbookCatalog.js'
+
+const gap = (code, category) => ({ materialCode: 'parent', gapMaterialCode: code, materialName: '测试件',
+  financeMaterial: { category, model: 'M01', material: '铜', reason: '请确认来源', organization: 'COMMERCIAL', unit: '件' } })
+const data = [gap('001', '缺价格'), gap('001', '缺价格'), gap('002', '缺供货比率'),
+  gap('003', '其他缺项'), gap('004', '缺废料映射')]
+const reopen = book => XLSX.read(XLSX.write(book, { type: 'buffer', bookType: 'xlsx' }), { type: 'buffer' })
+test('缺价格文件兼容询价列，只带缺价子件和本月导入链接', () => {
+  const url = 'http://localhost/price/inquiry?gapMonth=2026-12'
+  const book = reopen(buildQuoteGapWorkbook(XLSX, data, url))
+  const [headers, ...rows] = XLSX.utils.sheet_to_json(book.Sheets['询价'], { header: 1 })
+  assert.deepEqual(book.SheetNames, ['询价', '影响因素', '填写说明'])
+  assert.deepEqual(headers.slice(0, 17), workbookDefinitions.inquiry.columns.map(c => c.label))
+  assert.equal(rows.length, 1)
+  assert.deepEqual(rows[0].slice(0, 3), ['001', '测试件', 'M01'])
+  assert.equal(rows[0][17], '铜')
+  assert.equal(book.Sheets['询价'].S1.l.Target, url)
+  assert.equal(book.Sheets['填写说明'].A5.l.Target, url)
+  assert.equal(book.Sheets['询价'].G2, undefined)
+  assert.throws(() => buildQuoteGapWorkbook(XLSX, [data[2]]), /没有缺价格/)
+})
+test('缺废料关系文件匹配映射表的三行表头，回收料号留给财务填写', () => {
+  const url = 'http://localhost/base/cms-cost/material-scrap-refs'
+  const book = reopen(buildScrapGapWorkbook(XLSX, [data[4], data[4]], url))
+  const sheet = book.Sheets['废料映射']
+  assert.equal(sheet.A1.v, 'materialCode')
+  assert.equal(sheet.F3.v, '回收料号')
+  assert.equal(sheet.F4?.v || '', '')
+  assert.equal(sheet.A4.v, '004')
+  assert.equal(sheet.D4.v, 'M01')
+  assert.equal(XLSX.utils.sheet_to_json(sheet, { header: 1 }).at(-1).at(-1), '铜')
+  assert.equal(sheet.A5, undefined)
+  assert.ok(Object.values(book.Sheets['填写说明']).some(cell => cell?.l?.Target === url))
+})
+test('其他待处理文件只保留实际原因，多种原因分别列明', () => {
+  const different = { ...data[3], financeMaterial: { ...data[3].financeMaterial, reason: '请确认委外加工费' } }
+  const book = reopen(buildOtherGapWorkbook(XLSX, [...data, data[3], different]))
+  const [headers, ...rows] = XLSX.utils.sheet_to_json(book.Sheets['其他待处理'], {header: 1})
+  assert.deepEqual(headers, ['料号', '型号', '品名', '材质', '待处理原因', '建议处理'])
+  assert.deepEqual(rows.map(row => row.slice(0, 5)), [
+    ['003', 'M01', '测试件', '铜', '请确认来源'], ['003', 'M01', '测试件', '铜', '请确认委外加工费'],
+  ])
+})

@@ -235,3 +235,62 @@ test('admin 直提或本轮回到核算节点后才使用实际物料和取价�
   }
   assert.equal(checkedDrawingSteps(data, false).COST_RUN, undefined)
 })
+
+test('财务确认本版全部料号后，月度快照待生成提示重新核算，保留真实缺口', () => {
+  const drawing = { ...verified(), sourceVersionId: 100, current: { ...verified().current, consumedResultId: 31 } }
+  const effectiveBom = { state: 'BLOCKED', nodes: [], blockIssues: [{ issueCode: 'MONTHLY_BOM_NOT_READY',
+    message: '系统未能从已有原始BOM生成本次计价BOM，请联系管理员检查数据' }] }
+  const resolution = { productTaskId: 7, sourceVersionId: 100, accountingMonth: '2026-11', complete: true,
+    items: [{ resolvedMaterialCode: '209982002', matchStatus: 'MANUAL_MATCHED', processingState: 'U9_READY' }] }
+  const view = (changes = {}) => drawingPreparationView({ drawing, effectiveBom, resolution, ...changes })
+  assert.equal(view().phase, 'RECALCULATE')
+  assert.equal(view().issues.length, 0)
+  const oldMapping = { issueCode: 'BOM_MISSING', message: '图纸明细已接收，仍有 2 个物料需要选择 U9 料号' }
+  assert.equal(view({ effectiveBom: { ...effectiveBom, blockIssues: [oldMapping] } }).phase, 'RECALCULATE')
+  for (const override of [{ items: [] }, { accountingMonth: '2026-12' }, { sourceVersionId: 99 },
+    { productTaskId: 8 }, { complete: false }, { items: [{ processingState: 'UNKNOWN' }] }]) {
+    assert.equal(view({ resolution: { ...resolution, ...override } }).type, 'error')
+  }
+  assert.equal(view({ readError: '读取图库超时' }).type, 'error')
+  assert.equal(view({ historyView: true }).phase, null)
+  assert.equal(view({ effectiveBom: { ...effectiveBom, state: 'ERROR' } }).type, 'error')
+  const issues = view({ resolution: { ...resolution, items: [{ resolvedMaterialCode: 'M1',
+    processingState: 'MISSING_RAW', processingMessage: '请补单件原材料和废料' }] } }).issues
+  assert.deepEqual(issues.map(x => [x.materialCode, x.message]), [['M1', '请补单件原材料和废料']])
+  const recipe = view({ resolution: { ...resolution, items: [{ drawingCode: 'R1',
+    processingState: 'RECIPE_NEEDED', processingMessage: '请确认配方组分用量' }] } })
+  assert.equal(recipe.phase, null)
+  assert.equal(recipe.issues[0].message, '请确认配方组分用量')
+  assert.equal(view({ supplement: { pendingModules: ['MANUFACTURING'] } }).phase, null)
+  assert.equal(view({ effectiveBom: { ...effectiveBom, blockIssues: [{issueCode: 'QUERY_FAILED', message: 'U9 查询失败'}] } }).issues[0].message, 'U9 查询失败')
+})
+
+test('同一供货待处理状态下区分多个候选和无匹配料号', () => {
+  const row = { drawingCode: 'RFG-B04', requiresAction: true, processingState: 'SUPPLY_NEEDED', processingMessage: '可确认料号，或由技术补录供货方式' }
+  const issue = matchStatus => drawingPreparationIssues({ resolution: { items: [{ ...row, matchStatus }] } })[0]
+  assert.match(issue('AMBIGUOUS').message, /存在多个料号/)
+  assert.equal(issue('AMBIGUOUS').action, 'RESOLVE')
+  assert.equal(issue('UNMATCHED').kind, 'DRAWING_SUPPLY')
+})
+
+test('003 同版来源已还原时，只提示实际数量缺项或原任务提交', () => {
+  const drawing = { ...verified(), sourceVersionId: 74, current: { ...verified().current, consumedResultId: 31 } }
+  const effectiveBom = { state: 'BLOCKED', nodes: [], blockIssues: [{ issueCode: 'MONTHLY_BOM_NOT_READY',
+    message: '系统未能从已有原始BOM生成本次计价BOM，请联系管理员检查数据' }] }
+  const ordinary = { resolvedMaterialCode: '209982002', processingState: 'U9_READY', matchStatus: 'MANUAL_MATCHED',
+    pricingUsage: { quantity: 1, unit: '只' } }
+  const purchase = { resolvedMaterialCode: '332010053', processingState: 'PURCHASE', matchStatus: 'TECH_PURCHASE',
+    pricingUsage: { quantity: 0.000134, unit: '千克' } }
+  const resolution = { productTaskId: 7, sourceVersionId: 74, accountingMonth: '2026-11', complete: true,
+    supplyStatus: 'EDITING', items: [ordinary, purchase] }
+  const view = changes => drawingPreparationView({ drawing, effectiveBom, resolution: { ...resolution, ...changes },
+    supplement: { pendingModules: ['DRAWING_BOM', 'MANUFACTURING'] } })
+  assert.equal(view({}).phase, 'WAIT_SUBMISSION')
+  assert.deepEqual(view({}).issues, [])
+  assert.equal(view({ supplyStatus: 'WAIT_APPROVAL' }).phase, 'WAIT_APPROVAL')
+  assert.equal(view({ supplyStatus: null, items: [ordinary] }).phase, 'RECALCULATE')
+  const missing = { ...purchase, pricingUsage: { unit: '千克', issue: '电子图库按重量计价的物料缺少有效单重：BALL' } }
+  assert.deepEqual(view({ items: [ordinary, missing] }).issues.map(i => [i.materialCode, i.kind]), [['332010053', 'QUANTITY']])
+  for (const override of [{ sourceVersionId: 73 }, { complete: false }, { items: [] },
+    { items: [ordinary, { ...purchase, processingState: 'MISSING_RAW' }] }]) assert.equal(view(override).phase, null)
+})

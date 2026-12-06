@@ -19,8 +19,12 @@ export const TECHNICAL_DATA_MODULES = Object.freeze([
 
 export const PRODUCT_PROPERTY_OPTIONS = Object.freeze(['标准品', '非标品'])
 
-export function validateTechnicalDataProfile(profile) {
-  if (!PRODUCT_PROPERTY_OPTIONS.includes(profile?.productProperty)) return '请选择产品属性'
+export function isJjbFeeProfile(product) {
+  return findModule(product, 'PROFILE')?.requirementReasonCode === 'JJB_PRODUCT_FEES_REQUESTED'
+}
+
+export function validateTechnicalDataProfile(profile, product) {
+  if (!isJjbFeeProfile(product) && !PRODUCT_PROPERTY_OPTIONS.includes(profile?.productProperty)) return '请选择产品属性'
   for (const [field, label] of [['unitMouldFee', '模具费'], ['unitCertificationFee', '认证费'], ['unitDepreciationFee', '折旧费'], ['unitToolingFee', '工装夹具费']]) {
     const text = String(profile?.[field] ?? '').trim()
     if (text === '/' || !text) continue

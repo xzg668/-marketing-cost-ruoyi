@@ -1,14 +1,14 @@
 <template>
   <el-dialog :model-value="modelValue" title="检查资料并分派补录" width="1040px" :close-on-click-modal="false" @update:model-value="emit('update:modelValue', $event)">
-    <div v-loading="checking">
+    <div>
       <p>先核实已有资料；重新检查后，只分派仍需补录的模块。</p>
       <div class="source-actions">
-        <el-button :disabled="busy" @click="refresh">重新检查资料</el-button>
+        <el-button :disabled="busy || checking" @click="refresh">重新检查资料</el-button>
         <el-link href="/base/cms-cost/import" target="_blank" type="primary">CMS 资料导入</el-link>
         <el-link href="/base/cms-cost/effective-sources" target="_blank" type="primary">工资、辅料来源</el-link>
       </div>
       <el-alert v-if="error" :title="error" type="error" :closable="false" />
-      <el-table :data="previews" border row-key="id">
+      <el-table v-loading="checking" element-loading-text="正在核实产品缺口" :data="previews" border row-key="id">
         <el-table-column type="expand">
           <template #default="{ row }">
             <el-table :data="row.check?.modules || []" size="small" class="module-checks">
@@ -31,12 +31,12 @@
         </el-table-column>
         <el-table-column label="资料核实" width="155"><template #default="{ row }"><el-button link type="primary" @click="openCosting(row)">进入产品核算查看</el-button></template></el-table-column>
       </el-table>
-      <el-form v-if="dispatchRows.length" class="assignment-form" label-width="125px">
+      <el-form v-if="checking || dispatchRows.length" class="assignment-form" label-width="125px">
         <el-form-item label="默认补录人">
           <TechnicalDataPersonSelect v-model="assignee" :selected-person="defaultAssigneePerson" :disabled="busy" :clearable="false" aria-label="默认补录人" />
           <span class="hint">所选产品的待补模块默认交给此人。</span>
         </el-form-item>
-        <el-collapse>
+        <el-collapse v-if="requiredTypes.length && !checking">
           <el-collapse-item title="按模块指定不同人员（选填）" name="module-assignments">
             <el-form-item v-for="module in requiredTypes" :key="module.code" :label="module.label">
               <TechnicalDataPersonSelect v-model="overrides[module.code]" :disabled="busy" :aria-label="`${module.label}补录人`" />
@@ -46,7 +46,8 @@
       </el-form>
     </div>
     <template #footer>
-      <span class="hint">本次分派 {{ dispatchRows.length }} 个产品，每个产品只办理自身缺口。</span>
+      <span v-if="checking" class="hint" role="status">正在检查资料，可以先选补录人</span>
+      <span v-else class="hint">本次分派 {{ dispatchRows.length }} 个产品，每个产品只办理自身缺口。</span>
       <el-button :disabled="busy" @click="emit('update:modelValue', false)">取消</el-button>
       <el-button type="primary" :loading="busy" :disabled="checking || !!error || !assignee || !dispatchRows.length" @click="publish">确认分派</el-button>
     </template>
@@ -111,7 +112,7 @@ function openCosting(row) {
 }
 
 async function publish() {
-  if (busy.value || checking.value || !dispatchRows.value.length) return
+  if (busy.value || checking.value || error.value || !assignee.value || !dispatchRows.value.length) return
   busy.value = true
   try {
     const rows = dispatchRows.value

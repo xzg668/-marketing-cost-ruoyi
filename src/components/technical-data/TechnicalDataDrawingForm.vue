@@ -2,7 +2,7 @@
   <div v-loading="loading" class="drawing-form">
     <el-alert v-if="loadError" :title="loadError" type="warning" :closable="false"><el-button link type="primary" :disabled="loading || busy" @click="load(true)">重新读取图库明细</el-button></el-alert>
     <template v-if="state">
-      <template v-if="!compact || !state.acquired || state.sourceChanged">
+      <template v-if="!compact || !state.acquired || state.sourceChanged || canEdit">
       <div v-if="!compact" class="drawing-status" aria-label="图库处理状态">
         <el-tag :type="state.acquired ? 'success' : 'warning'">{{ state.acquired ? '明细已取得' : '明细待检查' }}</el-tag>
         <el-tag :type="state.materialsMatched ? 'success' : 'info'">{{ state.materialsMatched ? '物料已匹配' : '物料待处理' }}</el-tag>
@@ -32,10 +32,15 @@
           <el-table-column prop="quantityPerParent" label="母件用量" width="95" />
           <el-table-column label="图库重量" width="110"><template #default="{ row }">{{ row.sourceWeight == null ? '未提供' : `${row.sourceWeight} ${row.sourceWeightUnit || '单位未注明'}` }}</template></el-table-column>
           <el-table-column label="U9 料号" min-width="160"><template #default="{ row }">
-            <el-tag v-if="row.matchStatus?.startsWith('TECH_')" size="small" type="info">技术已选{{ supplyLabels[row.matchStatus.slice(5)] }}</el-tag>
+            <div v-if="row.recipeComponents?.length">
+              <div v-for="part in row.recipeComponents" :key="part.model">
+                {{ part.model }} · {{ part.materialNo || (part.candidates?.length ? '待选料号' : '按型号') }} · {{ drawingRecipePrice(recipePrices, part.priceKey || part.materialNo, part.unit) }}
+              </div>
+            </div>
+            <el-tag v-else-if="row.matchStatus?.startsWith('TECH_')" size="small" type="info">技术已选{{ supplyLabels[row.matchStatus.slice(5)] }}</el-tag>
             <span v-else-if="row.currentMaterialNo">{{ row.currentMaterialNo }}</span>
             <el-tag v-else :type="['DRAWING_READY','EXCLUDED'].includes(row.processingState) ? 'info' : 'warning'" size="small">
-              {{ materialStatus[row.processingState] || '待财务确认' }}
+              {{ hasMultipleDrawingMaterials(row) ? '存在多个料号' : materialStatus[row.processingState] || '待财务确认' }}
             </el-tag>
           </template></el-table-column>
           <el-table-column v-if="integrated" label="补录情况" min-width="155"><template #default="{ row }"><slot name="node-status" :row="row" /></template></el-table-column>
@@ -55,12 +60,13 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { fetchTechnicalDataDrawing, recheckTechnicalDataDrawing } from '../../api/technicalDataTasks'
+import { hasMultipleDrawingMaterials } from '../../utils/drawingPreparation'
 import { showErrorOnce } from '../../utils/errorHandler'
 
-import { supplyLabels } from '../../utils/technicalBomWorkbench'
+import { drawingRecipeChildIds, drawingRecipePrice, supplyLabels } from '../../utils/technicalBomWorkbench'
 
-const props = defineProps({ productId: { type: Number, required: true }, editable: Boolean, versionId: Number, oaNo: String, integrated: Boolean, compact: Boolean, holdSourceUpdates: Boolean, expandedNodeId: [String, Number], sourceRevision: String })
-const materialStatus = { SUPPLY_NEEDED: '可补供货方式', DRAWING_READY: '按子件核算', EXCLUDED: '无需匹配', WAIT_FINANCE: '待财务确认' }
+const props = defineProps({ productId: { type: Number, required: true }, editable: Boolean, versionId: Number, oaNo: String, integrated: Boolean, compact: Boolean, holdSourceUpdates: Boolean, expandedNodeId: [String, Number], sourceRevision: String, manufacturingNodes: Array, recipePrices: Array })
+const materialStatus = { RECIPE_NEEDED: '待确认组分用量', SUPPLY_NEEDED: '可补供货方式', DRAWING_READY: '按子件核算', EXCLUDED: '无需匹配', WAIT_FINANCE: '待财务确认' }
 const emit = defineEmits(['dirty', 'busy', 'saved', 'loaded'])
 const router = useRouter()
 const loading = ref(false)
@@ -75,7 +81,11 @@ const canEdit = computed(() => props.editable && state.value?.editable)
 const drawingOptions = computed(() => [...new Map((state.value?.drawingOptions || []).map(option => [option.drawingNo, option])).values()])
 const rows = computed(() => {
   const resolutions = new Map((state.value?.resolutions || []).map(row => [String(row.sourceNodeId), row]))
-  return (state.value?.drawing?.nodes || []).map(row => ({ ...row, currentMaterialNo: resolutions.get(String(row.sourceNodeId))?.materialNo || row.materialNo,
+  const recipes = new Map((props.manufacturingNodes || []).filter(row => row.recipeComponents?.length)
+    .map(row => [String(row.sourceNodeId), row.recipeComponents]))
+  const children = drawingRecipeChildIds(props.manufacturingNodes)
+  return (state.value?.drawing?.nodes || []).filter(row => !children.has(String(row.sourceNodeId))).map(row => ({ ...row,
+    recipeComponents: recipes.get(String(row.sourceNodeId)), currentMaterialNo: resolutions.get(String(row.sourceNodeId))?.materialNo || row.materialNo,
     matchStatus: resolutions.get(String(row.sourceNodeId))?.matchStatus, processingState: resolutions.get(String(row.sourceNodeId))?.processingState }))
 })
 const expandedKeys = computed(() => rows.value.filter(row => props.expandedNodeId != null && String(row.sourceNodeId) === String(props.expandedNodeId)).map(row => row.itemKey))

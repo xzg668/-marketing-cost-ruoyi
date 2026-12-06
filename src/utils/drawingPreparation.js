@@ -25,6 +25,7 @@ export function drawingIssueKind(code = '', message = '') {
   if (/LOAD_FAILED|QUERY_FAILED|READ_FAILED|SYSTEM_FAILED/.test(code)
       || /查询.*(?:失败|超时|异常|未取得明确结论)|读取.*(?:失败|超时)|连接.*(?:失败|超时)|返回空结果|续接失败，请按结果编号排查|系统未能从已有原始BOM生成本次计价BOM/.test(message)) return 'SYSTEM'
   if (code === 'SUPPLY_NEEDED') return 'DRAWING_SUPPLY'
+  if (code === 'RECIPE_NEEDED') return 'RECIPE'
   if (code === 'WAIT_FINANCE') return 'MATERIAL_MATCH'
   if (/物料形态.*(?:未|待)|(?:未|待|先).*(?:确认|确定|选择).*形态|形态未确定/.test(message)) return 'MATERIAL_SHAPE'
   if (/MISSING_RAW|MANUFACTURING|MANUFACTURE_DETAIL/.test(code)
@@ -51,6 +52,11 @@ const titles = {
   SYSTEM: '资料读取或处理异常', MANUFACTURING: '待补图库制造件明细', CHILD_RELATION: '待补子件关系',
   MATERIAL_MATCH: '待确认物料料号', DRAWING_DETAIL: '图纸明细待修正', BOM_DATA: '待完善BOM资料',
   MATERIAL_SHAPE: '待确认物料形态', DRAWING_SUPPLY: '待选择供货方式',
+  RECIPE: '待确认配方组分和用量', QUANTITY: '待核对计价用量',
+}
+
+export function hasMultipleDrawingMaterials(row) {
+  return row?.matchStatus === 'AMBIGUOUS' && ['SUPPLY_NEEDED', 'WAIT_FINANCE'].includes(row.processingState)
 }
 
 function currentResolution(drawing, resolution) {
@@ -59,11 +65,42 @@ function currentResolution(drawing, resolution) {
     && resolution?.accountingMonth === drawing.accountingMonth
 }
 
+// 来源行均已判定时，办理人只需处理具体用量缺项或原有提交。
+function restoredRelations(drawing, resolution) {
+  if (!currentResolution(drawing, resolution) || !resolution.complete) return false
+  const rows = (resolution.items || []).filter(row => row.processingState !== 'EXCLUDED')
+  return rows.length > 0 && rows.every(row => !row.requiresAction
+    && ['PURCHASE', 'DRAWING_READY', 'U9_READY', 'TECH_READY'].includes(row.processingState)
+    && (row.pricingUsage?.issue || Number(row.pricingUsage?.quantity) > 0 && row.pricingUsage?.unit))
+}
+
 function supplyPhase(drawing, resolution) {
   if (!currentResolution(drawing, resolution) || !resolution.items?.some(row => row.matchStatus?.startsWith('TECH_'))) return null
+  if (resolution.supplyStatus === 'EDITING' && restoredRelations(drawing, resolution)) return 'WAIT_SUBMISSION'
   if (resolution.supplyStatus === 'WAIT_APPROVAL') return 'WAIT_APPROVAL'
   return resolution.supplyStatus === 'ACCEPTED' && resolution.complete && resolution.bomComposed ? 'ACCEPTED' : null
 }
+
+function isMissingMonthlySnapshot(issue) {
+  return issue.issueCode === 'MONTHLY_BOM_NOT_READY'
+    && issue.message === '系统未能从已有原始BOM生成本次计价BOM，请联系管理员检查数据'
+}
+
+function isPendingMaterialSelection(issue) {
+  return issue.issueCode === 'BOM_MISSING' && /^图纸明细已接收，仍有\s*\d+\s*个物料需要选择 U9 料号/.test(issue.message)
+}
+
+function needsCalculation(drawing, resolution, effectiveBom) {
+  if (!currentResolution(drawing, resolution) || !resolution.complete || resolution.supplyStatus
+      || effectiveBom.state !== 'BLOCKED' || effectiveBom.nodes?.length
+      || !effectiveBom.blockIssues?.some(issue => isMissingMonthlySnapshot(issue) || isPendingMaterialSelection(issue))) return false
+  const rows = resolution.items || []
+  return rows.some(row => row.processingState !== 'EXCLUDED')
+    && rows.every(row => !row.requiresAction && !row.matchStatus?.startsWith('TECH_')
+      && ['PURCHASE', 'U9_READY', 'DRAWING_READY', 'EXCLUDED'].includes(row.processingState))
+}
+
+const pendingRowStates = ['MISSING_RAW', 'ERROR', 'WAIT_FINANCE', 'SUPPLY_NEEDED', 'RECIPE_NEEDED']
 
 export function drawingPreparationIssues({ drawing, effectiveBom = {}, resolution, supplement,
   readError = '', historyView = false } = {}) {
@@ -76,24 +113,25 @@ export function drawingPreparationIssues({ drawing, effectiveBom = {}, resolutio
     if (seen.has(key)) return
     seen.add(key)
     result.push({ ...issue, kind, title: titles[kind], type: kind === 'SYSTEM' ? 'error' : 'warning',
-      action: kind === 'MATERIAL_MATCH' || kind === 'DRAWING_DETAIL' ? 'RESOLVE' : kind === 'SYSTEM' ? 'RETRY'
+      action: ['MATERIAL_MATCH', 'DRAWING_DETAIL', 'QUANTITY'].includes(kind) ? 'RESOLVE' : kind === 'SYSTEM' ? 'RETRY'
         : kind === 'MATERIAL_SHAPE' ? 'SHAPE' : 'TECHNICAL' })
   }
   if (readError) add({ code: 'READ_FAILED', message: readError, kind: 'SYSTEM' })
   const phase = supplyPhase(drawing, resolution)
+  const calculate = needsCalculation(drawing, resolution, effectiveBom)
+  const restored = restoredRelations(drawing, resolution)
   const currentDetailedGaps = currentResolution(drawing, resolution)
-    && resolution?.items?.some(row => row.requiresAction || ['MISSING_RAW', 'ERROR', 'WAIT_FINANCE', 'SUPPLY_NEEDED'].includes(row.processingState))
+    && resolution?.items?.some(row => row.pricingUsage?.issue || row.requiresAction || pendingRowStates.includes(row.processingState))
   for (const issue of effectiveBom.blockIssues || []) {
     if (!readError && resolvedDrawingMismatch(drawing?.current)
         && issue.message === drawing.current.errorMessage) continue
     // 本次待消费或同版明细已给出具体缺项时，通用“未生成”不再充当异常原因。
-    if (!readError && (phase || currentDetailedGaps || resolvedDrawingMismatch(drawing?.current) && !hasCurrentDrawingSource(drawing))
+    if (!readError && (phase || currentDetailedGaps || calculate
+        || resolvedDrawingMismatch(drawing?.current) && !hasCurrentDrawingSource(drawing))
         && effectiveBom.state === 'BLOCKED' && !effectiveBom.nodes?.length
-        && issue.issueCode === 'MONTHLY_BOM_NOT_READY'
-        && issue.message === '系统未能从已有原始BOM生成本次计价BOM，请联系管理员检查数据') continue
-    if (phase && !readError && effectiveBom.state === 'BLOCKED' && !effectiveBom.nodes?.length
-        && issue.issueCode === 'BOM_MISSING' && resolution.complete
-        && /^图纸明细已接收，仍有\s*\d+\s*个物料需要选择 U9 料号/.test(issue.message)) continue
+        && isMissingMonthlySnapshot(issue)) continue
+    if (!readError && (phase || calculate || currentDetailedGaps) && effectiveBom.state === 'BLOCKED' && !effectiveBom.nodes?.length
+        && resolution.complete && isPendingMaterialSelection(issue)) continue
     add({ ...issue, code: issue.issueCode || '', kind: effectiveBom.state === 'ERROR' ? 'SYSTEM' : undefined })
   }
   const rows = resolution?.items || []
@@ -109,16 +147,19 @@ export function drawingPreparationIssues({ drawing, effectiveBom = {}, resolutio
   for (const row of rows) {
     if (row.processingState === 'EXCLUDED' || phase === 'WAIT_APPROVAL'
         && row.processingState === 'MISSING_RAW' && !row.requiresAction && (resolution.complete || row.matchStatus?.startsWith('TECH_'))) continue
-    if (row.requiresAction && row.processingState !== 'SUPPLY_NEEDED') add({ code: 'MAPPING_PENDING', kind: 'MATERIAL_MATCH',
-      message: row.processingMessage || '未唯一匹配到料品档案，请确认对应料号',
+    if (row.pricingUsage?.issue && currentResolution(drawing, resolution)) add({
+      kind: 'QUANTITY', message: row.pricingUsage.issue, materialCode: row.resolvedMaterialCode || row.drawingCode,
+      materialName: row.sourceName, sourcePath: sourcePath(row) })
+    if (hasMultipleDrawingMaterials(row) || row.requiresAction && row.processingState !== 'SUPPLY_NEEDED') add({ code: 'MAPPING_PENDING', kind: 'MATERIAL_MATCH',
+      message: hasMultipleDrawingMaterials(row) ? '存在多个料号，请确认本行采用的 U9 料号' : row.processingMessage || '未唯一匹配到料品档案，请确认对应料号',
       materialCode: row.resolvedMaterialCode || row.drawingCode, materialName: row.sourceName, sourcePath: sourcePath(row) })
-    else if (['MISSING_RAW', 'ERROR', 'WAIT_FINANCE', 'SUPPLY_NEEDED'].includes(row.processingState)) add({
+    else if (pendingRowStates.includes(row.processingState)) add({
       code: row.processingState, message: row.processingMessage || '此节点资料尚未完善',
       materialCode: row.resolvedMaterialCode || row.drawingCode, materialName: row.sourceName, sourcePath: sourcePath(row) })
   }
   for (const module of supplement?.pendingModules || []) {
     const code = typeof module === 'string' ? module : module.moduleType
-    if (phase && ['MANUFACTURING', 'DRAWING_BOM'].includes(code)) continue
+    if ((phase || restored) && ['MANUFACTURING', 'DRAWING_BOM'].includes(code)) continue
     if (code === 'MANUFACTURING' && !result.some(issue => ['MANUFACTURING', 'DRAWING_SUPPLY'].includes(issue.kind)))
       add({ code, message: '本产品制造件原材料、毛重、净长等明细尚未完成提交或生效，请核对技术补录资料。' })
     if (code === 'DRAWING_BOM' && !result.some(issue => issue.kind === 'DRAWING_DETAIL'))
@@ -138,10 +179,12 @@ export function drawingPreparationView({ drawing, effectiveBom = {}, resolution,
   const published = !historyView && currentDrawingPublished(drawing)
   const supply = !historyView && !issues.length && effectiveBom.state !== 'ERROR' && !effectiveBom.nodes?.length
     ? supplyPhase(drawing, resolution) : null
-  const phase = published && supply === 'ACCEPTED' ? null : supply
-  const phaseLabel = phase === 'WAIT_APPROVAL' ? '待领导审批' : phase === 'ACCEPTED' ? '已确认，待生成计价 BOM' : ''
-  const phaseMessage = phase === 'WAIT_APPROVAL' ? '技术补录已提交，待领导审批。' : phase === 'ACCEPTED'
-    ? '图库 BOM 已组好，补录资料已确认，待生成本次计价 BOM。' : ''
+  const recalculate = !historyView && !issues.length && needsCalculation(drawing, resolution, effectiveBom)
+  const phase = recalculate ? 'RECALCULATE' : published && supply === 'ACCEPTED' ? null : supply
+  const phaseLabel = recalculate ? '料号已确认，待核算' : phase === 'WAIT_SUBMISSION' ? '图库用量已齐，待提交供货选择' : phase === 'WAIT_APPROVAL' ? '待领导审批' : phase === 'ACCEPTED' ? '已确认，待生成计价 BOM' : ''
+  const phaseMessage = phase === 'WAIT_SUBMISSION' ? '已按还原料号取得用量。请在原技术任务核实并提交已选的供货方式，无需重新填写 BOM。'
+    : phase === 'WAIT_APPROVAL' ? '技术补录已提交，待领导审批。' : phase === 'ACCEPTED'
+    ? '图库 BOM 已组好，补录资料已确认，待生成本次计价 BOM。' : recalculate ? '请核算本产品，系统会按已确认的料号检查剩余缺项。' : ''
   return { received, pendingImport, issues, phase, phaseLabel, published,
     applies: !historyView && !bomReady && (received || hasCurrentDrawingSource(drawing))
       && (!published || Boolean(phase) || issues.length > 0 || effectiveBom.state === 'ERROR'),

@@ -19,6 +19,11 @@ export function sheetHeaderRows(sheet) {
   return values.map((row, index) => ({ height: [48, 64, 57, 60][index], cells: row.flatMap((value, column) => column === 2 ? [] : [{ column: column >= 5 ? column + 1 : column, colspan: [1, 4].includes(column) ? 2 : 1, value: value ?? '', label: [0, 3, 5, 7, 9, 11, 13].includes(column) }]) }))
 }
 
+export const productFeeNames = Object.freeze({
+  OTHER_EXP_TECH_MOULD: '模具费', OTHER_EXP_TECH_CERTIFICATION: '认证费',
+  OTHER_EXP_TECH_DEPRECIATION: '折旧费', OTHER_EXP_TECH_TOOLING: '工装夹具费',
+})
+
 export function sheetRowCells(row, group, index) {
   const part = ['PART', 'HOUSEHOLD', 'EXPLANATION'].includes(row.kind) ||
     (['OTHER_EXP_PACKAGE', 'BOM_BUCKET_PACKAGE'].includes(row.code) && row.displayCode != null)
@@ -32,6 +37,9 @@ export function sheetRowCells(row, group, index) {
     cells[grouped || row.kind === 'SUBTOTAL' ? 2 : 1].value = row.name || ''
     cells[grouped || row.kind === 'SUBTOTAL' ? 2 : 1].key = 'name'
     for (let c = 3; c <= 10; c++) cells[c].value = row[jjbColumns[c][0]] ?? ''
+  }
+  if (group.code === 'PRODUCT_FEES' && row.kind === 'FEE' && Object.hasOwn(productFeeNames, row.code)) {
+    cells[7].productFeeCode = row.code
   }
   if (grouped) {
     if (index === 0) Object.assign(cells[0], { value: group.label, rowspan: group.rows.length, label: true })

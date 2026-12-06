@@ -3,7 +3,7 @@
     <el-card>
       <template #header><div class="heading"><div><h2>询价</h2><p>支持固定、联动和区间询价；料号与供方可留空，按型号／规格匹配。</p></div>
         <WorkbookActions kind="inquiry" :fetch-page="mode === 'current' && allowed('list') ? fetchInquiryExportRows : undefined" :query="{ priceMonth, search: keyword || undefined, model: model || undefined, view: mode }" size-key="size" :export-page-size="100" import-permission="price:inquiry:import" />
-        <el-button v-if="allowed('import')" type="primary" :disabled="!priceMonth" @click="openImport">导入询价</el-button></div></template>
+        <el-button v-if="canImportFile" type="primary" :disabled="!priceMonth" @click="openImport">导入询价</el-button></div></template>
       <el-form inline @submit.prevent="search">
         <el-form-item label="价格月份"><el-date-picker v-model="priceMonth" type="month" value-format="YYYY-MM" format="YYYY-MM" :clearable="false" :disabled="session.state.busy" aria-label="价格月份" /></el-form-item>
         <el-form-item label="物料"><el-input v-model="keyword" placeholder="料号、名称或规格型号" clearable @keyup.enter="search" /></el-form-item>
@@ -53,7 +53,7 @@
         </el-table>
         <p class="hint">原表价格用于核对；联动价和区间价的实际取价以导入后的当月刷新结果为准。预览最多显示100条，确认后保存全部记录。</p>
       </template>
-      <template #footer><el-button :disabled="session.state.busy" @click="importOpen = false">取消</el-button><el-button type="primary" :loading="session.state.busy" :disabled="!session.state.preview || !allowed('import')" @click="session.publish">确认导入</el-button></template>
+      <template #footer><el-button :disabled="session.state.busy" @click="importOpen = false">取消</el-button><el-button type="primary" :loading="session.state.busy" :disabled="!session.state.preview || !canImportFile" @click="session.publish">确认导入</el-button></template>
     </el-dialog>
     <el-dialog v-model="calculationOpen" title="询价取价依据" width="850px" destroy-on-close>
       <template v-if="calculation">
@@ -86,15 +86,20 @@
 import '../styles/priceSources.css'
 import WorkbookActions from '../components/WorkbookActions.vue'
 import PriceRowVoidButton from '../components/PriceRowVoidButton.vue'
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '../store/modules/user'
 import { fetchInquiryPrices, fetchInquiryExportRows, fetchInquiryHistory, fetchInquiryBatch, downloadInquiryOriginal, inquiryImportApi, voidInquiryImport } from '../api/inquiryPrices'
 import { createInquiryImport } from './inquiryPriceImport'
 const user = useUserStore()
 const allowed = permission => user.permissions.includes('*:*:*') || user.permissions.includes(`price:inquiry:${permission}`)
+const canImportFile = computed(() => allowed('import') || allowed('upload'))
+const route = useRoute()
+const gapMonth = typeof route.query.gapMonth === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(route.query.gapMonth)
+  ? route.query.gapMonth : ''
 const today = new Date()
-const priceMonth = ref(`${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`), keyword = ref(''), mode = ref('current'), page = ref(1)
+const priceMonth = ref(gapMonth || `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`), keyword = ref(''), mode = ref('current'), page = ref(1)
 const model = ref('')
 const rows = ref([]), total = ref(0), error = ref(''), loading = ref(false)
 const importOpen = ref(false), fileKey = ref(0), detailOpen = ref(false), detailId = ref(null), details = ref([]), detailError = ref(''), detailLoading = ref(false)
@@ -115,6 +120,7 @@ watch([scope, () => user.permissions.join(',')], () => {
   if (!allowed('query')) mode.value = 'current'
   load()
 }, { immediate: true })
+onMounted(() => { if (gapMonth && canImportFile.value) openImport() })
 onBeforeUnmount(() => { alive = false; listSequence++; detailSequence++; session.reset() })
 async function load() {
   const ticket = ++listSequence, owner = scope.value

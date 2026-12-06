@@ -1,5 +1,6 @@
 <template>
   <el-form label-position="top" class="profile-form" :disabled="!editable || busy" @submit.prevent>
+    <template v-if="!feesOnly">
     <h3>产品信息</h3>
     <div class="profile-fields">
     <el-form-item label="产品型号"><el-input :model-value="product.sourceModel || ''" disabled placeholder="来源未提供" /></el-form-item>
@@ -17,6 +18,7 @@
     <el-alert v-if="plate?.sourceChanged" title="板片材质来源已变化，请核对当前判定后重新保存。" type="warning" :closable="false" show-icon>
       <p>上次保存：{{ plate.saved?.material || '不适用' }}。当前{{ plate.mode === 'HIDDEN' ? '无需填写此项' : plate.mode === 'CONFIG_LOCKED' ? '按对照表自动带出' : '需选择板片材质' }}。</p>
     </el-alert>
+    </template>
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
     <div v-if="needsRefresh && editable" class="material-refresh">
       <span>其他未保存内容已保留。</span>
@@ -24,22 +26,33 @@
     </div>
     <h3>费用信息</h3>
     <p class="fee-note">四项费用均可选填，按元/件直接计入本产品成本。未填写请留空；明确无费用可填 0 或 /。</p>
-    <table class="fee-table"><thead><tr><th>费用项目</th><th>单件费用（元/件） / 无费用</th></tr></thead><tbody>
-      <tr v-for="fee in fees" :key="fee.field"><td>{{ fee.label }}</td><td><el-input v-model="draft[fee.field]" :aria-label="fee.label" maxlength="24" placeholder="单件金额或 /" /></td></tr>
+    <table ref="feeTable" class="fee-table"><thead><tr><th>费用项目</th><th>单件费用（元/件） / 无费用</th></tr></thead><tbody>
+      <tr v-for="fee in visibleFees" :key="fee.field" :data-fee-code="fee.code"><td>{{ fee.label }}</td><td><el-input v-model="draft[fee.field]" :aria-label="fee.label" maxlength="24" placeholder="单件金额或 /" /></td></tr>
     </tbody></table>
+    <el-button v-if="visibleFees.length < fees.length" type="primary" link @click="showAllFees = true">填写其他费用</el-button>
   </el-form>
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { saveTechnicalDataProfile, fetchTechnicalDataTask } from '../../api/technicalDataTasks'
-import { PRODUCT_PROPERTY_OPTIONS, validateTechnicalDataProfile } from '../../utils/technicalDataWorkbench'
+import { PRODUCT_PROPERTY_OPTIONS, validateTechnicalDataProfile, isJjbFeeProfile } from '../../utils/technicalDataWorkbench'
 import { PLATE_MATERIAL_OPTIONS, profileDraft, technicalProfilePayload, validatePlateMaterial, refreshProfilePlateMaterial } from '../../utils/technicalDataPlateMaterial'
 import { showErrorOnce } from '../../utils/errorHandler'
 
-const props = defineProps({ product: { type: Object, required: true }, taskId: [String, Number], editable: Boolean })
-const fees = [{ field: 'unitMouldFee', label: '模具费' }, { field: 'unitCertificationFee', label: '认证费' }, { field: 'unitDepreciationFee', label: '折旧费' }, { field: 'unitToolingFee', label: '工装夹具费' }]
+const props = defineProps({ product: { type: Object, required: true }, taskId: [String, Number], editable: Boolean, focusFeeCode: String })
+const fees = [{ code: 'OTHER_EXP_TECH_MOULD', field: 'unitMouldFee', label: '模具费' }, { code: 'OTHER_EXP_TECH_CERTIFICATION', field: 'unitCertificationFee', label: '认证费' }, { code: 'OTHER_EXP_TECH_DEPRECIATION', field: 'unitDepreciationFee', label: '折旧费' }, { code: 'OTHER_EXP_TECH_TOOLING', field: 'unitToolingFee', label: '工装夹具费' }]
+const feesOnly = computed(() => isJjbFeeProfile(props.product))
+const showAllFees = ref(false)
+const visibleFees = computed(() => feesOnly.value && props.focusFeeCode && !showAllFees.value
+  ? fees.filter(fee => fee.code === props.focusFeeCode) : fees)
+const feeTable = ref(null)
+watch([feeTable, () => props.focusFeeCode, () => props.editable], async ([table, code, editable]) => {
+  if (!table || !editable || !fees.some(fee => fee.code === code)) return
+  await nextTick()
+  if (code === props.focusFeeCode && table === feeTable.value) table.querySelector(`[data-fee-code="${code}"] input`)?.focus()
+}, { flush: 'post' })
 const emit = defineEmits(['saved', 'dirty', 'busy'])
 const draft = ref({})
 const original = ref('{}')
@@ -73,7 +86,7 @@ async function refreshMaterial() {
 }
 async function save(next) {
   if (!props.editable || busy.value || needsRefresh.value) return
-  const message = validateTechnicalDataProfile(draft.value) || validatePlateMaterial(plate.value)
+  const message = validateTechnicalDataProfile(draft.value, props.product) || (!feesOnly.value && validatePlateMaterial(plate.value))
   if (message) return ElMessage.warning(message)
   saving.value = true; error.value = ''
   try {
@@ -84,7 +97,7 @@ async function save(next) {
     emit('saved', { next })
   } catch (failure) {
     error.value = failure.message
-    needsRefresh.value = Number(failure.resultCode) === 409
+    needsRefresh.value = !feesOnly.value && Number(failure.resultCode) === 409
     showErrorOnce(failure, '产品资料未保存，请核对提示后重试')
   }
   finally { saving.value = false }

@@ -43,6 +43,24 @@ test('foreground source checks use 30 seconds, stop in background and never over
   resolve(); await Promise.resolve(); poll.stop(); await poll.check(); assert.equal(count, 3); assert(stopped); assert.equal(listener, null)
 })
 
+test('slow timer reads finish without queuing another 30-second poll', async () => {
+  let tick, finish, reads = 0
+  const poll = startTechnicalSourceRefresh(() => {
+    reads++
+    return new Promise(resolve => { finish = resolve })
+  }, () => true, { document: { hidden: false, addEventListener() {}, removeEventListener() {} },
+    setInterval: callback => { tick = callback }, clearInterval() {} })
+  const first = poll.check()
+  tick(); tick()
+  finish()
+  await Promise.resolve()
+  assert.equal(reads, 1)
+  await first
+  tick()
+  assert.equal(reads, 2)
+  finish(); poll.stop()
+})
+
 import { readFileSync } from 'node:fs'
 import { parse, babelParse } from '@vue/compiler-sfc'
 function editorFunction(name) {
@@ -147,4 +165,24 @@ test('a form focus event during the initial source read shares the in-flight pre
   await Promise.all([opening, focusing])
   assert.equal(count, 1)
   assert.equal(h.deps.currentCheck.value.sourceRevision, 'OPEN')
+})
+
+test('switching a clean module shares the same full product check, but a new saved version reads again', async () => {
+  let finish, count = 0
+  const h = editorHarness(() => { count++; return new Promise(resolve => { finish = resolve }) })
+  h.deps.dirty.value = false
+  const opening = h.refresh()
+  h.deps.activeModule.value = 'SALARY'
+  await h.refresh(false)
+  assert.equal(count, 1)
+  finish({ sourceRevision: 'A', technicalReadiness: 'INCOMPLETE' })
+  await opening
+  await h.refresh(false)
+  assert.equal(count, 1)
+  h.deps.product.value.rowVersion = 4
+  const updated = h.refresh(false)
+  assert.equal(count, 2)
+  finish({ sourceRevision: 'B', technicalReadiness: 'READY' })
+  await updated
+  assert.equal(h.deps.currentCheck.value.sourceRevision, 'B')
 })

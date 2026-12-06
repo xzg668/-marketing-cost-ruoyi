@@ -471,6 +471,7 @@ import { useQuoteFinalSubmission } from '../composables/useQuoteFinalSubmission'
 import { useQuoteCostingPreparation } from '../composables/useQuoteCostingPreparation'
 import { useQuoteBatchCosting } from '../composables/useQuoteBatchCosting'
 import { withQuoteItemWorkflow, hasQuoteItemCostingGap, quoteItemCostStatus, quoteItemCostAmount, quoteCurrentCostSummary } from '../utils/quoteItemWorkflow'
+import { rememberQuoteGap } from '../utils/quoteCostingGapEntry'
 import { workflowStatusTagType } from '../utils/workflowStatus'
 import {
   QUOTE_SCENARIO_OPTIONS,
@@ -889,10 +890,11 @@ function costResultStatusLabel(status) {
   return ({ HISTORY: '历史有效', SUCCESS: '核算成功', CONFIRMED: '已审批发布' })[String(status || '').toUpperCase()] || status || '-'
 }
 
-function openCostingWorkbench(row, query = {}) {
+function openCostingWorkbench(row, query = {}, state) {
   router.push({
     path: `/ingest/quote-requests/${encodeURIComponent(oaNo.value)}/items/${encodeURIComponent(row.id)}/costing`,
     query: { ...query, returnItemId: row.id },
+    state,
   })
 }
 async function startCosting(row) {
@@ -961,7 +963,7 @@ function openCostingGap(row) {
       row?.costingWorkspace?.lastErrorCode,
     ),
     guide: 'costing-input-gap',
-  })
+  }, rememberQuoteGap(oaNo.value, row, user))
 }
 function costingStepTab(step, errorCode = '') {
   const normalized = String(step || '').toUpperCase()

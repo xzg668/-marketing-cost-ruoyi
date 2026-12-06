@@ -14,7 +14,8 @@
           <el-descriptions-item label="不含税成本1（元/只）">{{ sheet.totals.totalCost }}</el-descriptions-item>
           <el-descriptions-item label="不含税成本2（元/只）">{{ sheet.totals.finalQuoteAmount }}</el-descriptions-item>
         </el-descriptions>
-        <JjbSheet :sheet="sheet" @trace="openTrace" />
+        <JjbSheet :sheet="sheet" :can-supplement-fees="active && sheet.identity.oaNo === oaNo
+          && String(sheet.identity.oaFormItemId) === selectedId && String(sheet.identity.versionId) === String(currentVersion(current))" @trace="openTrace" />
       </template>
       <p v-else-if="!loading && !error" class="result-empty-message" role="status">{{ current?.workflow?.currentStatusLabel
         ? `当前产品${current.workflow.currentStatusLabel}，核算成功后在此显示结果` : '核算成功后在此显示结果' }}</p>

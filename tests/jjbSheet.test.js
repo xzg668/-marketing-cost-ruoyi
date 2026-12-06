@@ -99,3 +99,17 @@ test('结算Cu重仅备注在净重栏，零值可见，原净重与金额保持
   }
   assert.equal(sheetRowCells({ kind: 'PART', netWeight: '12' }, { code: 'ORDINARY_PARTS' }, 0)[8].value, '12')
 })
+
+test('四项新品费用仅在毛重单元格提供该项补录入口，保留历史部品价格', () => {
+  const group = { code: 'PRODUCT_FEES', rows: Array(5) }
+  for (const suffix of ['MOULD', 'CERTIFICATION', 'DEPRECIATION', 'TOOLING']) {
+    const code = 'OTHER_EXP_TECH_' + suffix
+    const row = { kind: 'FEE', code, amount: '0.120000' }
+    const cells = sheetRowCells(row, group, 0)
+    assert.deepEqual(cells.filter(cell => cell.productFeeCode).map(cell => [cell.key, cell.productFeeCode]), [['grossWeight', code]])
+    assert.equal(cells[6].value, '0.120000')
+    for (const [kind, section, otherCode] of [['SUBTOTAL', 'PRODUCT_FEES', code], ['FEE', 'THREE_EXPENSES', code], ['FEE', 'PRODUCT_FEES', 'OTHER']]) {
+      assert.ok(sheetRowCells({ ...row, kind, code: otherCode }, { ...group, code: section }, 0).every(cell => !cell.productFeeCode))
+    }
+  }
+})

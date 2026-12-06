@@ -8,7 +8,7 @@
 
     <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" />
     <div v-loading="loading">
-      <JjbSheet v-if="sheet" :sheet="sheet" @trace="openSheetTrace" />
+      <JjbSheet v-if="sheet" :sheet="sheet" :can-supplement-fees="sheet.identity.oaNo === route.params.oaNo && String(sheet.identity.oaFormItemId) === String(route.params.itemId)" @trace="openSheetTrace" />
     </div>
 
     <CostRunTraceDrawer

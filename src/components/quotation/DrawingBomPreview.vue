@@ -26,6 +26,8 @@
               <span v-if="(data.quantityUnit || data.nodeOrigin !== 'DRAWING') && data.resolvedMaterialSpec" class="node-drawing-no">{{ data.resolvedMaterialSpec }}</span>
               <span v-if="!data.isProductRoot && data.quantity != null" class="node-qty"
                 :title="quantityLabel(data)">× {{ data.quantity }} {{ data.nodeOrigin !== 'DRAWING' ? data.resolvedUnit : (data.quantityUnit || '') }}<template v-if="data.nodeOrigin !== 'DRAWING' && data.parentBaseQty != null && Number(data.parentBaseQty) !== 1"> / 母件底数 {{ data.parentBaseQty }}</template></span>
+              <span v-if="data.nodeOrigin === 'DRAWING' && !data.quantityUnit && data.pricingUsage?.quantity != null"
+                class="node-qty">计价用量 {{ data.pricingUsage.quantity }} {{ data.pricingUsage.unit }}</span>
               <el-tag v-if="data.nodeOrigin === 'U9'" type="info" size="small">U9 子 BOM</el-tag>
               <el-tag v-if="data.nodeOrigin === 'TECH_RAW'" type="success" size="small">补录原料</el-tag>
               <el-tag v-if="data.quantityUnit" class="finance-correction-tag" type="warning" size="small">财务修正</el-tag>
@@ -34,7 +36,8 @@
                 :title="isTechnicalSupply(data) ? '技术补录供货方式' : `料品档案属性：${data.resolvedMaterialNature}`">
                 {{ materialNatureInfo(data.resolvedMaterialNature).label }}{{ isTechnicalSupply(data) ? ' · ' + drawingSupplyStatus(state) : '' }}
               </el-tag>
-              <el-tag v-if="data.processingState === 'SUPPLY_NEEDED'" class="pending-material-tag" type="warning" size="small">待选供货方式</el-tag>
+              <el-tag v-if="hasMultipleDrawingMaterials(data)" class="pending-material-tag" type="warning" size="small">存在多个料号</el-tag>
+              <el-tag v-else-if="data.processingState === 'SUPPLY_NEEDED'" class="pending-material-tag" type="warning" size="small">待选供货方式</el-tag>
               <el-tag v-else-if="data.requiresAction" class="pending-material-tag" type="warning" size="small">待财务确认料号</el-tag>
               <el-tag v-else-if="['MISSING_RAW', 'ERROR', 'WAIT_FINANCE'].includes(data.processingState) && !(data.processingState === 'MISSING_RAW' && (isTechnicalSupply(data) || state.complete) && state.supplyStatus === 'WAIT_APPROVAL')"
                 :type="drawingIssueKind(data.processingState, data.processingMessage) === 'SYSTEM' ? 'danger' : 'warning'"
@@ -76,7 +79,7 @@
           <el-descriptions-item label="已匹配料号" v-else>{{ selectedNode.resolvedMaterialCode || '—' }}</el-descriptions-item>
           <el-descriptions-item label="已匹配物料" v-if="!isTechnicalSupply(selectedNode)">{{ selectedNode.resolvedMaterialName || '—' }}</el-descriptions-item>
           <el-descriptions-item :label="isTechnicalSupply(selectedNode) ? '技术补录供货方式' : '料品档案属性'">{{ materialNatureInfo(selectedNode.resolvedMaterialNature).label }}</el-descriptions-item>
-          <el-descriptions-item label="当前处理情况">{{ selectedNode.processingMessage || (selectedNode.requiresAction ? '待确认料号' : '—') }}</el-descriptions-item>
+          <el-descriptions-item label="当前处理情况">{{ hasMultipleDrawingMaterials(selectedNode) ? '存在多个料号，请确认本行采用的 U9 料号' : selectedNode.processingMessage || (selectedNode.requiresAction ? '待确认料号' : '—') }}</el-descriptions-item>
         </template>
       </el-descriptions>
       <el-button v-if="selectedNode?.canModify" v-hasPermi="['ingest:quote:cost-run:execute']"
@@ -92,7 +95,7 @@ import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { fetchElectronicDrawingMaterialResolution } from '../../api/quoteRequests'
 import { buildDrawingSourceTree, isTechnicalSupply, drawingSupplyStatus } from '../../utils/electronicDrawingMaterialResolution'
-import { drawingIssueKind } from '../../utils/drawingPreparation'
+import { drawingIssueKind, hasMultipleDrawingMaterials } from '../../utils/drawingPreparation'
 const props = defineProps({ oaNo: String, itemId: [String, Number], product: Object, month: String, revision: String,
   supplementEnabled: Boolean, resolutionState: Object, resolutionLoading: Boolean, resolutionError: String })
 const router = useRouter()

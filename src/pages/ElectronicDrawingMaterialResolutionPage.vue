@@ -48,7 +48,7 @@
             <em v-if="selectionDraft[item.sourceNodeId]">
               已选 {{ selectionDraft[item.sourceNodeId].materialCode }}
             </em>
-            <em v-else>{{ isCorrecting ? '填写修正后的材料、用量和单位' : '待选择' }}</em>
+            <em v-else>{{ isCorrecting ? '填写修正后的材料、用量和单位' : hasMultipleDrawingMaterials(item) ? '存在多个料号' : '待选择' }}</em>
           </span>
           <span class="item-state">{{ selectionDraft[item.sourceNodeId] ? '✓' : '›' }}</span>
         </button>
@@ -71,14 +71,14 @@
         </div>
 
         <el-button v-if="activeItem.processingState === 'SUPPLY_NEEDED' && canOpenSupplement" type="primary" plain
-          @click="supplement(activeItem)">无对应 U9 料号，去 BOM 补录</el-button>
+          @click="supplement(activeItem)">{{ hasMultipleDrawingMaterials(activeItem) ? '存在多个料号，也可进入 BOM 补录' : '无对应 U9 料号，去 BOM 补录' }}</el-button>
         <div v-if="activeItem.canModify && !isCorrecting" class="correction-entry">
           <el-button @click="editMaterial(activeItem)">修正料号、用量或拆分材料</el-button>
         </div>
 
         <div v-if="isCorrecting" class="correction-card">
           <h3>修正后采用的材料</h3>
-          <p>以下材料与原节点保持同级。分别填写相对父项的用量，单位由料品档案带出。</p>
+          <p>用量按每个父项填写，单位取自所选料品档案。原节点选为自制件时自动带入图库用量，新增并列材料请分别填写。</p>
           <el-table :data="correctionLines" border>
             <el-table-column label="料号 / 名称 / 属性" min-width="235">
               <template #default="{ row }">
@@ -88,7 +88,8 @@
               </template>
             </el-table-column>
             <el-table-column label="用量" width="170"><template #default="{ row, $index }">
-              <el-input-number v-model="row.quantity" :min="0" :precision="8" :controls="false"
+              <el-input-number :model-value="correctionLineQuantity(row, activeItem)" @update:model-value="setCorrectionQuantity(row, $event)"
+                :min="0" :precision="8" :controls="false"
                 :aria-label="`第${$index + 1}条材料用量`" placeholder="填写用量" />
             </template></el-table-column>
             <el-table-column prop="unit" label="单位" width="70" />
@@ -226,6 +227,7 @@
 </template>
 
 <script setup>
+import { hasMultipleDrawingMaterials } from '../utils/drawingPreparation'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -239,6 +241,7 @@ import {
 import {
   drawingSupplyStatus, isTechnicalSupply, ELECTRONIC_DRAWING_SEARCH_TYPES,
   buildElectronicDrawingResolutionRequest,
+  correctionLineQuantity,
   isElectronicDrawingVersionConflict,
   nextUnselectedElectronicDrawingItem,
   pendingElectronicDrawingItems,
@@ -275,7 +278,7 @@ const activeLineIndex = ref(0)
 const correctionReason = ref('')
 const isCorrecting = computed(() => Boolean(editingNodeId.value))
 const correctionReady = computed(() => correctionReason.value.trim() && correctionLines.value.length
-  && correctionLines.value.every(line => line.materialCode && Number(line.quantity) > 0 && line.unit))
+  && correctionLines.value.every(line => line.materialCode && Number(correctionLineQuantity(line, activeItem.value)) > 0 && line.unit))
 
 const pendingItems = computed(() => {
   const items = pendingElectronicDrawingItems(state.value)
@@ -363,10 +366,15 @@ function editMaterial(item) {
   correctionLines.value = [{
     materialCode: item.resolvedMaterialCode || '', materialName: item.resolvedMaterialName || '',
     materialNature: item.resolvedMaterialNature || '', materialSpec: item.resolvedMaterialSpec || '',
-    quantity: item.quantityUnit ? item.quantity : null, unit: item.resolvedUnit || '',
+    useDrawingQuantity: true, unit: item.resolvedUnit || '',
   }]
   activeLineIndex.value = 0
   correctionReason.value = ''
+}
+
+function setCorrectionQuantity(line, quantity) {
+  line.useDrawingQuantity = false
+  line.quantity = quantity
 }
 
 function selectCorrectionLine(index) {
@@ -392,7 +400,9 @@ async function saveCorrection() {
     await saveElectronicDrawingBomCorrection(taskId.value, {
       expectedTaskVersion: state.value.taskVersion, expectedSourceVersionId: state.value.sourceVersionId,
       sourceNodeId: activeItem.value.sourceNodeId, reason: correctionReason.value.trim(),
-      lines: correctionLines.value.map(line => ({ materialCode: line.materialCode, quantity: line.quantity, unit: line.unit })),
+      lines: correctionLines.value.map(line => ({
+        materialCode: line.materialCode, quantity: correctionLineQuantity(line, activeItem.value), unit: line.unit,
+      })),
     }, accountingMonth.value)
     ElMessage.success('BOM 修正已保存，已切换到修正版')
     await router.replace({ path: `/ingest/quote-requests/${encodeURIComponent(oaNo.value)}/items/${encodeURIComponent(itemId.value)}/costing`,
@@ -438,8 +448,7 @@ async function searchOptions() {
 function chooseOption(option) {
   if (!activeItem.value || !option?.materialCode) return
   if (isCorrecting.value) {
-    const quantity = correctionLines.value[activeLineIndex.value].quantity
-    correctionLines.value[activeLineIndex.value] = { ...option, quantity }
+    Object.assign(correctionLines.value[activeLineIndex.value], option)
     return
   }
   selectionDraft[activeItem.value.sourceNodeId] = option

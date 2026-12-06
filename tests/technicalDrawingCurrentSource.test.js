@@ -3,6 +3,7 @@ import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import { parse, babelParse, compileScript } from '@vue/compiler-sfc'
 import * as Vue from 'vue'
+import { drawingRecipeChildIds } from '../src/utils/technicalBomWorkbench.js'
 
 const descriptor = parse(readFileSync(new URL('../src/components/technical-data/TechnicalDataDrawingForm.vue', import.meta.url), 'utf8')).descriptor
 const imports = babelParse(descriptor.scriptSetup.content, { sourceType: 'module' }).program.body
@@ -13,7 +14,7 @@ const response = materialNo => ({ editable: true, drawingOptions: [{ drawingNo: 
   drawing: { evidence: { drawingNo: 'A' }, nodes: [{ sourceNodeId: 1 }] }, resolutions: [{ sourceNodeId: 1, materialNo }] })
 function mount(read, props = {}) {
   const calls = [], deps = { ...Object.fromEntries(imports.map(name => [name, {}])), ...Vue,
-    useRouter: () => ({}), showErrorOnce() {}, fetchTechnicalDataDrawing: async (...args) => { calls.push(args); return read(...args) } }
+    drawingRecipeChildIds, useRouter: () => ({}), showErrorOnce() {}, fetchTechnicalDataDrawing: async (...args) => { calls.push(args); return read(...args) } }
   const component = new Function(...Object.keys(deps), script)(...Object.values(deps));component.render = () => null
   const input = Vue.reactive({ productId: 19, sourceRevision: 'A', ...props });let vm
   const app = renderer.createApp({ setup: () => () => Vue.h(component, { ...input, ref: value => { vm = value } }) });app.mount({})

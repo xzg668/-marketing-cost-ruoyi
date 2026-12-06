@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { costingGapMessage } from '../src/utils/quoteCostingGapEntry.js'
 import { readFileSync } from 'node:fs'
 import { parse, babelParse } from '@vue/compiler-sfc'
 
@@ -53,8 +54,11 @@ for (const history of [false, true]) {
       oaNo: ref('OA'), itemId: ref('162'), historyViewMode: ref(history),
       workbench: ref({ periodMonth: '2026-11' }), costRunActionLoading: ref(false), costRunError: ref(''),
       quotationWritesAllowed: ref(true), classificationRevision: ref(0), activeTab: ref('PRICE_SOURCE_SUPPLEMENT'),
-      localWorkflowGuideText: ref(''),
-      materials: { submit: async () => ({ checks: [{ oaFormItemId: 162, pipelineStatus: 'BLOCKED', currentStep: 'PRICE_PREPARE' }] }) },
+      localWorkflowGuideText: ref(''), costingGapMessage,
+      materials: { submit: async () => ({ checks: [{ oaFormItemId: 162, pipelineStatus: 'BLOCKED', currentStep: 'PRICE_PREPARE',
+        message: '检查发现缺口', priceGaps: [{ gapMaterialCode: '301260158', materialName: '隔离样料', message: '缺少固定采购价' }],
+        technicalDataCheck: { modules: [{ required: true, availability: 'MISSING', reason: '缺本品用量' },
+          { required: false, availability: 'AVAILABLE', reason: '旧记录' }] } }] }) },
       drawingContinuation: { remember: async () => {} },
       loadWorkbench: async () => { displayed = { readiness: { gapCount: 5 }, gaps: { records: [] } } },
       productCostingResultTab: () => 'PRICE_SOURCE_SUPPLEMENT',
@@ -66,6 +70,7 @@ for (const history of [false, true]) {
       },
     }
     await methods(['submitProductCosting'], deps).submitProductCosting()
+    assert.equal(deps.localWorkflowGuideText.value, history ? '' : '检查发现缺口\n301260158 · 隔离样料 · 缺少固定采购价\n缺本品用量')
     assert.equal(checks, history ? 0 : 1)
     assert.equal(displayed, preview, 'a count-only response cannot leave the active gap panel empty')
   })

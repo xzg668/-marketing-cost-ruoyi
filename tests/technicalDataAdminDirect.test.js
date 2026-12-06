@@ -92,14 +92,14 @@ test('direct entry is currently granted to admin, not the business director or o
   assert.equal(allowed(['admin'], ['*:*:*'], true, 'quote-user'), false)
 })
 const after = functions('../src/components/technical-data/TechnicalDataProductEditor.vue', ['afterSave'])
-function saveHarness(direct, result) {
+function saveHarness(direct, result, overrides = {}) {
   const calls = [], validation = ref(null)
-  const deps = { sourceRefresh: { check: async () => {} }, dirty: ref(true), load: async () => {}, emit: (...args) => calls.push(args),
+  const deps = { generation: 1, lastInputKey: '', sourceRefresh: { check: async () => {} }, dirty: ref(true), load: async () => {}, emit: (...args) => calls.push(args),
     task: ref({ id: 25 }), product: ref({ rowVersion: 3 }), nextModule: ref(null), activeModule: ref('MANUFACTURING'),
     props: { adminDirect: direct }, directEntry: ref(direct), adminSalaryEntry: ref(false), validation, confirmationReady: ref(false),
     saveAdminTechnicalDataForQuote: async (...args) => { calls.push(['direct', ...args]); return result },
     validateTechnicalDataTask: async () => { calls.push(['validate-normal']); return result?.validation || { valid: true } },
-    ElMessage: { success: text => calls.push(['success', text]) }, showErrorOnce: error => calls.push(['error', error.message]) }
+    ElMessage: { success: text => calls.push(['success', text]) }, showErrorOnce: error => calls.push(['error', error.message]), ...overrides }
   return { calls, validation, save: new Function(...Object.keys(deps), `${after}; return afterSave`)(...Object.values(deps)) }
 }
 test('saving the last admin module validates the draft without confirming or publishing it', async () => {
@@ -108,6 +108,31 @@ test('saving the last admin module validates the draft without confirming or pub
   assert.deepEqual(h.validation.value, missing)
   assert.ok(h.calls.some(call => call[0] === 'validate-normal'))
   assert.ok(!h.calls.some(call => ['direct', 'close'].includes(call[0])))
+})
+
+test('saving an intermediate draft opens the next module while the source preview is pending', async () => {
+  const activeModule = ref('PROFILE'), nextModule = ref('PACKAGE')
+  let reads = 0, release
+  const preview = new Promise(resolve => { release = resolve })
+  const h = saveHarness(false, null, { activeModule, nextModule,
+    queueInputCheck: () => { reads++ }, sourceRefresh: { check: () => preview } })
+  const done = h.save({ next: true })
+  await Promise.resolve()
+  assert.equal(activeModule.value, 'PACKAGE')
+  assert.equal(reads, 1)
+  assert.deepEqual(h.calls, [])
+  release(); await done
+})
+test('editing or changing product while the last source check runs cannot validate or close the new draft', async () => {
+  const dirty = ref(false)
+  let release
+  const pending = new Promise(resolve => { release = resolve })
+  const h = saveHarness(false, null, { dirty, sourceRefresh: { check: () => pending } })
+  const done = h.save({ next: true })
+  await Promise.resolve()
+  dirty.value = true
+  release(); await done
+  assert.deepEqual(h.calls, [])
 })
 
 const confirm = functions('../src/components/technical-data/TechnicalDataProductEditor.vue', ['confirmSave'])

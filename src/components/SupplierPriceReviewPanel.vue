@@ -21,6 +21,7 @@
       <el-table-column prop="materialName" label="名称" min-width="150" show-overflow-tooltip />
       <el-table-column prop="specification" label="规格" min-width="180" show-overflow-tooltip />
       <el-table-column prop="model" label="型号" min-width="180" show-overflow-tooltip />
+      <el-table-column prop="material" label="材质" min-width="150" show-overflow-tooltip />
       <el-table-column label="说明" min-width="300">
         <template #default="{ row }">{{ row.message }}</template>
       </el-table-column>
@@ -83,6 +84,7 @@ const props = defineProps({
   itemId: { type: [String, Number], required: true },
   periodMonth: { type: String, required: true },
   reviews: { type: Array, default: () => [] },
+  gapMaterials: { type: Array, default: () => [] },
   materials: { type: Array, default: () => [] },
   readonly: Boolean,
   canConfirm: Boolean,
@@ -103,10 +105,13 @@ const confirmedReviews = ref([])
 const confirmationNotice = ref('')
 const tableRows = computed(() => {
   const materials = new Map(props.materials.map(material => [material.scopeKey, material]))
+  const attributes = new Map((props.gapMaterials || []).filter(row => row.financeMaterial).map(row =>
+    [JSON.stringify([row.gapMaterialCode || row.materialCode, row.financeMaterial.organization]), row.financeMaterial.material]))
   return props.reviews.map(review => {
     const confirmed = confirmedReviews.value.find(saved => saved.scopeKey === review.scopeKey
       && saved.fingerprint === review.fingerprint)
-    return { ...review, ...materials.get(review.scopeKey), ...(confirmed ? {
+    const org = { '210': 'COMMERCIAL', '220': 'PLATE' }[review.scope?.orgCode]
+    return { ...review, material: attributes.get(JSON.stringify([review.scope?.materialCode, org])), ...materials.get(review.scopeKey), ...(confirmed ? {
       status: confirmed.decision,
       message: confirmed.decision === 'FALLBACK_HIGH' ? '已确认按最高价取价' : '已确认新增审核，等待导入供货比率',
     } : {}) }

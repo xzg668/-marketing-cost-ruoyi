@@ -22,7 +22,8 @@
     </div>
 
     <el-alert v-if="scopedOaNo" :title="`当前仅查看报价单：${scopedOaNo}${scopedItemId ? ' · 当前产品' : ''}`" type="info" :closable="false">
-      <el-button v-if="fromProductWorkbench" link type="primary" @click="returnToProduct">返回产品核算</el-button>
+      <el-button v-if="productFeeReturn" link type="primary" @click="router.push(productFeeReturn)">返回新品费用补录</el-button>
+      <el-button v-else-if="fromProductWorkbench" link type="primary" @click="returnToProduct">返回产品核算</el-button>
       <el-button v-else-if="canManage" link type="primary" @click="router.push({ name: 'ingest-quote-request-detail', params: { oaNo: scopedOaNo } })">返回本单核算</el-button>
       <template v-if="focusedManufacturingRow && !loading">
         <el-button v-if="moduleAction(focusedManufacturingRow, 'MANUFACTURING')" type="primary" size="small"
@@ -46,11 +47,16 @@
     </div>
 
     <div v-if="canManage" class="batch-assignment-bar">
-      <span class="assignment-count">已选 <b>{{ selected.length }}</b> 个产品</span>
+      <span v-if="scopedDispatchRow" class="assignment-count">当前产品 <b>{{ scopedDispatchRow.product.materialNo || scopedDispatchRow.product.sourceModel }}</b></span>
+      <span v-else class="assignment-count">已选 <b>{{ selected.length }}</b> 个产品</span>
       <label>分派给</label>
       <TechnicalDataPersonSelect v-model="defaultAssignee" :selected-person="selectedAssigneePerson" aria-label="批量分派技术员" @change-person="selectedAssigneePerson = $event" />
-      <el-button type="primary" :disabled="!dispatchSelection.length" @click="startDispatch(dispatchSelection)">检查并分派（{{ dispatchSelection.length }} 个产品）</el-button>
+      <el-button type="primary" :disabled="loading || !dispatchSelection.length" @click="startDispatch(dispatchSelection)">{{ scopedDispatchRow ? '分派当前产品' : `检查并分派（${dispatchSelection.length} 个产品）` }}</el-button>
       <small>默认由一名技术员负责全部缺口；需要时可在确认框按模块分工</small>
+    </div>
+    <div v-if="personalTaskList" class="task-display">
+      <strong>我负责的产品</strong>
+      <el-button link type="primary" :aria-expanded="showModuleDetails" @click="showModuleDetails = !showModuleDetails">{{ showModuleDetails ? '收起模块明细' : '展开模块明细' }}</el-button>
     </div>
     <el-result v-if="accessDenied" icon="warning" title="当前账号无权查看此范围的补录任务" />
     <el-table v-else v-loading="loading" :data="records" :row-key="workbenchRowKey" border class="workbench-table" @selection-change="selected = $event">
@@ -64,7 +70,7 @@
             <small>{{ row.oaNo }} · {{ row.accountingMonth }}</small>
             <el-button v-if="row.taskNo && !isUnassigned(row)" link type="primary" @click="open(row)">{{ row.taskNo }}</el-button>
             <small v-else-if="row.taskNo">{{ row.taskNo }}</small>
-            <small class="scope">{{ isUnassigned(row) ? (row.product.modules.some(module => module.required) ? (canManage ? '勾选产品后，在上方统一分派' : '等待分派') : '已有资料，无需重复补录') : scopeLabel(row) }}</small>
+            <small v-if="!compactTasks" class="scope">{{ isUnassigned(row) ? (row.product.modules.some(module => module.required) ? (canManage ? (scopedDispatchRow ? '可在上方分派当前产品' : '勾选产品后，在上方统一分派') : '等待分派') : '已有资料，无需重复补录') : scopeLabel(row) }}</small>
             <el-button v-if="adminEntryAvailable(row)" type="primary" plain size="small"
               :loading="adminStarting === adminEntryKey(row)" :disabled="!!adminStarting" @click="startAdmin(row)">补录</el-button>
             <el-button v-if="!isUnassigned(row)" :type="row.editableModules.length ? 'primary' : ''" size="small"
@@ -74,7 +80,10 @@
           </div>
         </template>
       </el-table-column>
-      <el-table-column v-for="module in TECHNICAL_WORKBENCH_COLUMNS" :key="module.code" :label="module.label" :min-width="module.code === 'BOM' ? 185 : module.code === 'PRICE' ? 190 : 122">
+      <el-table-column v-if="compactTasks" label="我负责的资料" min-width="190">
+        <template #default="{ row }">{{ [...new Set(row.assignedModules.map(code => isBomModule(code) ? 'BOM补录' : moduleName(code)))].join('、') || '暂无负责模块' }}</template>
+      </el-table-column>
+      <el-table-column v-for="module in compactTasks ? [] : TECHNICAL_WORKBENCH_COLUMNS" :key="module.code" :label="module.label" :min-width="module.code === 'BOM' ? 185 : module.code === 'PRICE' ? 190 : 122">
         <template #default="{ row }">
           <div class="module-cell">
           <template v-if="module.code === 'BOM'">
@@ -181,6 +190,7 @@ import TechnicalDataReturnDialog from '../../../components/technical-data/Techni
 import TechnicalDataPersonSelect from '../../../components/technical-data/TechnicalDataPersonSelect.vue'
 import TechnicalDataPriceGapDialog from '../../../components/technical-data/TechnicalDataPriceGapDialog.vue'
 import TechnicalDataEntryPreviewDialog from '../../../components/technical-data/TechnicalDataEntryPreviewDialog.vue'
+import { feeEntryRoute } from '../../../utils/quoteProductFeeEntry'
 import { currentTechnicalModule, startTechnicalSourceRefresh } from '../../../utils/technicalDataCurrentSources'
 import { showErrorOnce } from '../../../utils/errorHandler'
 import { findModule, moduleName, unassignedModulePresentation, modulePresentation, technicalModuleSummary, isTechnicalModuleStatusOnly, taskStatusLabel, taskStatusType, workbenchRowKey, canDispatchWorkbenchRow, workbenchDispatchRow, needsBomPriceCheck, isTechnicalDataAdmin } from '../../../utils/technicalDataWorkbench'
@@ -192,6 +202,8 @@ const resolvedOaNo = ref('')
 const scopedOaNo = computed(() => resolvedOaNo.value || String(route.query.oaNo || ''))
 const scopedItemId = computed(() => route.query.oaFormItemId ? String(route.query.oaFormItemId) : '')
 const scopedMonth = computed(() => String(route.query.accountingMonth || route.query.periodMonth || route.query.pricingMonth || ''))
+const productFeeReturn = computed(() => feeEntryRoute({ oaNo: scopedOaNo.value, oaFormItemId: scopedItemId.value,
+  pricingMonth: scopedMonth.value, versionId: route.query.productFeeVersionId }, route.query.productFeeCode))
 const fixedSubmission = computed(() => String(route.query.submission || ''))
 const editorTaskId = computed(() => String(route.query.supplement || (route.query.module && route.params.taskId) || ''))
 const isEntry = computed(() => Boolean(route.meta.technicalDataEntry))
@@ -203,6 +215,10 @@ const storageKey = computed(() => `technical-data-product-workbench-state:${user
 const filters = reactive({ taskStatus: '', accountingMonth: '', keyword: '', current: 1 })
 const statuses = computed(() => [...(canViewSupplementOverview.value ? ['UNASSIGNED'] : []), 'PENDING', 'IN_PROGRESS', 'PREPARED', 'SUBMITTED', 'RETURN_PENDING', 'PARTIALLY_RETURNED'])
 const records = ref([]), selected = ref([]), total = ref(0), loading = ref(false), accessDenied = ref(false), canViewSupplementOverview = ref(false)
+const showModuleDetails = ref(false)
+const personalTaskList = computed(() => !canViewSupplementOverview.value && !fixedSubmission.value && records.value.length > 0
+  && records.value.every(row => row.taskId != null))
+const compactTasks = computed(() => personalTaskList.value && !showModuleDetails.value)
 const editorDrawingRevision = computed(() => {
   const row = records.value.find(row => row.taskId != null && String(row.taskId) === editorTaskId.value)
   return row && currentTechnicalModule(row.product, 'DRAWING_BOM')?.sourceRevision
@@ -261,7 +277,13 @@ const inspectRow = ref(null), inspectModule = ref(''), rechecking = ref(false)
 const priceGapRow = ref(null)
 const entryPreview = ref(null)
 const returnVisible = ref(false), returnTaskIds = ref([])
-const dispatchSelection = computed(() => selected.value.filter(canDispatchWorkbenchRow))
+const scopedDispatchRow = computed(() => {
+  if (!canManage.value || !scopedOaNo.value || !scopedItemId.value || !scopedMonth.value || records.value.length !== 1) return null
+  const row = records.value[0]
+  return row.oaNo === scopedOaNo.value && String(row.product.oaFormItemId) === scopedItemId.value
+    && row.accountingMonth === scopedMonth.value && canDispatchWorkbenchRow(row) ? row : null
+})
+const dispatchSelection = computed(() => scopedDispatchRow.value ? [scopedDispatchRow.value] : selected.value.filter(canDispatchWorkbenchRow))
 const returnSelection = computed(() => selected.value.filter(canReturnRow))
 let generation = 0
 
@@ -311,7 +333,7 @@ async function load(autoCheck = true) {
     }
     const result = await fetchTechnicalDataProducts({ ...filters, oaNo: scopedOaNo.value || undefined, oaFormItemId: scopedItemId.value || undefined, accountingMonth: scopedItemId.value ? scopedMonth.value : filters.accountingMonth, keyword: filters.keyword.trim(), size: 20 })
     if (request !== generation) return
-    if (autoCheck !== false && result.canViewSupplementOverview && !isEntry.value && scopedItemId.value && scopedMonth.value && !fixedSubmission.value) {
+    if (autoCheck !== false && !productFeeReturn.value && result.canViewSupplementOverview && !isEntry.value && scopedItemId.value && scopedMonth.value && !fixedSubmission.value) {
       const stale = result.records.find(row => String(row.product.oaFormItemId) === String(scopedItemId.value)
         && row.accountingMonth === scopedMonth.value && row.product.materialNo
         && row.product.modules.some(module => module.moduleType === 'PROFILE' && module.required
@@ -468,11 +490,11 @@ async function recheck(row) {
   finally { rechecking.value = false }
 }
 async function refreshCurrentSources(listGeneration = generation) {
-  if (fixedSubmission.value || editorTaskId.value) return
+  if (fixedSubmission.value || editorTaskId.value || dispatchVisible.value || compactTasks.value) return
   const rows = [...records.value]
   let next = 0
   async function readNext() {
-    while (next < rows.length && listGeneration === generation && !editorTaskId.value) {
+    while (next < rows.length && listGeneration === generation && !editorTaskId.value && !dispatchVisible.value && !compactTasks.value && !document.hidden) {
       const row = rows[next++]
       if (!row.product.oaFormItemId || !row.accountingMonth) continue
       try {
@@ -490,7 +512,8 @@ async function refreshCurrentSources(listGeneration = generation) {
   }
   await Promise.all([readNext(), readNext()])
 }
-const sourceRefresh = startTechnicalSourceRefresh(() => refreshCurrentSources(), () => !loading.value && !submissionBusy.value && !fixedSubmission.value && !editorTaskId.value)
+const sourceRefresh = startTechnicalSourceRefresh(() => refreshCurrentSources(), () => !loading.value && !submissionBusy.value && !fixedSubmission.value && !editorTaskId.value && !dispatchVisible.value && !compactTasks.value)
+watch(showModuleDetails, expanded => { if (expanded && personalTaskList.value) void sourceRefresh.check() })
 onMounted(() => {
   try { const saved = JSON.parse(sessionStorage.getItem(storageKey.value) || '{}'); for (const key of Object.keys(filters)) if (key in saved) filters[key] = saved[key] }
   catch { sessionStorage.removeItem(storageKey.value) }
@@ -504,6 +527,7 @@ onBeforeUnmount(() => { sourceRefresh.stop(); generation++; persistState() })
 </script>
 
 <style scoped>
+.task-display { display:flex; align-items:center; justify-content:space-between; margin:12px 0 6px; }
 .price-gap-count { color:#8d5518; font-weight:600; }
 .price-gap-status { color:#536579; font-size:13px; }
 .bom-module-state { margin: 6px 0; line-height: 1.8; }

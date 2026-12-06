@@ -81,6 +81,12 @@ const staticRoutes = [
         meta: { title: '选择 U9 料号', activeMenu: '/ingest/quote-requests' },
       },
       {
+        path: '/ingest/quote-requests/:oaNo/items/:itemId/product-fees/:feeCode',
+        name: 'quote-product-fee',
+        component: () => import('../pages/QuoteProductFeePage.vue'),
+        meta: { title: '新品费用补录', activeMenu: '/ingest/quote-requests' },
+      },
+      {
         path: '/ingest/quote-requests/:oaNo/items/:itemId/costing',
         name: 'ingest-quote-product-costing',
         component: () => import('../pages/QuoteProductCostingWorkbenchPage.vue'),

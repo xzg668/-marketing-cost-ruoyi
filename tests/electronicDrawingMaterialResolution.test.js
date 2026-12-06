@@ -5,12 +5,25 @@ import {
   ELECTRONIC_DRAWING_SEARCH_TYPES,
   buildDrawingSourceTree,
   buildElectronicDrawingResolutionRequest,
+  correctionLineQuantity,
   isElectronicDrawingVersionConflict,
   nextUnselectedElectronicDrawingItem,
   pendingElectronicDrawingItems,
   sourceSearchKeyword,
 } from '../src/utils/electronicDrawingMaterialResolution.js'
 import { workflowStatusTagType } from '../src/utils/workflowStatus.js'
+
+test('修正原节点选为自制件时沿用该图库行数量，即使原图没有单位', () => {
+  const source = { quantity: 2.5, quantityUnit: null }
+  const line = { useDrawingQuantity: true, materialNature: '制造件' }
+  assert.equal(correctionLineQuantity(line, source), 2.5)
+  assert.equal(correctionLineQuantity({ ...line, materialNature: '自制件' }, source), 2.5)
+  assert.equal(correctionLineQuantity({ ...line, materialNature: '采购件' }, source), null)
+  assert.equal(correctionLineQuantity({ ...line, materialNature: '采购件' }, { ...source, quantityUnit: '只' }), 2.5)
+  assert.equal(correctionLineQuantity(line, { quantity: null }), null)
+  assert.equal(correctionLineQuantity({ quantity: 4, materialNature: '制造件' }, source), 4)
+  assert.equal(correctionLineQuantity({ quantity: null, materialNature: '制造件' }, source), null)
+})
 
 const page = fs.readFileSync(
   new URL('../src/pages/ElectronicDrawingMaterialResolutionPage.vue', import.meta.url),

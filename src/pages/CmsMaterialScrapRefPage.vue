@@ -23,7 +23,7 @@
           {{ uploadFileName }}
         </span>
         <el-button
-          v-hasPermi="['cms:cost:import']"
+          v-hasPermi="['cms:cost:import', 'cms:scrap-ref:import']"
           type="primary"
           :icon="DocumentChecked"
           :disabled="!uploadFile"

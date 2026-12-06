@@ -15,7 +15,7 @@ test('single-product supplement navigation carries exact item and accounting mon
 })
 function harness(focus, overrides = {}) {
   const calls = [], deps = { sourceRefresh: { check: async () => {} }, generation: 0, loading: ref(false), accessDenied: ref(false), documentError: ref(''), persistState() {},
-    route: { params: {} }, fixedSubmission: ref(''), isEntry: ref(false), scopedOaNo: ref(focus ? 'OA-1' : ''),
+    route: { params: {} }, productFeeReturn: ref(null), fixedSubmission: ref(''), isEntry: ref(false), scopedOaNo: ref(focus ? 'OA-1' : ''),
     scopedItemId: ref(focus ? '19' : ''), scopedMonth: ref(focus ? '2026-11' : ''),
     filters: { taskStatus: '', accountingMonth: '2026-10', keyword: '', current: 1 },
     records: ref([]), total: ref(0), summary: ref({}), canViewSupplementOverview: ref(false), selected: ref([]), personalDocuments: ref([]),
@@ -86,4 +86,14 @@ test('returning to the current product refreshes its tree and step status once; 
   deps.historyViewMode.value = true
   run({ persisted: true })
   assert.deepEqual(calls, ['refresh'])
+})
+
+test('从新品费用链接打开技术台时只读进度，不因旧 U9 缺口触发资料重查', async () => {
+  const row = { product: { oaFormItemId: 19, materialNo: 'P', modules: [{ moduleType: 'PROFILE', required: true, requirementReasonCode: 'U9_ORIGINAL_NOT_FOUND' }] }, accountingMonth: '2026-11' }
+  let checks = 0
+  const h = harness(true, { productFeeReturn: ref({}), fetchTechnicalDataProducts: async () => ({ records: [row], total: 1, canViewSupplementOverview: true }),
+    checkTechnicalDataSources: async () => { checks++ } })
+  await h.load()
+  assert.equal(checks, 0)
+  assert.deepEqual(h.deps.records.value, [row])
 })

@@ -18,6 +18,8 @@
         <template v-if="selected.paths?.length"><dt>实际计价路径</dt><dd>{{ selected.paths.join('；') }}</dd></template>
         <dt>说明</dt><dd>{{ selected.remark || '' }}</dd>
       </dl>
+      <FinanceDirectWageEditor v-if="selected.code === 'DIRECT_LABOR'"
+        :item-id="sheet.identity.oaFormItemId" :product-code="sheet.identity.productCode" :month="sheet.identity.pricingMonth" />
       <CostAmountComposition v-if="compositionSelector" :cost-run-no="sheet.identity.costRunNo"
         :allow-labor-period="allowLaborPeriod" v-bind="compositionSelector" @cost-saved="emit('cost-saved', $event)" />
       <article v-for="(line, index) in selected.manufacturing || []" :key="index" class="monthly-evidence" aria-label="制造件计算明细">
@@ -59,6 +61,7 @@
   </section>
 </template>
 <script setup>
+import FinanceDirectWageEditor from './FinanceDirectWageEditor.vue'
 import { computed, ref, watch } from 'vue'
 import { savedMoney, rowBasis, sheetTotals, grossWeightWithSource } from '../utils/jjbSheet'
 import { selectEvidenceRow, selectAmountComposition } from '../utils/jjbEvidence'

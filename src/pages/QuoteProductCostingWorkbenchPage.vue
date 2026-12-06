@@ -1,6 +1,16 @@
 <template>
-  <section class="costing-page" v-loading="loading">
-    <div class="page-head">
+  <div v-if="openingGap" class="page-head gap-entry" role="status">
+    <div>
+      <h1>单产品核算工作台</h1>
+      <p>{{ [oaNo, openingGap.product, headerReadyForGap ? displayedPeriodMonth : openingGap.month].filter(Boolean).join(' / ') }}</p>
+      <strong v-if="openingGapMessage">{{ headerReadyForGap ? '工作台记录的缺口' : '报价单记录的缺口' }}</strong>
+      <p v-if="openingGapMessage" class="gap-message">{{ openingGapMessage }}</p>
+      <small>正在读取最新核算资料…</small>
+    </div>
+    <el-button :icon="ArrowLeft" @click="goBack">返回报价单</el-button>
+  </div>
+  <section class="costing-page" v-show="!openingGap || headerReadyForGap" :inert="openingGap ? true : undefined" v-loading="loading && !openingGap">
+    <div v-show="!openingGap" class="page-head">
       <div>
         <h1>单产品核算工作台</h1>
         <p>{{ oaNo }} / {{ productIdentityLabel }} / 核算月份 {{ displayedPeriodMonth }}</p>
@@ -13,6 +23,9 @@
             技术补录
           </el-button>
         </div>
+        <p v-if="route.query.productFeeMonth && workbench.periodMonth && route.query.productFeeMonth !== workbench.periodMonth" class="gap-message">费用属于 {{ route.query.productFeeMonth }}，当前核算月份已变更。</p>
+        <p v-if="localWorkflowGuideText && !costRunActionLoading && !historyViewMode" class="gap-message">{{ localWorkflowGuideText }}</p>
+        <p v-else-if="inputGapGuideVisible && costingIssueVisible && !historyViewMode && !workbenchLoadError" class="gap-message">{{ costingIssueDetail }}</p>
       </div>
       <div class="page-actions">
         <el-button @click="quoteDetailsVisible = true">报价资料</el-button>
@@ -20,8 +33,8 @@
           v-if="!historyViewMode"
           type="primary"
           :loading="costRunActionLoading"
-          :disabled="!quotationWritesAllowed || materialDisabled"
-          @click="submitProductCosting('USER_REQUEST')"
+          :disabled="!quotationWritesAllowed || materialDisabled || feeReturnBlocked"
+          @click="!feeReturnBlocked && submitProductCosting('USER_REQUEST')"
         >
           {{ productCostingActionLabel }}
         </el-button>
@@ -41,6 +54,9 @@
         <el-button :icon="Refresh" :loading="loading || refreshingTabs" @click="refreshWorkbench">刷新</el-button>
       </div>
     </div>
+
+    <FinanceDirectWageEditor v-if="!historyViewMode && item.materialNo"
+      :item-id="itemId" :product-code="item.materialNo" :month="displayedPeriodMonth" />
 
     <QuoteScrapMappingNotice
       v-if="currentDrawingWorkspace?.sourceVersionId"
@@ -256,18 +272,29 @@
             />
 
             <el-alert
-              v-if="drawingPreparation.applies && (drawingPreparation.pendingImport || drawingPreparation.issues.length)"
+              v-if="drawingPreparation.phase === 'WAIT_SUBMISSION'"
+              type="info" show-icon :closable="false" class="inline-alert" :title="drawingPreparation.message"
+            />
+            <el-alert
+              v-else-if="drawingPreparation.phase === 'RECALCULATE'"
+              type="info" show-icon :closable="false" class="inline-alert"
+              :title="!quotationWritesAllowed || materialDisabled || feeReturnBlocked ? materialState?.message || '图库料号已确认，请查看核算入口的办理条件' : `图库料号已确认。点击「${productCostingActionLabel}」检查剩余缺项。`"
+            />
+            <el-alert
+              v-else-if="drawingPreparation.applies && (drawingPreparation.pendingImport || drawingPreparation.issues.length)"
               :type="drawingPreparation.type"
               show-icon
               :closable="false"
               class="inline-alert drawing-preparation-notice"
-              :title="drawingPreparation.issues.length ? drawingPreparation.type === 'error' ? '资料读取或处理异常' : `${drawingPreparation.issues.length}项资料待处理，请查看下方BOM树` : drawingPreparation.title"
+              :title="drawingPreparation.title"
             >
-              <template v-if="drawingPreparation.type === 'error' || drawingPreparation.pendingImport && !drawingPreparation.issues.length" #default>
-                <template v-if="drawingPreparation.type === 'error'">
-                  <span>{{ currentDrawingWorkspace?.receiptReadError || drawingResolutionError }}</span>
-                  <el-button link type="primary" @click="refreshWorkbench">重新读取</el-button>
-                </template>
+              <template #default>
+                <ul v-if="drawingPreparation.issues.length" class="effective-bom-message-list">
+                  <li v-for="issue in drawingPreparation.issues" :key="JSON.stringify([issue.kind, issue.sourcePath, issue.materialCode, issue.message])">
+                    {{ [issue.sourcePath || issue.materialCode, issue.materialName, issue.message].filter(Boolean).join(' · ') }}
+                  </li>
+                </ul>
+                <el-button v-if="drawingPreparation.type === 'error'" link type="primary" @click="refreshWorkbench">重新读取</el-button>
                 <span v-else-if="drawingPreparation.pendingImport && !drawingPreparation.issues.length">请点击电子图库栏的“继续处理”。</span>
               </template>
             </el-alert>
@@ -632,11 +659,17 @@
                 <p>{{ priceSourceSupplementText(tab) }}</p>
               </div>
               <div class="toolbar-actions">
+                <template v-if="exportablePriceGaps">
+                  <el-button v-for="group in financeFileGroups" :key="group.label" :disabled="exportingGaps"
+                    @click="exportPriceGaps(group)">导出{{ group.label }}</el-button>
+                  <el-button v-if="financeGapGroups.some(group => group.label === '缺价格')"
+                    v-hasPermi="['price:inquiry:import','price:inquiry:upload']" @click="openGapInquiry">去询价导入</el-button>
+                </template>
                 <el-button
                   v-if="!priceSourceChecked || priceSourceDetailsMissing || priceSourceCheckError"
                   type="primary"
                   :loading="pricePrepareActionLoading || autoPriceSourceChecking"
-                  :disabled="!hasCostRunPermission || isBlockedTab(tab)"
+                  :disabled="!canCheckGapMaterials || isBlockedTab(tab)"
                   @click="runPriceSourceCheck()"
                 >
                   {{ pricePrepareActionLoading || autoPriceSourceChecking ? '自动检查中' : '重新检查价格源' }}
@@ -676,13 +709,19 @@
               :item-id="itemId"
               :period-month="workbench.periodMonth"
               :reviews="pricePrepare.supplierPriceReviews || []"
+              :gap-materials="pricePrepareGaps"
               :materials="pricePrepare.supplierPriceReviewMaterials || []"
               :prepare-no="pricePrepare.oaScenario?.batch?.prepareNo || ''"
               :readonly="historyViewMode || costRunActionLoading"
               :can-confirm="quotationWritesAllowed && hasCostRunPermission"
               @updated="completePriceSourceMaintenance"
             />
-            <div v-if="priceSourceGapSummary.all" class="source-gap-cards">
+            <div v-if="exportablePriceGaps" class="source-gap-cards">
+              <div v-for="group in financeGapGroups" :key="group.label" class="source-gap-card">
+                <span>{{ group.label }}</span><strong>{{ group.count }}</strong>
+              </div>
+            </div>
+            <div v-else-if="priceSourceGapSummary.all" class="source-gap-cards">
               <div class="source-gap-card">
                 <span>待处理缺口</span>
                 <strong>{{ priceSourceGapSummary.all }}</strong>
@@ -776,11 +815,13 @@
               <el-table-column prop="materialName" label="品名" min-width="180" fixed="left" show-overflow-tooltip>
                 <template #default="{ row }">{{ row.materialName || '-' }}</template>
               </el-table-column>
+              <el-table-column prop="financeMaterial.model" label="型号" min-width="170" show-overflow-tooltip />
+              <el-table-column prop="financeMaterial.material" label="材质" min-width="150" show-overflow-tooltip />
               <el-table-column label="价格类型" width="130">
                 <template #default="{ row }">{{ priceSourceGapTypeText(row) }}</template>
               </el-table-column>
-              <el-table-column label="缺口类型" width="140" show-overflow-tooltip><template #default="{ row }">{{ row.displayGapType || row.gapType }}</template></el-table-column>
-              <el-table-column label="说明" min-width="260" show-overflow-tooltip><template #default="{ row }">{{ row.displayMessage || row.message }}</template></el-table-column>
+              <el-table-column label="缺口类型" width="140" show-overflow-tooltip><template #default="{ row }">{{ financeGapLabel(row) || row.displayGapType || row.gapType }}</template></el-table-column>
+              <el-table-column label="说明" min-width="260" show-overflow-tooltip><template #default="{ row }">{{ row.financeMaterial?.reason || row.displayMessage || row.message }}</template></el-table-column>
               <el-table-column label="建议处理" min-width="180" show-overflow-tooltip>
                 <template #default="{ row }">{{ row.displayAction || priceSourceGapActionText(row) }}</template>
               </el-table-column>
@@ -1059,8 +1100,8 @@
                   v-if="!historyViewMode"
                   type="primary"
                   :loading="costRunActionLoading"
-                  :disabled="!quotationWritesAllowed || materialDisabled"
-                  @click="submitProductCosting('USER_REQUEST')"
+                  :disabled="!quotationWritesAllowed || materialDisabled || feeReturnBlocked"
+                  @click="!feeReturnBlocked && submitProductCosting('USER_REQUEST')"
                 >
                   {{ productCostingActionLabel }}
                 </el-button>
@@ -1145,7 +1186,10 @@
               </el-tree>
             </el-dialog>
             <TableTopScrollbar v-if="costRun.sheet" class="cost-sheet-top-scroll" :table="workbenchTables.sheet" :active="activeTab === tab.code" label="成本一览表" viewport-selector=".jjb-scroll" content-selector=".jjb-table" />
-            <JjbSheet :ref="workbenchTableRefs.sheet" v-if="costRun.sheet" :sheet="costRun.sheet" :can-edit-shape="canSelectAlternative && !historyViewMode"
+            <JjbSheet :ref="workbenchTableRefs.sheet" v-if="costRun.sheet" :sheet="costRun.sheet"
+              :can-supplement-fees="(quotationWritesAllowed || historyViewMode) && costRun.sheet.identity?.pricingMonth === displayedPeriodMonth
+                && String(costRun.sheet.identity?.oaFormItemId) === itemId && costRun.sheet.identity?.oaNo === oaNo"
+              :can-edit-shape="canSelectAlternative && !historyViewMode"
               @trace="openSheetTrace" @edit-shape="editShapeFromSheet" />
 
             <div class="subsection-head"><strong>成本版本</strong><span>{{ costRunVersions.length }} 条</span></div>
@@ -1294,6 +1338,9 @@
 </template>
 
 <script setup>
+import FinanceDirectWageEditor from '../components/FinanceDirectWageEditor.vue'
+import { costingGapMessage, takeQuoteGap } from '../utils/quoteCostingGapEntry'
+import { hasQuoteItemCostingGap } from '../utils/quoteItemWorkflow'
 import { checkTechnicalDataSources } from '../api/technicalDataTasks'
 import { fetchQuoteCostingPreparation, prepareQuoteCosting, fetchDrawingVerificationWorkspace, fetchElectronicDrawingMaterialResolution } from '../api/quoteRequests'
 import { acceptedDrawingInputs, checkedDrawingSteps, drawingPreparationView, hasCurrentDrawingSource } from '../utils/drawingPreparation'
@@ -1314,6 +1361,7 @@ import { ArrowLeft, Refresh } from '@element-plus/icons-vue'
 import BomNodeDetailDrawer from '../components/BomNodeDetailDrawer.vue'
 import BasePagination from '../components/BasePagination.vue'
 import CostRunTraceDrawer from '../components/CostRunTraceDrawer.vue'
+import { feeActorKey, takeFeeCostingClick } from '../utils/quoteProductFeeEntry'
 import JjbSheet from '../components/JjbSheet.vue'
 import MaterialSpecialPricePanel from '../components/MaterialSpecialPricePanel.vue'
 import { savedMoney } from '../utils/jjbSheet'
@@ -1321,7 +1369,7 @@ import QuoteBomAlternativeDrawer from '../components/QuoteBomAlternativeDrawer.v
 import TableTopScrollbar from '../components/TableTopScrollbar.vue'
 import { useUserStore } from '../store/modules/user'
 import {
-  checkQuotePriceSources,
+  fetchQuoteGapMaterials,
   exportQuoteCostRunVersion,
   fetchQuoteBomAlternativeGroups,
   fetchQuoteBomAlternativeFeatureStatus,
@@ -1413,7 +1461,7 @@ async function onDrawingState(workspace) {
   const next = `${workspace.current?.localTaskId}:${workspace.current?.taskState}:${workspace.current?.consumptionState}:${workspace.workflowStage}:${workspace.sourceVersionId}`
   const changed = lastDrawingState && lastDrawingState !== next
   lastDrawingState = next
-  if (quotationWritesAllowed.value) await drawingContinuation.accept(workspace)
+  if (quotationWritesAllowed.value && !route.query.productFeeMonth) await drawingContinuation.accept(workspace)
   if (changed && workspace.current?.taskState === 'RECEIVED') await refreshWorkbench()
 }
 // 历史入口同时承载首次报价和后续重新核算，必须把两类结果明确区分，避免用户误认版本。
@@ -1735,7 +1783,8 @@ const visiblePricePrepareDifferences = computed(() => onlyDifferentPricePrepare.
 const pricePrepareDifferenceSummary = computed(() => pricePrepare.value.differenceSummary || {})
 const oaCuPricePerKg = computed(() => normalizeCuPricePerKg(header.value.copperPrice))
 const pricePrepareGaps = computed(() => currentPriceGaps(pricePrepare.value.gaps?.records, supplement.value))
-const sourceMaintenanceGaps = computed(() => pricePrepareGaps.value.filter(row => !isSupplierRatioGap(row, pricePrepare.value.supplierPriceReviews || [])))
+const sourceMaintenanceGaps = computed(() => pricePrepareGaps.value.filter(row => row.financeMaterial
+  ? row.financeMaterial.category !== '缺供货比率' : !isSupplierRatioGap(row, pricePrepare.value.supplierPriceReviews || [])))
 const sourceMaintenanceGapTree = computed(() => buildPriceSourceGapTree(sourceMaintenanceGaps.value,
   effectiveBom.value.nodes?.length ? effectiveBom.value.nodes : bomRows.value))
 const priceSourceGapSummary = computed(() => summarizePriceSourceGaps(pricePrepareGaps.value, pricePrepare.value.supplierPriceReviews || []))
@@ -1849,6 +1898,22 @@ const composedDrawingAwaitingRows = computed(() => {
 })
 const partialDrawing = computed(() => !pricingBomReadyForNextStep.value && !inputTabsNeedRefresh.value
   && drawingBomAvailable.value && (showDrawingBomPreview.value || composedDrawingAwaitingRows.value))
+let pendingPartialPricesFor = null
+function loadPartialBomPrices() {
+  pendingPartialPricesFor = workbench.value
+  return readPartialPricesWhenReady()
+}
+function readPartialPricesWhenReady() {
+  const scope = pendingPartialPricesFor
+  if (!scope || !(partialDrawing.value || submittedPriceModule.value)) return
+  pendingPartialPricesFor = null
+  if (scope !== workbench.value || historyViewMode.value || scope.header?.oaNo !== oaNo.value
+      || String(scope.item?.id) !== String(itemId.value)) return
+  return loadPricePrepare(false)
+}
+// 图库回执与 BOM 并行返回；收到当前产品的图库后补读一次价格，第一步可先展示。
+watch([partialDrawing, submittedPriceModule], readPartialPricesWhenReady)
+
 watch(() => [oaNo.value, itemId.value, displayedPeriodMonth.value, historyViewMode.value,
   currentDrawingWorkspace.value?.sourceVersionId, currentDrawingWorkspace.value?.workflowStage,
   currentDrawingWorkspace.value?.current?.consumedResultId, classificationRevision.value,
@@ -1950,6 +2015,13 @@ const hasCostRunResult = computed(() =>
   || costPartRows.value.length > 0
 )
 const inputGapGuideVisible = computed(() => route.query.guide === 'costing-input-gap')
+const initialGap = ref(null)
+const openingGap = computed(() => loading.value && inputGapGuideVisible.value && !historyViewMode.value ? initialGap.value : null)
+const headerReadyForGap = computed(() => workbench.value.header?.oaNo === oaNo.value && String(workbench.value.item?.id) === itemId.value)
+const openingGapMessage = computed(() => {
+  if (!headerReadyForGap.value) return openingGap.value?.message
+  return hasQuoteItemCostingGap({ costingWorkspace: costingWorkspace.value }) ? costingWorkspace.value.lastErrorMessage : ''
+})
 const workflowGuideVisible = computed(() =>
   !historyViewMode.value
   && !acceptedDrawingReady.value
@@ -2028,6 +2100,62 @@ const inputGapGuideText = computed(() => {
 
 const modelPreparing = ref(false)
 const hasCostRunPermission = computed(() => userStore.permissions?.some(p => ['*:*:*', 'ingest:quote:cost-run:execute'].includes(p)))
+const canCheckGapMaterials = computed(() => hasCostRunPermission.value || (userStore.roles?.includes('finance_reviewer')
+  && userStore.permissions?.includes('ingest:quote:list')))
+const exportingGaps = ref(false)
+const exportablePriceGaps = computed(() => !historyViewMode.value && !priceSourceCheckError.value && !pricePrepareLoading.value
+  && !autoPriceSourceChecking.value && !isBlockedTab(currentPriceSourceTab())
+  && pricePrepare.value.oaNo === oaNo.value && String(pricePrepare.value.oaFormItemId) === itemId.value
+  && pricePrepare.value.periodMonth === workbench.value.periodMonth
+  && pricePrepareGaps.value.length > 0 && pricePrepareGaps.value.every(row => row.financeMaterial))
+function financeGapLabel(row) {
+  if (!row.financeMaterial) return ''
+  if (isMissingScrapMappingGap(row) && (row.actionMaterialNo || row.gapMaterialCode)) return '缺废料关系'
+  return { '缺废料映射': '其他待处理', '其他缺项': '其他待处理' }[row.financeMaterial.category] || row.financeMaterial.category
+}
+const financeGapGroups = computed(() => {
+  if (!exportablePriceGaps.value) return []
+  const groups = []
+  for (const label of ['缺价格', '缺废料关系', '缺供货比率', '其他待处理']) {
+    const rows = pricePrepareGaps.value.filter(row => financeGapLabel(row) === label
+      && !(label === '缺废料关系' && isNoScrapConfirmed(row)))
+    if (rows.length) {
+      const count = new Set(rows.map(row => JSON.stringify([row.financeMaterial.organization,
+        row.actionMaterialNo || row.gapMaterialCode || row.materialCode || row.financeMaterial.reason]))).size
+      groups.push({ label, rows, count })
+    }
+  }
+  return groups
+})
+const financeFileGroups = computed(() => financeGapGroups.value.filter(group => group.label !== '缺供货比率'))
+async function exportPriceGaps(group) {
+  if (exportingGaps.value || !financeFileGroups.value.includes(group)) return
+  const result = pricePrepare.value
+  const isCurrent = () => exportablePriceGaps.value && result === pricePrepare.value
+  exportingGaps.value = true
+  try {
+    const [XLSX, { buildQuoteGapWorkbook, buildScrapGapWorkbook, buildOtherGapWorkbook }] = await Promise.all([
+      import('xlsx'), import('../utils/quoteGapWorkbook'),
+    ])
+    if (!isCurrent()) return
+    const link = target => new URL(router.resolve(target).href, window.location.origin).href
+    let book
+    if (group.label === '缺价格') book = buildQuoteGapWorkbook(XLSX, group.rows, link(gapInquiryRoute()))
+    else if (group.label === '缺废料关系') book = buildScrapGapWorkbook(XLSX, group.rows, link({ path: '/base/cms-cost/material-scrap-refs' }))
+    else book = buildOtherGapWorkbook(XLSX, group.rows)
+    saveWorkbook(XLSX, book, `${group.label}_${oaNo.value}_${itemId.value}_${result.periodMonth}.xlsx`)
+  } catch (error) { if (isCurrent()) ElMessage.error(error.message || '缺项物料导出失败') }
+  finally { exportingGaps.value = false }
+}
+function gapInquiryRoute() {
+  return { path: '/price/inquiry', query: { gapMonth: workbench.value.periodMonth } }
+}
+function openGapInquiry() {
+  router.push(gapInquiryRoute())
+}
+const feeCostingStarting = ref(false)
+const feeReturnBlocked = computed(() => Boolean(route.query.productFeeMonth)
+  && (feeCostingStarting.value || !hasCostRunPermission.value || route.query.productFeeMonth !== workbench.value.periodMonth))
 const canPrepareModel = computed(() => hasCostRunPermission.value && header.value?.oaWorkflow?.canCost !== false)
 const awaitingModelProduct = computed(() => workbench.value.modelBomMatch?.candidates?.length > 1 && !workbench.value.modelBomMatch.selected)
 async function selectModelProduct(code) {
@@ -2106,7 +2234,7 @@ async function loadWorkbench(options = {}) {
       if (effectiveBom.value.nodes.length === 0 && effectiveBom.value.state !== 'ERROR' && !effectiveBom.value.blockIssues.length) applyStoredBomGap()
       resetCurrentInputTabs()
       resetCostRunResult()
-      if (partialDrawing.value || submittedPriceModule.value) await loadPricePrepare(false)
+      await loadPartialBomPrices()
       applyInputGapGuide()
       return
     }
@@ -2173,7 +2301,7 @@ async function refreshCurrentWorkbench() {
 async function refreshAllTabData() {
   if (effectiveBom.value.state === 'NOT_PREPARED') {
     resetCurrentInputTabs()
-    await Promise.all([loadCostRun(false), (partialDrawing.value || submittedPriceModule.value) && loadPricePrepare(false)])
+    await Promise.all([loadCostRun(false), loadPartialBomPrices()])
     return
   }
   refreshingTabs.value = true
@@ -2188,6 +2316,7 @@ async function refreshAllTabData() {
 }
 
 function resetCurrentInputTabs() {
+  pendingPartialPricesFor = null
   pricePrepareReadRequest++
   pricePrepareLoading.value = false
   alternativeFeatureEnabled.value = false
@@ -2826,16 +2955,19 @@ async function generatePricePrepare(successText = '最终价格已生成') {
 }
 
 async function runPriceSourceCheck(successText = '价格源已自动检查', refreshCandidates = false) {
-  if (!hasCostRunPermission.value || pricePrepareActionLoading.value || autoPriceSourceChecking.value) {
+  if (!canCheckGapMaterials.value || pricePrepareActionLoading.value || autoPriceSourceChecking.value) {
     return false
   }
   autoPriceSourceChecking.value = true
   priceSourceCheckError.value = ''
   try {
-    pricePrepare.value = await checkQuotePriceSources(oaNo.value, itemId.value, {
+    const scope = priceSourceAutoCheckKey()
+    const result = await fetchQuoteGapMaterials(oaNo.value, itemId.value, {
       periodMonth: workbench.value.periodMonth,
       refreshCandidates,
     })
+    if (scope !== priceSourceAutoCheckKey() || historyViewMode.value) return false
+    pricePrepare.value = result
     if (successText) ElMessage.success(successText)
     return pricePrepare.value
   } catch (error) {
@@ -3202,6 +3334,8 @@ async function submitProductCosting(reason = 'USER_REQUEST') {
   if (costRunActionLoading.value || historyViewMode.value) return
   if (!quotationWritesAllowed.value) return
   const scope = workbench.value
+  const product = itemId.value, order = oaNo.value
+  localWorkflowGuideText.value = ''
   costRunActionLoading.value = true
   costRunError.value = ''
   try {
@@ -3220,7 +3354,9 @@ async function submitProductCosting(reason = 'USER_REQUEST') {
     } else {
       await loadWorkbench({ resetTab: false, loadChildren: true })
     }
+    if (order !== oaNo.value || product !== itemId.value || historyViewMode.value || scope.periodMonth !== workbench.value.periodMonth) return
     if (outcome && !result) {
+      localWorkflowGuideText.value = outcome.preparation.message
       ElMessage.warning(outcome.preparation.message)
       return
     }
@@ -3233,14 +3369,15 @@ async function submitProductCosting(reason = 'USER_REQUEST') {
       }
       const nextQuery = { ...route.query, tab: 'COST_RUN' }
       delete nextQuery.guide
+      delete nextQuery.productFeeMonth
       await router.replace({ query: nextQuery })
       ElMessage.success(result.reusedSuccess ? '当前结果已是最新，无需重复核算' : '本产品核算完成并生成成功版本')
       return
     }
-    localWorkflowGuideText.value = result?.message || '核算资料存在缺口，请按当前步骤处理'
+    localWorkflowGuideText.value = costingGapMessage(result)
     activeTab.value = productCostingResultTab(result?.currentStep)
     if (result?.pipelineStatus === 'BLOCKED') {
-      ElMessage.warning('核算未完成，请查看缺口')
+      ElMessage.warning(result.message || '核算未完成，请查看缺口')
       return
     }
     costRunError.value = localWorkflowGuideText.value
@@ -3792,6 +3929,9 @@ function priceTypeTagType(row) {
 }
 
 async function initializeWorkbench() {
+  const entry = inputGapGuideVisible.value && !historyViewMode.value
+    ? takeQuoteGap(window.history.state?.quoteGapEntry, oaNo.value, itemId.value, userStore) : null
+  initialGap.value = entry
   initializingWorkbench = true
   try {
     const resultEntry = !historyViewMode.value && isCostRunTab(route.query.tab)
@@ -3803,9 +3943,12 @@ async function initializeWorkbench() {
     await refreshPriceSourceFromReturn()
     await ensurePriceSourceChecked()
   } finally {
+    if (initialGap.value === entry) initialGap.value = null
     initializingWorkbench = false
   }
 }
+
+watch([oaNo, itemId, displayedPeriodMonth, historyVersionId], () => { localWorkflowGuideText.value = '' })
 
 watch([oaNo, itemId, historyVersionId], () => {
   ++costRunReadRequest
@@ -3888,10 +4031,30 @@ onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', resumeProductPage)
   window.removeEventListener('pageshow', resumeProductPage)
 })
-onMounted(() => initializeWorkbench())
+onMounted(async () => {
+  const entry = router.currentRoute.value, actor = feeActorKey(userStore)
+  const requested = takeFeeCostingClick(entry, actor)
+  feeCostingStarting.value = requested
+  const sameEntry = () => router.currentRoute.value === entry && actor === feeActorKey(userStore)
+  try {
+    await initializeWorkbench()
+    if (!requested || !sameEntry()) return
+    if (!materialState.value) await materials.refresh()
+    if (!sameEntry()) return
+    if (quotationWritesAllowed.value && hasCostRunPermission.value && !materialDisabled.value
+        && !hasRunningCostVersion.value && !costRunActionLoading.value
+        && canPrepareModel.value && entry.query.productFeeMonth === workbench.value.periodMonth) {
+      await submitProductCosting('USER_REQUEST')
+    } else {
+      ElMessage.warning('本产品当前暂不能发起核算，请核对工作台的月份、办理权限及资料状态')
+    }
+  } finally { feeCostingStarting.value = false }
+})
 </script>
 
 <style scoped>
+.gap-entry { margin-bottom: 12px; }
+.gap-message { white-space: pre-line; overflow-wrap: anywhere; }
 .bom-shape-batch { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 0 0 12px; }
 .quality-details summary { cursor: pointer; }
 .quality-details p { margin: 8px 0 0; overflow-wrap: anywhere; }

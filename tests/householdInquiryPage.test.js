@@ -5,6 +5,7 @@ import * as Vue from 'vue'
 import { parse, compileScript } from '@vue/compiler-sfc'
 import { createInquiryList } from '../src/pages/householdInquiryList.js'
 import * as inquiryUtils from '../src/pages/householdInquiryUtils.js'
+import { businessPricingMonth } from '../src/pages/materialPricePriorityUtils.js'
 
 const renderer = Vue.createRenderer({
   createComment: () => ({}), insert() {}, remove() {}, parentNode: () => null, nextSibling: () => null,
@@ -15,7 +16,7 @@ function component(file, bindings) {
     .replace(/import\s*\{([^}]+)\}\s*from ['"]vue['"]/g, (_, names) => `const {${names.replace(/\bas\b/g, ':')}} = Vue`)
     .replace(/^import[\s\S]*?from ['"][^'"]+['"];?\r?\n/gm, '')
     .replace('export default', 'return')
-  const values = { Vue, ...inquiryUtils, ...bindings }
+  const values = { Vue, ...inquiryUtils, businessPricingMonth, ...bindings }
   const result = new Function(...Object.keys(values), script)(...Object.values(values))
   result.render = () => null
   return result
@@ -63,6 +64,41 @@ test('导入十月后切换到十月并清除原料号和分页条件，让导�
     assert.deepEqual(f.requests.at(-1), { sourceMonth: '2026-10', materialCode: '', page: 1, size: 20 })
     assert.equal(f.route.query.batchId, '17'); assert.equal(f.route.query.sourceMonth, '2026-10')
   } finally { f.app.unmount() }
+})
+
+test('无列表月份时打开导入默认业务当月，支持手选，跨年重开取新月份，恢复预览沿用原月', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-31T15:59:59Z') })
+  const open = Vue.ref(true)
+  const inspected = []
+  let savedPreview = null
+  const dialog = component('../src/components/household-inquiry/HouseholdInquiryImportDialog.vue', {
+    ElMessage: {}, householdImportApi: {}, sessionStorage: {},
+    createInquiryImportSession: () => ({
+      state: Vue.reactive({ preview: savedPreview }),
+      resume: async () => {}, dispose() {},
+      inspect: async (_, form) => inspected.push(form.sourceMonth),
+    }),
+  })
+  const app = renderer.createApp({ render: () => Vue.h(dialog, { modelValue: open.value, scope: 'finance/COMMERCIAL' }) })
+  const root = app.mount({})
+  const formState = () => root.$.subTree.component.setupState
+  async function reopen() {
+    open.value = false; await settle()
+    open.value = true; await settle()
+  }
+  try {
+    await settle()
+    assert.equal(formState().form.sourceMonth, '2026-12')
+    formState().form.sourceMonth = '2026-09'
+    await formState().inspect()
+    assert.deepEqual(inspected, ['2026-09'])
+    t.mock.timers.tick(1000)
+    await reopen()
+    assert.equal(formState().form.sourceMonth, '2027-01')
+    savedPreview = { content: { sourceMonth: '2026-08' } }
+    await reopen()
+    assert.equal(formState().form.sourceMonth, '2026-08')
+  } finally { app.unmount() }
 })
 
 test('导入沿用列表所选月份，完成事件使用实际发布预览的来源月份', async () => {

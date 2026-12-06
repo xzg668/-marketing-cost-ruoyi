@@ -74,6 +74,14 @@ export const prepareQuoteModelProduct = (oaNo, itemId, selection) =>
     method: 'POST', body: selection, suppressErrorToast: true,
   })
 
+export const fetchQuoteProductFees = (oaNo, itemId, params) =>
+  request(`/api/v1/quote-requests/${encodePath(oaNo)}/items/${encodePath(itemId)}/product-fees`, { params, suppressErrorToast: true })
+
+export const requestQuoteProductFees = (oaNo, itemId, params) =>
+  request(`/api/v1/quote-requests/${encodePath(oaNo)}/items/${encodePath(itemId)}/product-fees/request`, {
+    method: 'POST', params, suppressErrorToast: true,
+  })
+
 export const fetchQuoteCostingWorkbench = (oaNo, itemId) =>
   request(`/api/v1/quote-requests/${encodePath(oaNo)}/items/${encodePath(itemId)}/costing-workbench`)
 
@@ -131,6 +139,9 @@ export const fetchQuotePriceTypeRecognition = (oaNo, itemId, params) =>
 
 export const fetchQuotePricePrepare = (oaNo, itemId, params) =>
   request(`/api/v1/quote-requests/${encodePath(oaNo)}/items/${encodePath(itemId)}/price-prepare`, { params })
+
+export const fetchQuoteGapMaterials = (oaNo, itemId, params) =>
+  request(`/api/v1/quote-requests/${encodePath(oaNo)}/items/${encodePath(itemId)}/price-prepare/gap-materials`, { params })
 
 export const checkQuotePriceSources = (oaNo, itemId, body = {}) =>
   request(`/api/v1/quote-requests/${encodePath(oaNo)}/items/${encodePath(itemId)}/price-prepare/check`, {

@@ -17,19 +17,36 @@
       <p v-if="manufacturing.source?.unavailableReason" role="alert">{{ manufacturing.source.unavailableReason }}</p>
       <p v-else-if="!pendingNodes.length && !completedInputs.length" role="status">当前没有待技术填写的节点。</p>
       <div v-if="pendingNodes.length" class="task-head" aria-hidden="true">
-        <span>零件</span><span>图号</span><span>形态属性</span><span>待补内容</span>
+        <span>零件</span><span>图号</span><span>{{ pendingNodes.some(node => node.recipeComponents?.length) ? '形态 / 配方组分' : '形态属性' }}</span><span>待补内容</span>
       </div>
       <button v-for="node in pendingNodes" :key="node.sourceNodeId" type="button" class="task-row"
         :aria-expanded="String(node.sourceNodeId) === String(activeNodeId)" :disabled="busy" @click="toggle(node)">
         <strong>{{ node.name }}</strong><span>{{ node.drawingNo }}</span>
-        <span class="shape-cell" :title="node.catalogShape && '档案形态：' + node.catalogShape">{{ supplyLabels[node.effectiveShape || node.supplyMode] ? supplyLabels[node.effectiveShape || node.supplyMode] + '件' : node.effectiveShape === 'VIRTUAL' ? '虚拟件' : '待确认' }}</span>
-        <b>{{ node.state === 'SUPPLY_NEEDED' ? '选择形态' : '填写用料' }}</b>
+        <template v-if="node.recipeComponents?.length">
+          <span><span v-for="part in node.recipeComponents" :key="part.model" class="recipe-line">{{ part.model }} · {{ part.materialNo || (part.candidates?.length ? '待选料号' : '按型号') }} · {{ drawingRecipePrice(manufacturing.priceRequirements, part.priceKey || part.materialNo, part.unit) }}</span></span>
+          <b>{{ manufacturingEditable ? '填写组分用料' : '待补组分用料' }}</b>
+        </template>
+        <template v-else>
+          <span class="shape-cell" :title="node.catalogShape && '档案形态：' + node.catalogShape">{{ supplyLabels[node.effectiveShape || node.supplyMode] ? supplyLabels[node.effectiveShape || node.supplyMode] + '件' : node.effectiveShape === 'VIRTUAL' ? '虚拟件' : '待确认' }}</span>
+          <b>{{ node.state === 'SUPPLY_NEEDED' ? '待确认形态' : '待补用料' }}</b>
+        </template>
       </button>
-      <details v-if="completedInputs.length" class="completed-inputs" :open="pendingNodes.length === 0">
-        <summary>修改已填资料（{{ completedInputs.length }}）</summary>
+      <p v-for="message in blockingMessages" :key="message" role="status">{{ message }}</p>
+      <el-button v-if="manufacturingEditable && canConfirmDrawingRelations(manufacturing)" :disabled="busy" @click="confirmRelations">重新核实制造件关系</el-button>
+      <details v-if="previousDrawingDraft" class="completed-inputs">
+        <summary>查看图库修正前保存的用料</summary>
+        <p v-for="part in previousDrawingDraft.supplies" :key="part.sourceNodeId">
+          {{ part.drawingNo }} · {{ part.itemNo }}<template v-if="part.quantityPerParent != null"> · 每份用量 {{ part.quantityPerParent }} {{ part.unit }}</template>
+        </p>
+        <p v-for="part in previousDrawingDraft.items" :key="part.itemKey">
+          {{ part.parentMaterialNo }} · {{ part.rawMaterialNo }} · 单件用量 {{ part.quantityPerParent }} {{ part.unit }}
+        </p>
+      </details>
+      <details v-if="completedInputs.length" class="completed-inputs">
+        <summary>{{ manufacturingEditable ? '修改已填资料' : '查看已填资料' }}（{{ completedInputs.length }}）</summary>
         <button v-for="node in completedInputs" :key="node.sourceNodeId" type="button" class="task-row"
           :aria-expanded="String(node.sourceNodeId) === String(activeNodeId)" :disabled="busy" @click="toggle(node)">
-          <strong>{{ node.name }}</strong><span>{{ node.drawingNo }}</span><b>{{ String(node.sourceNodeId) === String(activeNodeId) ? '收起' : '修改' }}</b>
+          <strong>{{ node.name }}</strong><span>{{ node.drawingNo }}</span><b>{{ String(node.sourceNodeId) === String(activeNodeId) ? '收起' : manufacturingEditable ? '修改' : '查看' }}</b>
         </button>
       </details>
       <div v-if="activeNodeId != null" ref="activeMaterial" class="task-editor">
@@ -39,8 +56,15 @@
           @saved="saved" @open-price="emit('open-price')" />
       </div>
     </section>
+    <section v-if="manufacturing?.historical && savedComponents.length" aria-label="已提交的配方用料">
+      <h3>已提交的配方用料</h3>
+      <p v-for="part in savedComponents" :key="part.sourceNodeId">
+        {{ part.drawingNo }} · {{ part.catalogMatched ? part.itemNo : '按型号' }} · 每份配方 {{ part.quantityPerParent }} {{ part.unit }}
+      </p>
+    </section>
     <p v-if="focusUnavailable" role="status">所选节点的图库版本或待补状态已变化，请核对当前明细。</p>
     <TechnicalDataDrawingForm ref="drawingForm" :product-id="productId" :oa-no="oaNo"
+      :manufacturing-nodes="manufacturing?.source?.nodes" :recipe-prices="manufacturing?.priceRequirements"
       :source-revision="!historical && !dirtyParts.manufacturing && !dirtyParts.complete ? sourceRevision : undefined"
       :hold-source-updates="dirtyParts.manufacturing" :editable="drawingEditable && !activeNodeId" :version-id="drawingVersionId" integrated
       :compact="taskView" :expanded-node-id="taskView ? null : activeNodeId" @loaded="drawingLoaded" @dirty="setDirty('drawing', $event)"
@@ -68,34 +92,62 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { fetchTechnicalDataManufacturing, fetchTechnicalBom } from '../../api/technicalDataTasks'
+import { fetchTechnicalDataManufacturing, fetchTechnicalBom, saveTechnicalDataManufacturing } from '../../api/technicalDataTasks'
 import TechnicalDataDrawingForm from './TechnicalDataDrawingForm.vue'
 import TechnicalDataManufacturingForm from './TechnicalDataManufacturingForm.vue'
 import TechnicalCompleteBomForm from './TechnicalCompleteBomForm.vue'
 
-import { pendingDrawingNodes, supplyLabels } from '../../utils/technicalBomWorkbench'
+import { canConfirmDrawingRelations, drawingRecipeChildIds, drawingRecipePrice, pendingDrawingNodes, supplyLabels } from '../../utils/technicalBomWorkbench'
 
 const props = defineProps({ productId: Number, oaNo: String, drawingEditable: Boolean, manufacturingEditable: Boolean,
-  drawingVersionId: Number, manufacturingVersionId: Number, focusNodeId: String, focusVersion: String, historical: Boolean, priceEditable: Boolean, previewContext: Object, sourceRevision: String })
+  drawingVersionId: Number, manufacturingVersionId: Number, focusNodeId: String, focusVersion: String, historical: Boolean, priceEditable: Boolean, previewContext: Object, bomIssues: Array, sourceRevision: String })
 const emit = defineEmits(['dirty', 'busy', 'saved', 'open-price'])
 const drawingForm = ref(null), manufacturingForm = ref(null), activeNodeId = ref(null)
 const completeForm = ref(null), bomState = ref(null), loading = ref(false), sourceError = ref('')
 const technicalPath = computed(() => !!bomState.value?.bom || bomState.value?.source?.state === 'MISSING')
 const manufacturing = ref(null), manufacturingError = ref('')
+const savedComponents = computed(() => (manufacturing.value?.saved?.supplies || []).filter(part => part.quantityPerParent != null))
+const previousDrawingDraft = computed(() => {
+  const saved = manufacturing.value?.saved
+  const current = manufacturing.value?.source?.sourceVersionId
+  return current && saved?.evidence?.drawingSourceVersionId && String(current) !== String(saved.evidence.drawingSourceVersionId)
+    && (saved.supplies?.length || saved.items?.length) ? saved : null
+})
 const dirtyParts = reactive({ drawing: false, manufacturing: false, complete: false })
 const busyParts = reactive({ drawing: false, manufacturing: false, source: false, complete: false, entry: false })
 const busy = computed(() => Object.values(busyParts).some(Boolean))
 const activeMaterial = ref(null)
-const taskView = computed(() => props.manufacturingEditable && !props.historical && !manufacturing.value?.historical)
+const taskView = computed(() => !props.historical && !manufacturing.value?.historical)
 const pendingNodes = computed(() => pendingDrawingNodes(manufacturing.value))
 const completedInputs = computed(() => {
   const saved = manufacturing.value?.saved
   const ids = new Set([...(saved?.items || []).map(row => String(row.parentSourceNodeId)),
     ...(saved?.supplies || []).map(row => String(row.sourceNodeId))])
   const pending = new Set(pendingNodes.value.map(row => String(row.sourceNodeId)))
-  return (manufacturing.value?.source?.nodes || []).filter(row => ids.has(String(row.sourceNodeId))
+  const children = drawingRecipeChildIds(manufacturing.value?.source?.nodes)
+  return (manufacturing.value?.source?.nodes || []).filter(row => (row.recipeComponents?.length || row.supplyMode || ids.has(String(row.sourceNodeId)))
+    && !children.has(String(row.sourceNodeId))
     && !pending.has(String(row.sourceNodeId)) && expandable(row))
 })
+const blockingMessages = computed(() => {
+  const messages = (manufacturing.value?.source?.nodes || [])
+    .filter(node => ['WAIT_FINANCE', 'ERROR'].includes(node.state))
+    .map(node => [node.drawingNo, node.name, node.message].filter(Boolean).join(' · '))
+  return [...new Set([...messages, ...(props.bomIssues || []).map(issue => issue.message).filter(Boolean)])]
+})
+async function confirmRelations() {
+  const current = manufacturing.value
+  if (busy.value || dirtyParts.manufacturing || !props.manufacturingEditable || !canConfirmDrawingRelations(current)) return
+  setBusy('manufacturing', true)
+  try {
+    const checked = await saveTechnicalDataManufacturing(props.productId, {
+      expectedVersion: current.expectedVersion, sourceVersionId: current.source.sourceVersionId,
+      sourceFingerprint: current.source.fingerprint, items: [],
+    })
+    await saved({ next: false, expectedVersion: checked.expectedVersion })
+  } catch (cause) { manufacturingError.value = cause?.message || '制造件关系核实失败，请刷新后重试' }
+  finally { setBusy('manufacturing', false) }
+}
 const savedFocus = ref(null)
 const focusUnavailable = computed(() => !!props.focusNodeId && !(savedFocus.value && String(manufacturing.value?.source?.sourceVersionId) === String(savedFocus.value.version)
   && expandable({ sourceNodeId: savedFocus.value.node })) && !!manufacturing.value && !props.historical
@@ -153,11 +205,12 @@ function expandable(row) {
   if (manufacturing.value.historical) return manufacturing.value.saved?.items?.some(item => String(item.parentSourceNodeId) === String(row.sourceNodeId))
     || manufacturing.value.saved?.supplies?.some(item => String(item.sourceNodeId) === String(row.sourceNodeId))
   const node = sourceNode(row)
-  return node && (node.supplyMode || ['MISSING_RAW', 'SUPPLY_NEEDED'].includes(node.state))
+  return node && (node.recipeComponents?.length || node.supplyMode || ['MISSING_RAW', 'SUPPLY_NEEDED'].includes(node.state))
 }
 function nodeAction(row) {
   if (String(activeNodeId.value) === String(row.sourceNodeId)) return '收起明细'
   const node = sourceNode(row)
+  if (node?.recipeComponents?.length) return props.manufacturingEditable ? '填写组分用料' : '查看组分用料'
   if (node?.state === 'SUPPLY_NEEDED') return props.manufacturingEditable ? '选择供货方式' : '查看供货方式'
   const mode = manufacturing.value?.historical
     ? manufacturing.value.saved?.supplies?.find(item => String(item.sourceNodeId) === String(row.sourceNodeId))?.mode : node?.supplyMode
@@ -210,6 +263,7 @@ onBeforeUnmount(() => { generation++; entryGeneration++ })
 .task-head { gap:8px; padding:6px 12px; border-bottom:1px solid #d5dfe8; background:#f5f7fa; color:#626f7d; font-size:12px; }
 .task-row { width:100%; text-align:left; align-items:baseline; gap:8px; border:0; border-bottom:1px solid #dde4eb; padding:12px; color:inherit; background:white; cursor:pointer; font:inherit; }
 .task-row b { color:#225987; font-size:13px; }
+.recipe-line { display:block; overflow-wrap:anywhere; }
 .task-row .shape-cell { color:#34475a; }
 .task-row:hover,.task-row[aria-expanded=true] { background:#edf4fa; }
 .task-row:focus-visible { outline:2px solid #225987; outline-offset:-2px; }

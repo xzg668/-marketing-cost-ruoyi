@@ -48,12 +48,31 @@ export function manufacturingNodeRows(rows, sourceNodeId) {
 
 export const supplyLabels = { MANUFACTURE: '自制', OUTSOURCE: '委外加工', PURCHASE: '采购' }
 
+export function drawingRecipePrice(prices, priceKey, unit) {
+  if (!priceKey) return '价格待核实'
+  const row = prices?.find(item => item.materialNo === priceKey && item.role === 'DRAWING_PURCHASE'
+    && (!item.priceUnit || item.priceUnit === unit))
+  if (!row) return '价格待核实'
+  if (row.status === 'OK' && Number(row.unitPrice) > 0)
+    return `有价 · ${row.unitPrice} 元${unit ? '/' + unit : ''}`
+  if (row.status === 'MISSING_PRICE') return '缺价'
+  return row.message ? `价格待核实 · ${row.message}` : '价格待核实'
+}
+
+// A resolved recipe is edited at its original drawing row; its purchase children feed costing.
+export function drawingRecipeChildIds(nodes = []) {
+  const parents = new Set(nodes.filter(node => node.recipeComponents?.length).map(node => node.sourceSequence))
+  return new Set(nodes.filter(node => node.parentSourceSequence && parents.has(node.parentSourceSequence))
+    .map(node => String(node.sourceNodeId)))
+}
+
 export function drawingSupplyRows(state) {
   const saved = state?.saved?.supplies || []
   if (state?.historical) return saved
   const byId = new Map(saved.map(row => [String(row.sourceNodeId), row]))
+  const children = drawingRecipeChildIds(state?.source?.nodes)
   return (state?.source?.nodes || [])
-    .filter(row => row.state === 'SUPPLY_NEEDED' || row.supplyMode)
+    .filter(row => !children.has(String(row.sourceNodeId)) && (row.recipeComponents?.length || row.state === 'SUPPLY_NEEDED' || row.supplyMode))
     .map(row => ({ ...byId.get(String(row.sourceNodeId)), ...row, mode: row.supplyMode }))
 }
 
@@ -83,6 +102,14 @@ export function pendingDrawingNodes(state) {
           && ['MATCHED','NO_SCRAP_CONFIRMED'].includes(item.evidence?.scrapStatus)) completed.add(String(item.parentSourceNodeId))
     }
   }
-  return (source?.nodes || []).filter(node => node.state === 'SUPPLY_NEEDED'
+  return (source?.nodes || []).filter(node => node.state === 'RECIPE_NEEDED' || node.state === 'SUPPLY_NEEDED'
     || node.state === 'MISSING_RAW' && !completed.has(String(node.sourceNodeId)))
+}
+
+export function canConfirmDrawingRelations(state) {
+  const source = state?.source
+  return Boolean(state?.editable && !state.historical && source?.sourceVersionId && source.fingerprint
+    && !source.unavailableReason && source.nodes?.length && !state.saved?.items?.length
+    && (state.issues?.length || !state.bomComposed)
+    && source.nodes.every(node => ['DRAWING_READY', 'U9_READY', 'PURCHASE'].includes(node.state)))
 }

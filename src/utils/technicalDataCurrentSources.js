@@ -37,7 +37,7 @@ export function startTechnicalSourceRefresh(refresh, enabled, {
     return running
   }
   const visible = () => { if (!page.hidden) void check() }
-  const timer = every(() => void check(), 30000)
+  const timer = every(() => { if (!running) void check() }, 30000)
   page.addEventListener('visibilitychange', visible)
   return { check, stop() { stopped = true; stop(timer); page.removeEventListener('visibilitychange', visible) } }
 }
