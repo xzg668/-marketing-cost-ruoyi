@@ -82,6 +82,11 @@ export const requestQuoteProductFees = (oaNo, itemId, params) =>
     method: 'POST', params, suppressErrorToast: true,
   })
 
+export const submitQuoteProductFees = (oaNo, itemId, params, expectedVersion) =>
+  request(`/api/v1/quote-requests/${encodePath(oaNo)}/items/${encodePath(itemId)}/product-fees/submit`, {
+    method: 'POST', params, body: { expectedVersion }, suppressErrorToast: true,
+  })
+
 export const fetchQuoteCostingWorkbench = (oaNo, itemId) =>
   request(`/api/v1/quote-requests/${encodePath(oaNo)}/items/${encodePath(itemId)}/costing-workbench`)
 

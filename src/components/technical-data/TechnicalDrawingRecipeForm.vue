@@ -38,7 +38,7 @@ import { fetchDrawingMaterialOptions, saveDrawingSupply } from '../../api/techni
 import { drawingRecipePrice } from '../../utils/technicalBomWorkbench'
 import TechnicalMaterialLookup from './TechnicalMaterialLookup.vue'
 
-const props = defineProps({ row: Object, state: Object, productId: Number, editable: Boolean })
+const props = defineProps({ row: Object, state: Object, productId: Number, editable: Boolean, trial: Boolean })
 const emit = defineEmits(['dirty', 'busy', 'error', 'saved'])
 const parts = ref([]), saving = ref(false), dirty = ref(false)
 watch(() => props.row.recipeComponents, components => {
@@ -58,7 +58,7 @@ function unit(part) {
 function lookup(keyword) { return fetchDrawingMaterialOptions(props.productId, keyword) }
 function changed() { dirty.value = true; emit('error', ''); emit('dirty', true) }
 async function save(next = false) {
-  if (!props.editable || saving.value) return
+  if (props.trial || !props.editable || saving.value) return
   const components = parts.value.map(part => ({
     model: part.model, materialNo: part.materialNo.trim() || null, quantityPerParent: part.quantity.trim(),
     ...(!part.materialNo.trim() ? { unit: unit(part) } : {}),

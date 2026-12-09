@@ -21,8 +21,13 @@
             <el-radio-group v-if="type === 'DIRECT' && (canEdit || previewData)" v-model="mode" :disabled="busy" size="small">
               <el-radio-button value="REFERENCE">参考料号</el-radio-button>
               <el-radio-button value="UPLOAD">上传工时表</el-radio-button>
+              <el-radio-button v-if="workspace.manualEntryAllowed" value="MANUAL">直接填写</el-radio-button>
             </el-radio-group>
             <strong>{{ salaryAmountText(line(type)?.amount) }} 元／只</strong>
+          </div>
+          <div v-if="type === 'DIRECT' && mode === 'MANUAL'" class="direct-adjustment">
+            <label>直接人工工资（元／只） <input v-model="form.amount" inputmode="decimal" :disabled="!canEdit || !workspace.manualEntryAllowed || busy"></label>
+            <label>备注说明（必填） <textarea v-model="form.note" maxlength="500" rows="2" :disabled="!canEdit || !workspace.manualEntryAllowed || busy"></textarea></label>
           </div>
           <template v-if="type === 'DIRECT' && mode === 'UPLOAD'">
             <div class="upload-actions">
@@ -41,15 +46,15 @@
               </table>
             </details>
           </template>
-          <div v-if="type === 'INDIRECT' && mode === 'UPLOAD' && (canEdit || previewData)" class="indirect-choice">
+          <div v-if="type === 'INDIRECT' && mode !== 'REFERENCE' && (canEdit || previewData)" class="indirect-choice">
             <span>是否有辅助人员工资</span>
             <el-radio-group :model-value="form.hasIndirectSalary" aria-label="是否有辅助人员工资"
               :disabled="!canEdit || busy" @change="chooseIndirect">
               <el-radio :value="true">是</el-radio><el-radio :value="false">否</el-radio>
             </el-radio-group>
           </div>
-          <template v-if="(type === 'DIRECT' && mode === 'REFERENCE') || (type === 'INDIRECT' && mode === 'UPLOAD' && form.hasIndirectSalary === true)">
-            <p v-if="canEdit" class="hint">{{ mode === 'REFERENCE' ? '按料号或型号选择参考成品。只有直接人工时，辅助人员工资按 0 计。' : '选择参考成品，带出辅助人员工资。' }}</p>
+          <template v-if="(type === 'DIRECT' && mode === 'REFERENCE') || (type === 'INDIRECT' && mode !== 'REFERENCE' && form.hasIndirectSalary === true)">
+            <p v-if="canEdit" class="hint">{{ mode === 'REFERENCE' ? '选一次参考成品，同时带入直接人工和辅助人员工资。参考成品只有直接人工时，辅助人员工资按 0 计。' : '选择参考成品，带出辅助人员工资。' }}</p>
             <template v-if="(canEdit || previewData) && picking">
               <div class="search-bar">
                 <el-input v-model="keyword" :disabled="!canEdit || busy" placeholder="输入参考产品料号或型号" @keyup.enter="search" />
@@ -71,11 +76,27 @@
               <el-button v-if="canEdit && !picking" link type="primary" :disabled="!canEdit || busy" @click="picking = true">更换参考产品</el-button>
             </div>
           </template>
+          <div v-if="type === 'DIRECT' && mode === 'REFERENCE' && selected?.direct" class="direct-adjustment">
+            <span>CMS 参考工资 {{ selected.direct.amountYuan }} 元／只</span>
+            <span v-if="selected.approvedDirect">最近审批采用 {{ approvedAmount }} 元／只</span>
+            <template v-if="canEdit">
+              <label>直接工资取值
+                <select v-model="form.adjustMode" :disabled="busy" @change="form.adjustValue = form.adjustMode === 'FACTOR' ? '1' : selected.direct.amountYuan">
+                  <option value="DEFAULT">沿用参考工资</option><option value="FACTOR">乘系数</option><option value="AMOUNT">直接改金额</option>
+                </select>
+              </label>
+              <label v-if="form.adjustMode !== 'DEFAULT'">{{ form.adjustMode === 'FACTOR' ? '工资系数' : '采用金额（元／只）' }}
+                <input v-model="form.adjustValue" inputmode="decimal" :disabled="busy">
+              </label>
+              <small v-if="adjustment && adjustedAmount == null" class="invalid">请输入非负数，最多六位小数。</small>
+            </template>
+            <span v-if="adjustment && adjustedAmount != null">{{ adjustment.mode === 'FACTOR' ? selected.direct.amountYuan + ' × ' + adjustment.value : '技术填写' }} ＝ {{ adjustedAmount }} 元／只</span>
+          </div>
           <p v-if="type === 'INDIRECT' && zeroIndirect" class="hint">{{ mode === 'REFERENCE' ? '参考成品无辅助人员工资，按 0 计。' : '已选无辅助人员工资，按 0 计。' }}</p>
           <p v-else-if="type === 'INDIRECT' && mode === 'REFERENCE'" class="hint">随直接人工参考，自动带出。</p>
           <details v-if="line(type)?.source"><summary>明细</summary>
             <table><thead><tr><th>参考料号</th><th>生效期间</th><th>科目</th><th>金额（元）</th></tr></thead>
-              <tbody><tr><td>{{ selected?.materialNo }}</td><td>{{ line(type).source.sourcePeriod }}</td><td>{{ line(type).source.subjectCode }} / {{ line(type).source.subjectName }}</td><td>{{ salaryAmountText(line(type).amount) }}</td></tr></tbody>
+              <tbody><tr><td>{{ selected?.materialNo }}</td><td>{{ line(type).source.sourcePeriod }}</td><td>{{ line(type).source.subjectCode }} / {{ line(type).source.subjectName }}</td><td>{{ salaryAmountText(line(type).source.amountYuan) }}</td></tr></tbody>
             </table>
           </details>
         </section>
@@ -92,7 +113,7 @@ import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { discardTemporaryTechnicalAttachment, fetchTechnicalDataSalary, fetchTechnicalDataSalaryReferences, saveTechnicalDataSalary, previewTechnicalDataSalaryUpload, downloadTechnicalDataSalary,
   fetchTechnicalDataSalaryPdf, uploadTechnicalDataSalaryPdf, downloadTechnicalDataSalaryPdf } from '../../api/technicalDataTasks'
-import { salaryAmountText, salaryReferencePayload, salaryUploadPayload, salaryTotal } from '../../utils/technicalDataSalary'
+import { salaryManualPayload, adjustedDirectSalary, salaryAmountText, salaryReferencePayload, salaryUploadPayload, salaryTotal } from '../../utils/technicalDataSalary'
 import { showErrorOnce } from '../../utils/errorHandler'
 
 const props = defineProps({ productId: Number, editable: Boolean, versionId: Number, previewData: Object })
@@ -101,9 +122,16 @@ const workspace = ref(null), mode = ref('REFERENCE'), originalKey = ref(''), key
 const loading = ref(false), saving = ref(false), searching = ref(false), uploading = ref(false), downloading = ref(false)
 const searched = ref(false), picking = ref(true), uploadIssues = ref([]), fileInputs = ref([])
 const pdfDocument = ref(null), pdfInput = ref(null), pdfUploading = ref(false), pdfError = ref('')
-const buffers = reactive({ REFERENCE: { reference: null, upload: null }, UPLOAD: { reference: null, upload: null, hasIndirectSalary: null } })
+const manualBuffer = () => ({ reference: null, amount: '', note: '', hasIndirectSalary: null })
+const buffers = reactive({ MANUAL: manualBuffer(), REFERENCE: { reference: null, upload: null, adjustMode: 'DEFAULT', adjustValue: '' }, UPLOAD: { reference: null, upload: null, hasIndirectSalary: null } })
 const form = computed(() => buffers[mode.value])
 const selected = computed(() => form.value.reference)
+const adjustment = computed(() => mode.value === 'REFERENCE' && form.value.adjustMode !== 'DEFAULT'
+  ? { mode: form.value.adjustMode, value: form.value.adjustValue } : null)
+const approvedAmount = computed(() => selected.value?.approvedDirect
+  ? adjustedDirectSalary(selected.value.approvedDirect.base, selected.value.approvedDirect.adjustment) : null)
+const adjustedAmount = computed(() => adjustment.value ? adjustedDirectSalary(selected.value?.direct?.amountYuan, adjustment.value)
+  : approvedAmount.value ?? selected.value?.direct?.amountYuan)
 const fileInput = computed(() => fileInputs.value[0])
 let generation = 0
 const canEdit = computed(() => !props.previewData && props.editable && workspace.value?.editable)
@@ -111,34 +139,39 @@ const busy = computed(() => loading.value || saving.value || searching.value || 
 const zeroIndirect = computed(() => mode.value === 'REFERENCE'
   ? !!selected.value?.direct && !selected.value.indirect && !selected.value.issues?.length
   : form.value.hasIndirectSalary === false)
-const complete = computed(() => mode.value === 'REFERENCE' ? !!selected.value?.direct && !selected.value.issues?.length
-  : form.value.upload && !uploadIssues.value.length && (zeroIndirect.value || form.value.hasIndirectSalary === true && selected.value?.indirect))
+const complete = computed(() => mode.value === 'REFERENCE' ? adjustedAmount.value != null && !!selected.value?.direct && !selected.value.issues?.length
+  : (mode.value === 'MANUAL' ? workspace.value?.manualEntryAllowed && /^\d{1,12}(\.\d{1,6})?$/.test(form.value.amount) && form.value.note?.trim()
+    : form.value.upload && !uploadIssues.value.length) && (zeroIndirect.value || form.value.hasIndirectSalary === true && selected.value?.indirect))
 const savedFile = computed(() => workspace.value?.items.find(row => row.laborType === 'DIRECT')?.source?.upload)
-const currentKey = computed(() => JSON.stringify([mode.value, selected.value?.fingerprint, form.value.upload?.fileSha256, form.value.hasIndirectSalary]))
+const currentKey = computed(() => JSON.stringify([mode.value, selected.value?.fingerprint, form.value.upload?.fileSha256, form.value.hasIndirectSalary, adjustment.value, form.value.amount, form.value.note]))
 watch(busy, value => emit('busy', value))
 watch([currentKey, () => mode.value === 'UPLOAD' && uploadIssues.value.length > 0],
   () => emit('dirty', currentKey.value !== originalKey.value || (mode.value === 'UPLOAD' && uploadIssues.value.length > 0)))
 watch(mode, () => { generation++; references.value = []; searched.value = false; keyword.value = ''; picking.value = !selected.value })
 onBeforeUnmount(() => { generation++ })
 function line(type) {
+  if (type === 'DIRECT' && mode.value === 'MANUAL') return { amount: form.value.amount || null }
+
   if (type === 'DIRECT' && mode.value === 'UPLOAD') return form.value.upload ? { amount: form.value.upload.amountYuan } : null
   if (type === 'INDIRECT' && zeroIndirect.value) return { amount: 0 }
   const item = selected.value?.[type === 'DIRECT' ? 'direct' : 'indirect']
-  if (item) return { amount: item.amountYuan, source: item }
+  if (item) return { amount: type === 'DIRECT' ? adjustedAmount.value : item.amountYuan, source: item }
   if (canEdit.value && mode.value === 'UPLOAD' && !selected.value) return null
   const saved = workspace.value?.entryMode === mode.value && workspace.value.items.find(row => row.laborType === type)
   return saved ? { amount: saved.amount, source: null } : null
 }
 function restore(data) {
   workspace.value = data
-  const savedMode = data.entryMode === 'UPLOAD' ? 'UPLOAD' : 'REFERENCE'
+  const savedMode = ['UPLOAD','MANUAL'].includes(data.entryMode) ? data.entryMode : 'REFERENCE'
   const direct = data.items.find(row => row.laborType === 'DIRECT')?.source
   const indirect = data.items.find(row => row.laborType === 'INDIRECT')?.source
-  buffers.REFERENCE = { reference: null, upload: null }
+  buffers.REFERENCE = { reference: null, upload: null, adjustMode: direct?.directAdjustment?.mode ?? 'DEFAULT',
+    adjustValue: direct?.directAdjustment?.value ?? '' }
+  buffers.MANUAL = { ...manualBuffer(), amount: direct?.manual?.amount ?? '', note: direct?.manual?.note ?? '' }
   buffers.UPLOAD = { reference: null, upload: null, hasIndirectSalary: null }
   buffers[savedMode].reference = indirect?.reference ?? direct?.reference ?? null
   buffers[savedMode].upload = direct?.upload ?? null
-  if (savedMode === 'UPLOAD') buffers.UPLOAD.hasIndirectSalary = indirect?.noIndirectSalary ? false : indirect?.reference ? true : null
+  if (savedMode !== 'REFERENCE') buffers[savedMode].hasIndirectSalary = indirect?.noIndirectSalary ? false : indirect?.reference ? true : null
   mode.value = savedMode; picking.value = !selected.value; searched.value = false; uploadIssues.value = []
   originalKey.value = currentKey.value
   emit('dirty', false)
@@ -156,11 +189,12 @@ async function search() {
   if (busy.value) return
   const request = generation
   searching.value = true; references.value = []; searched.value = true
-  try { const data = await fetchTechnicalDataSalaryReferences(props.productId, keyword.value.trim(), mode.value); if (request === generation) references.value = data }
+  try { const data = await fetchTechnicalDataSalaryReferences(props.productId, keyword.value.trim(), mode.value === 'MANUAL' ? 'UPLOAD' : mode.value); if (request === generation) references.value = data }
   catch (error) { if (request === generation) showErrorOnce(error, '工资查询失败') }
   finally { searching.value = false }
 }
-function select(row) { form.value.reference = row; picking.value = false; searched.value = false }
+function select(row) { if (mode.value === 'REFERENCE') { form.value.adjustMode = 'DEFAULT'; form.value.adjustValue = '' }
+  form.value.reference = row; picking.value = false; searched.value = false }
 function chooseIndirect(value) {
   form.value.hasIndirectSalary = value
   form.value.reference = null
@@ -228,8 +262,7 @@ async function save(next) {
   const request = generation
   saving.value = true
   try {
-    const body = mode.value === 'UPLOAD' ? salaryUploadPayload(form.value.upload, selected.value, workspace.value.expectedVersion, form.value.hasIndirectSalary)
-      : salaryReferencePayload(selected.value, workspace.value.expectedVersion)
+    const body = currentPayload()
     const data = await saveTechnicalDataSalary(props.productId, body)
     if (request !== generation) return
     restore(data); saving.value = false
@@ -240,10 +273,19 @@ async function save(next) {
 }
 
 // The workbench owns the shared footer; validation and saving stay in this form.
-defineExpose({ getPreviewInputs: () => ({ salary: mode.value === 'UPLOAD' ? salaryUploadPayload(form.value.upload, selected.value, workspace.value.expectedVersion, form.value.hasIndirectSalary) : salaryReferencePayload(selected.value, workspace.value.expectedVersion) }), save, canSave: computed(() => canEdit.value && complete.value && !busy.value) })
+function currentPayload() {
+  const version = workspace.value.expectedVersion
+  if (mode.value === 'MANUAL') return salaryManualPayload(form.value.amount, form.value.note, selected.value, version, form.value.hasIndirectSalary)
+  if (mode.value === 'UPLOAD') return salaryUploadPayload(form.value.upload, selected.value, version, form.value.hasIndirectSalary)
+  return salaryReferencePayload(selected.value, version, adjustment.value)
+}
+defineExpose({ getPreviewInputs: () => ({ salary: currentPayload() }), save, canSave: computed(() => canEdit.value && complete.value && !busy.value) })
 </script>
 
 <style scoped>
+.direct-adjustment { display:flex; align-items:center; flex-wrap:wrap; gap:12px; margin-top:12px; font-size:14px; }
+.direct-adjustment input,.direct-adjustment select { padding:5px 8px; border:1px solid var(--el-border-color); border-radius:4px; }
+.direct-adjustment input { width:8em; }
 .indirect-choice { display:flex; flex-wrap:wrap; align-items:center; gap:8px 18px; }
 .salary-card { border: 1px solid var(--el-border-color); border-radius: 6px; padding: 18px; margin: 16px 0; }
 .card-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }

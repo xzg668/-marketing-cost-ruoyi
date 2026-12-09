@@ -3,6 +3,10 @@ export const auxiliaryAmountText = value => value == null ? '' : typeof value ==
 
 export const emptyAuxiliary = () => ({ reference: null, upload: null, items: [] })
 
+export function manualAuxiliary(amount) {
+  return { items: [{ itemKey: 'MANUAL_AUXILIARY', name: '辅料合计', amount: auxiliaryAmountText(amount) }] }
+}
+
 export function auxiliaryFromCms(source) {
   return { reference: source, upload: null, items: source.items.map(item => ({
     itemKey: `CMS:${item.sourceId}`, name: item.subjectName, sourceAmount: item.sourceAmount,
@@ -26,7 +30,7 @@ export function auxiliaryPayload(mode, form, expectedVersion) {
   })
   return { expectedVersion, entryMode: mode, items,
     ...(mode === 'REFERENCE' ? { referenceMaterialNo: form.reference?.materialNo, referenceFingerprint: form.reference?.fingerprint }
-      : { fileSha256: form.upload?.fileSha256 }) }
+      : mode === 'UPLOAD' ? { fileSha256: form.upload?.fileSha256 } : {}) }
 }
 
 export function auxiliaryTotal(items) {

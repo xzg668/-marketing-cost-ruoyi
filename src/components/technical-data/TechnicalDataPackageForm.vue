@@ -4,9 +4,12 @@
       <el-radio-group v-if="canEdit || previewData" v-model="mode" :disabled="busy" class="package-modes">
         <el-radio-button value="MANUAL">自行录入</el-radio-button>
         <el-radio-button value="REFERENCE">参考整套包装</el-radio-button>
+        <el-radio-button value="UPLOAD">上传模板</el-radio-button>
       </el-radio-group>
-      <p v-else class="hint">{{ mode === 'REFERENCE' ? '参考整套包装' : '自行录入' }} · 只读</p>
+      <p v-else class="hint">{{ mode === 'REFERENCE' ? '参考整套包装' : mode === 'UPLOAD' ? '上传模板' : '自行录入' }} · 只读</p>
 
+      <TechnicalMaterialUpload v-if="canEdit && mode === 'UPLOAD'" type="PACKAGE" :disabled="busy"
+        :has-entries="Boolean(form.items.length)" :import-file="importFile" />
       <template v-if="mode === 'REFERENCE' && (canEdit || previewData)">
         <div class="search-bar">
           <el-input v-model="keyword" :disabled="!canEdit || busy" placeholder="成品料号 / 型号 / 规格 / 包装组件码" clearable @keyup.enter="searchReferences" />
@@ -39,7 +42,7 @@
       </div>
       <div class="parent-quantity">
         <label for="package-parent-base-quantity">本次母件底数 <em>*</em></label>
-        <input id="package-parent-base-quantity" v-model="form.parentBaseQuantity" aria-label="本次母件底数" type="number" step="any" min="0" :disabled="!canEdit || busy" placeholder="请填写" />
+        <input id="package-parent-base-quantity" v-model="form.parentBaseQuantity" aria-label="本次母件底数" type="number" step="any" min="0" :disabled="!canEdit || busy || mode === 'UPLOAD'" placeholder="请填写" />
         <span>件产品</span>
       </div>
       <p class="hint">每产品子件用量＝子件原始用量 ÷ 母件底数。例如这批包装供 150 件产品使用，母件底数填 150；纸箱、垫板等填写这批包装的总用量。</p>
@@ -47,22 +50,30 @@
         :title="canEdit ? '旧稿未保存母件底数，请重新选择参考包装或核实底数与子件原始用量后保存。' : '历史版本按当时保存的用量口径展示，未改写历史成本。'" />
       <div v-if="(canEdit || previewData) && mode === 'MANUAL'" class="row-actions">
         <el-button :disabled="!canEdit || busy" @click="childDialog = true">选择已有包装子件</el-button>
-        <el-button :disabled="!canEdit || busy" @click="form.items.push(packageRow())">新增无料号子件</el-button>
+        <el-button :disabled="!canEdit || busy" @click="form.items.push(packageRow())">新增包装子件</el-button>
       </div>
       <div class="table-scroll">
         <table class="package-items">
-          <thead><tr><th>子件料号</th><th>名称 <em>*</em></th><th>型号／图号</th><th>规格</th><th>子件原始用量 <em>*</em></th><th>单位 <em>*</em></th><th>每产品用量</th><th v-if="canEdit">本月单价</th><th v-if="canEdit">操作</th></tr></thead>
+          <thead><tr><th>子件料号</th><th>名称 <em>*</em></th><th>型号／图号</th><th>规格</th><th>子件原始用量 <em>*</em></th><th>单位 <em>*</em></th><th>每产品用量</th><th v-if="canEdit">本月单价</th><th v-if="canEdit && mode !== 'UPLOAD'">操作</th></tr></thead>
           <tbody>
             <tr v-for="(row, index) in form.items" :key="row.sourceNodeId ? `source-${row.sourceParentNodeId}-${row.sourceNodeId}` : `manual-${index}`">
-              <td>{{ packageCode(row) || '随型号自动填写' }}</td>
-              <td><input v-if="canEdit && !hasSource(row)" v-model="row.componentName" :aria-label="`第${index + 1}行名称`" :disabled="!canEdit || busy" maxlength="255" /><span v-else>{{ row.componentName || '未提供' }}</span></td>
-              <td><input v-if="canEdit && !hasSource(row)" v-model="row.componentModel" :aria-label="`第${index + 1}行型号`" :disabled="!canEdit || busy" maxlength="64" placeholder="型号即料号" /><span v-else>{{ row.componentModel || '未提供' }}</span></td>
-              <td><input v-if="canEdit && !hasSource(row)" v-model="row.componentSpec" :aria-label="`第${index + 1}行规格`" :disabled="!canEdit || busy" maxlength="255" /><span v-else>{{ row.componentSpec || '未提供' }}</span></td>
-              <td><input v-model="row.quantity" :aria-label="`第${index + 1}行子件用量`" type="number" step="any" min="0" :disabled="!canEdit || busy" /></td>
-              <td><input v-if="canEdit && !hasSource(row)" v-model="row.unit" :aria-label="`第${index + 1}行单位`" :disabled="!canEdit || busy" maxlength="32" placeholder="如只、张" /><span v-else>{{ row.unit || '未提供' }}</span></td>
+              <td>
+                <template v-if="canEdit && mode === 'MANUAL'">
+                  <input :value="row.fromMaterialMaster ? row.componentMaterialNo : row.typedCode" :aria-label="`第${index + 1}行子件料号`"
+                    :disabled="busy" maxlength="64" placeholder="输入料号" @input="typeCode(row, $event.target.value)"
+                    @change="resolveCode(row)" @keydown.enter.prevent="resolveCode(row)" />
+                  <small v-if="row.codeIssue" role="status">{{ row.codeIssue }}</small>
+                </template>
+                <span v-else>{{ packageCode(row) || '—' }}</span>
+              </td>
+              <td><input v-if="canEdit && mode !== 'UPLOAD' && !hasSource(row)" v-model="row.componentName" :aria-label="`第${index + 1}行名称`" :disabled="!canEdit || busy" maxlength="255" /><span v-else>{{ row.componentName || '未提供' }}</span></td>
+              <td><input v-if="canEdit && mode !== 'UPLOAD' && !hasSource(row)" v-model="row.componentModel" :aria-label="`第${index + 1}行型号`" :disabled="!canEdit || busy" maxlength="64" placeholder="型号即料号" /><span v-else>{{ row.componentModel || '未提供' }}</span></td>
+              <td><input v-if="canEdit && mode !== 'UPLOAD' && !hasSource(row)" v-model="row.componentSpec" :aria-label="`第${index + 1}行规格`" :disabled="!canEdit || busy" maxlength="255" /><span v-else>{{ row.componentSpec || '未提供' }}</span></td>
+              <td><input v-model="row.quantity"  :aria-label="`第${index + 1}行子件用量`" :readonly="mode === 'UPLOAD'" type="number" step="any" min="0" :disabled="!canEdit || busy" /></td>
+              <td><input v-if="canEdit && mode !== 'UPLOAD' && !hasSource(row)" v-model="row.unit" :aria-label="`第${index + 1}行单位`" :disabled="!canEdit || busy" maxlength="32" placeholder="如只、张" /><span v-else>{{ row.unit || '未提供' }}</span></td>
               <td>{{ totalQuantity(row) }}</td>
               <td v-if="canEdit">{{ priceLabel(row) }}</td>
-              <td v-if="canEdit"><el-button link type="danger" :disabled="!canEdit || busy" @click="form.items.splice(index, 1)">删除</el-button></td>
+              <td v-if="canEdit && mode !== 'UPLOAD'"><el-button link type="danger" :disabled="!canEdit || busy" @click="form.items.splice(index, 1)">删除</el-button></td>
             </tr>
             <tr v-if="!form.items.length"><td :colspan="canEdit ? 9 : 7" class="empty">{{ canEdit ? '请选择包装来源或新增子件' : '暂无已保存包装明细' }}</td></tr>
           </tbody>
@@ -91,21 +102,24 @@ import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { fetchTechnicalDataPackage, fetchTechnicalDataPackageReferences, fetchTechnicalDataPackageMaterials, previewPackagePrices, saveTechnicalDataPackage } from '../../api/technicalDataTasks'
 import { emptyPackage, packagePayload, packageRow, packageSourceRow, packageQuantityPerProduct } from '../../utils/technicalDataPackage'
+import TechnicalMaterialUpload from './TechnicalMaterialUpload.vue'
+import { exactPackageMaterial, packageMasterRow, readMaterialWorkbook } from '../../utils/technicalMaterialWorkbook.js'
 import { showErrorOnce } from '../../utils/errorHandler'
 
-const props = defineProps({ productId: Number, editable: Boolean, versionId: Number, previewData: Object, priceInspection: Object })
+const props = defineProps({ productId: Number, editable: Boolean, trial: Boolean, versionId: Number, previewData: Object, priceInspection: Object })
 const emit = defineEmits(['dirty', 'busy', 'saved'])
 const workspace = ref(null), loading = ref(false), saving = ref(false), searching = ref(false)
-const mode = ref('MANUAL'), buffers = reactive({ MANUAL: emptyPackage(), REFERENCE: emptyPackage() })
-const originals = reactive({ MANUAL: '', REFERENCE: '' })
+const mode = ref('MANUAL'), buffers = reactive({ MANUAL: emptyPackage(), REFERENCE: emptyPackage(), UPLOAD: emptyPackage() })
+const savedInput = ref('')
 const keyword = ref(''), components = ref([]), searched = ref(false), selectedComponent = ref(null)
 const childDialog = ref(false), childKeyword = ref(''), childOptions = ref([]), searchingChildren = ref(false)
 const form = computed(() => buffers[mode.value])
+const inputKey = computed(() => JSON.stringify([mode.value, form.value]))
 const legacyPackaging = computed(() => workspace.value?.packaging?.entryMode && workspace.value.packaging.quantityBasis !== 'PACKAGE_PARENT')
-const canEdit = computed(() => !props.previewData && props.editable && workspace.value?.editable)
+const canEdit = computed(() => !props.previewData && (props.trial && workspace.value && !workspace.value.historical || props.editable && workspace.value?.editable))
 const busy = computed(() => loading.value || saving.value || searching.value || searchingChildren.value)
 watch(busy, value => emit('busy', value))
-watch(() => JSON.stringify(form.value), value => emit('dirty', value !== originals[mode.value]))
+watch(inputKey, value => emit('dirty', value !== savedInput.value))
 
 const priceRows = ref(new Map()), priceIssues = ref([]), checkingPrices = ref(false)
 const hasSource = row => row.fromMaterialMaster || row.sourceNodeId != null
@@ -162,16 +176,15 @@ function priceLabel(row) {
 function restore(data, initial = false) {
   workspace.value = data
   if (initial) {
-    buffers.MANUAL = emptyPackage(); buffers.REFERENCE = emptyPackage()
-    mode.value = data.packaging?.entryMode === 'REFERENCE' ? 'REFERENCE' : 'MANUAL'
-    for (const name of ['MANUAL', 'REFERENCE']) originals[name] = JSON.stringify(buffers[name])
+    buffers.MANUAL = emptyPackage(); buffers.REFERENCE = emptyPackage(); buffers.UPLOAD = emptyPackage()
+    mode.value = ['REFERENCE', 'UPLOAD'].includes(data.packaging?.entryMode) ? data.packaging.entryMode : 'MANUAL'
   }
-  const savedMode = data.packaging?.entryMode === 'REFERENCE' ? 'REFERENCE' : 'MANUAL'
+  const savedMode = ['REFERENCE', 'UPLOAD'].includes(data.packaging?.entryMode) ? data.packaging.entryMode : 'MANUAL'
   buffers[savedMode] = {
     parentBaseQuantity: data.packaging?.parentBaseQuantity == null ? '' : String(data.packaging.parentBaseQuantity),
     source: data.packaging?.source ?? null, items: data.items.map(packageRow) }
-  originals[savedMode] = JSON.stringify(buffers[savedMode])
-  emit('dirty', JSON.stringify(form.value) !== originals[mode.value])
+  savedInput.value = JSON.stringify([savedMode, buffers[savedMode]])
+  emit('dirty', inputKey.value !== savedInput.value)
 }
 watch(() => [props.productId, props.versionId, props.previewData], async () => {
   loading.value = true
@@ -220,13 +233,38 @@ function selectChild(option) {
   if (buffers.MANUAL.items.some(row => hasSource(row) && row.componentMaterialNo === option.materialNo)) {
     return ElMessage.warning('该子件已选入')
   }
-  buffers.MANUAL.items.push(packageRow({
-    componentMaterialNo: option.materialNo, componentName: option.name, componentModel: option.model,
-    componentSpec: option.specification, unit: option.unit, evidence: { kind: 'MATERIAL_MASTER' },
-  }))
+  buffers.MANUAL.items.push(packageMasterRow(option))
   childDialog.value = false
 }
+function typeCode(row, value) {
+  if (row.fromMaterialMaster) Object.assign(row, packageRow(), { quantity: row.quantity, remark: row.remark })
+  row.typedCode = value
+  row.codeIssue = value.trim() ? '请确认料号后带出档案' : ''
+}
+async function resolveCode(row) {
+  const code = row.typedCode?.trim(), productId = props.productId
+  if (!code || row.fromMaterialMaster) return
+  const current = () => props.productId === productId && buffers.MANUAL.items.includes(row) && row.typedCode?.trim() === code
+  try {
+    const material = await exactPackageMaterial(value => fetchTechnicalDataPackageMaterials(productId, value), code)
+    if (current()) Object.assign(row, packageMasterRow(material), { quantity: row.quantity, remark: row.remark, typedCode: '', codeIssue: '' })
+  } catch (error) {
+    if (current()) row.codeIssue = error.message || '子件查询失败'
+  }
+}
+async function importFile(file) {
+  if (!canEdit.value || mode.value !== 'UPLOAD' || busy.value) return
+  const productId = props.productId, original = workspace.value
+  saving.value = true
+  try {
+    const imported = await readMaterialWorkbook('PACKAGE', file, code => fetchTechnicalDataPackageMaterials(productId, code))
+    if (productId !== props.productId || workspace.value !== original || !canEdit.value) throw new Error('产品已切换，请重新导入')
+    buffers.UPLOAD = imported
+    ElMessage.success(`已读取 ${imported.items.length} 条包装明细，核对后请保存`)
+  } finally { saving.value = false }
+}
 async function save(next) {
+  if (props.trial) return
   if (!canEdit.value || busy.value) return
   if (mode.value === 'REFERENCE' && (!form.value.source?.parentNodeId || !form.value.source?.fingerprint)) {
     return ElMessage.warning(selectedComponent.value
@@ -235,6 +273,12 @@ async function save(next) {
   }
   saving.value = true
   try {
+    if (mode.value === 'MANUAL') {
+      const unresolved = form.value.items.filter(row => row.typedCode?.trim())
+      await Promise.all(unresolved.map(resolveCode))
+      const failed = unresolved.find(row => !row.fromMaterialMaster)
+      if (failed) throw new Error(failed.codeIssue || '请核实子件料号')
+    }
     const data = await saveTechnicalDataPackage(props.productId, packagePayload(mode.value, form.value, workspace.value.expectedVersion))
     restore(data)
     ElMessage.success(data.issues.length ? '草稿已保存，请补齐提示内容后提交' : '包装资料已保存')
@@ -250,7 +294,7 @@ function totalQuantity(row) {
 }
 
 // The workbench owns the shared footer; validation and saving stay in this form.
-defineExpose({ getPreviewInputs: () => ({ packaging: packagePayload(mode.value, form.value, workspace.value.expectedVersion) }), save, canSave: computed(() => canEdit.value && !busy.value) })
+defineExpose({ getPreviewInputs: () => ({ packaging: packagePayload(mode.value, form.value, workspace.value.expectedVersion) }), save, canSave: computed(() => !props.trial && canEdit.value && !busy.value && (mode.value !== 'UPLOAD' || form.value.items.length > 0)) })
 </script>
 
 <style scoped>

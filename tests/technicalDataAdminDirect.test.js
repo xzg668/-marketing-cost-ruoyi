@@ -92,11 +92,28 @@ test('direct entry is currently granted to admin, not the business director or o
   assert.equal(allowed(['admin'], ['*:*:*'], true, 'quote-user'), false)
 })
 const after = functions('../src/components/technical-data/TechnicalDataProductEditor.vue', ['afterSave'])
+const saveAction = functions('../src/components/technical-data/TechnicalDataProductEditor.vue', ['save'])
+test('继续办理已保存的板块时复用草稿检查，只有新输入才再次保存', async () => {
+  const calls = [], needsSave = ref(false), canSave = ref(true)
+  const deps = { editable: ref(true), loading: ref(false), busy: ref(false), needsSave,
+    sourceGeneration: 0, checkingSources: ref(false),
+    formRef: ref({ get canSave() { return canSave.value }, save: async next => calls.push(['save', next]) }),
+    afterSave: async ({ next }) => calls.push(['check', next]) }
+  const save = new Function(...Object.keys(deps), `${saveAction}; return save`)(...Object.values(deps))
+  await save(false)
+  await save(true)
+  needsSave.value = true
+  await save(false)
+  await save(true)
+  canSave.value = false
+  await save(true)
+  assert.deepEqual(calls, [['check', true], ['save', false], ['save', true]])
+})
 function saveHarness(direct, result, overrides = {}) {
   const calls = [], validation = ref(null)
   const deps = { generation: 1, lastInputKey: '', sourceRefresh: { check: async () => {} }, dirty: ref(true), load: async () => {}, emit: (...args) => calls.push(args),
     task: ref({ id: 25 }), product: ref({ rowVersion: 3 }), nextModule: ref(null), activeModule: ref('MANUFACTURING'),
-    props: { adminDirect: direct }, directEntry: ref(direct), adminSalaryEntry: ref(false), validation, confirmationReady: ref(false),
+    props: { adminDirect: direct }, directEntry: ref(direct), adminDraftEntry: ref(false), validation, confirmationReady: ref(false),
     saveAdminTechnicalDataForQuote: async (...args) => { calls.push(['direct', ...args]); return result },
     validateTechnicalDataTask: async () => { calls.push(['validate-normal']); return result?.validation || { valid: true } },
     ElMessage: { success: text => calls.push(['success', text]) }, showErrorOnce: error => calls.push(['error', error.message]), ...overrides }

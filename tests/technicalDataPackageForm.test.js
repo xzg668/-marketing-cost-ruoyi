@@ -3,6 +3,7 @@ import test from 'node:test'
 import fs from 'node:fs'
 import * as Vue from 'vue'
 import { parse, compileScript } from '@vue/compiler-sfc'
+import * as workbook from '../src/utils/technicalMaterialWorkbook.js'
 import * as packaging from '../src/utils/technicalDataPackage.js'
 
 const source = fs.readFileSync(new URL('../src/components/technical-data/TechnicalDataPackageForm.vue', import.meta.url), 'utf8')
@@ -30,7 +31,7 @@ async function mount(components, options = {}) {
   const sent = [], messages = [], priceCalls = []
   const workspace = { editable: true, expectedVersion: 1, packaging: null, items: [], issues: [] }
   const dependencies = {
-    ...Vue, ...packaging,
+    ...Vue, ...packaging, ...workbook, TechnicalMaterialUpload: {},
     ElMessage: { warning: text => messages.push(text), success: text => messages.push(text) },
     showErrorOnce: error => messages.push(error.message),
     fetchTechnicalDataPackage: async () => workspace,

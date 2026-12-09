@@ -72,7 +72,7 @@ const ref = value => ({ value })
 function editorHarness(read) {
   let loads = 0, timer
   const deps = { product: ref({ oaFormItemId: 19 }), props: { taskId: 5 }, busy: ref(false), task: ref({ accountingMonth: '2026-11' }),
-    activeModule: ref('BOM'), formRef: ref(null), editable: ref(true), inputPending: ref(false), checkingSources: ref(false),
+    activeModule: ref('BOM'), formRef: ref(null), editable: ref(true), trialModule: ref(false), inputPending: ref(false), checkingSources: ref(false),
     activePreview: null, lastInputKey: '', inputCheckTimer: null, setTimeout: fn => { timer = fn; return 1 }, clearTimeout: () => { timer = null },
     sourceGeneration: 0, previewTechnicalData: read, currentCheck: ref({ sourceRevision: 'A' }), sourceError: ref(''),
     confirmationReady: ref(true), dirty: ref(true), readOnly: ref(false), revision: ref(0), load: async () => { loads++ } }
@@ -137,6 +137,17 @@ test('read-only views never send another technician current form data', async ()
   const h = editorHarness(async (_, body) => { captured = body; return { sourceRevision: 'B', technicalReadiness: 'INCOMPLETE' } })
   h.deps.readOnly.value = true; h.deps.formRef.value = { getPreviewInputs: () => { throw Error('must not read') } }
   await h.refresh(); assert.deepEqual(captured, { accountingMonth: '2026-11' })
+})
+
+test('admin trial checks the current inputs without saving the technician draft', async () => {
+  let captured
+  const h = editorHarness(async (_, body) => { captured = body; return { technicalReadiness: 'INCOMPLETE' } })
+  h.deps.readOnly.value = true; h.deps.editable.value = false; h.deps.trialModule.value = true
+  h.deps.product.value = { id: 8, oaFormItemId: 19, rowVersion: 4 }
+  h.deps.formRef.value = { getPreviewInputs: () => ({ profile: { productProperty: '非标品' } }) }
+  await h.refresh()
+  assert.equal(captured.expectedProductVersion, 4)
+  assert.equal(captured.inputs.profile.productProperty, '非标品')
 })
 
 test('an untouched empty form never overrides applicable public sources or remounts on refresh', async () => {

@@ -147,6 +147,9 @@ export const saveTechnicalDataManufacturing = (productId, body) =>
     method: 'PUT', body, suppressErrorToast: true,
   })
 
+export const openTechnicalMaterialGaps = taskId =>
+  request(`/api/v2/technical-data/tasks/${id(taskId)}/open-material-gaps`, { method: 'POST', suppressErrorToast: true })
+
 export const fetchTechnicalDataWorkflow = (taskId) =>
   request(`/api/v2/technical-data/tasks/${id(taskId)}/workflow`, { suppressErrorToast: true })
 
@@ -243,11 +246,11 @@ export const fetchTechnicalDataAuxiliaryReferences = (productId, keyword) =>
     params: { keyword }, suppressErrorToast: true,
   })
 
-export const previewTechnicalDataAuxiliaryUpload = (productId, file) => {
+export const previewTechnicalDataAuxiliaryUpload = (productId, file, trial = false) => {
   const body = new FormData()
   body.append('file', file)
   return request(`/api/v2/technical-data/products/${id(productId)}/auxiliary/upload-preview`, {
-    method: 'POST', body, suppressErrorToast: true,
+    params: trial ? { trial: true } : undefined, method: 'POST', body, suppressErrorToast: true,
   })
 }
 

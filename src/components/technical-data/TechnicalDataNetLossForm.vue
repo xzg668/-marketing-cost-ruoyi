@@ -55,12 +55,12 @@ import { fetchTechnicalDataNetLoss, fetchTechnicalDataNetLossReferences, saveTec
 import { netLossPercent, netLossPayload } from '../../utils/technicalDataNetLoss'
 import { showErrorOnce } from '../../utils/errorHandler'
 
-const props = defineProps({ productId: Number, editable: Boolean, versionId: Number, previewData: Object })
+const props = defineProps({ productId: Number, editable: Boolean, trial: Boolean, versionId: Number, previewData: Object })
 const emit = defineEmits(['dirty', 'busy', 'saved'])
 const workspace = ref(null), mode = ref('REFERENCE'), percent = ref(''), reference = ref(null)
 const searchBy = ref('CODE'), keyword = ref(''), references = ref([]), searched = ref(false), referenceIssue = ref('')
 const loading = ref(false), searching = ref(false), saving = ref(false), original = ref('')
-const canEdit = computed(() => !props.previewData && props.editable && workspace.value?.editable)
+const canEdit = computed(() => !props.previewData && (props.trial && workspace.value && !workspace.value.historical || props.editable && workspace.value?.editable))
 const busy = computed(() => loading.value || searching.value || saving.value)
 const signature = computed(() => JSON.stringify({ mode: mode.value, value: mode.value === 'REFERENCE' ? reference.value?.fingerprint ?? null : percent.value }))
 let disposed = false, generation = 0, searchGeneration = 0
@@ -104,6 +104,7 @@ function choose(value) {
   if (!referenceIssue.value) reference.value = value
 }
 async function save(next) {
+  if (props.trial) return
   if (!canEdit.value || busy.value) return
   saving.value = true
   try {
@@ -117,7 +118,7 @@ async function save(next) {
 onBeforeUnmount(() => { disposed = true; generation++; searchGeneration++ })
 
 // The workbench owns the shared footer; validation and saving stay in this form.
-defineExpose({ getPreviewInputs: () => ({ netLoss: netLossPayload(mode.value, reference.value, percent.value, workspace.value.expectedVersion) }), save, canSave: computed(() => canEdit.value && !busy.value) })
+defineExpose({ getPreviewInputs: () => ({ netLoss: netLossPayload(mode.value, reference.value, percent.value, workspace.value.expectedVersion) }), save, canSave: computed(() => !props.trial && canEdit.value && !busy.value) })
 </script>
 
 <style scoped>

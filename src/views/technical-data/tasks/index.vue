@@ -338,7 +338,7 @@ async function load(autoCheck = true) {
         && row.accountingMonth === scopedMonth.value && row.product.materialNo
         && row.product.modules.some(module => module.moduleType === 'PROFILE' && module.required
           && module.requirementReasonCode === 'U9_ORIGINAL_NOT_FOUND'))
-      if (stale) {
+      if (stale && isUnassigned(stale)) {
         await checkTechnicalDataSources(stale.product.oaFormItemId, stale.accountingMonth)
         if (request === generation) return load(false)
         return
@@ -401,7 +401,9 @@ function moduleAction(row, code) {
   if (findModule(row.product, code)?.sourceReference?.startsWith('TECH_SHARED:')) return '查看原资料'
   if (!canViewSupplementOverview.value && !row.assignedModules.includes(code)) return ''
   if (canManage.value && code === 'DRAWING_BOM' && ['DRAWING_SOURCE_AVAILABLE', 'DRAWING_SOURCE_PENDING'].includes(findModule(row.product, code)?.requirementReasonCode)) return '查看图库 BOM'
-  if (isTechnicalModuleStatusOnly(row.product, code)) return ''
+  if (isTechnicalModuleStatusOnly(row.product, code)) {
+    return canAdminDirect.value && !isUnassigned(row) && currentTechnicalModule(row.product, code)?.state === 'MISSING' ? '查看填写页' : ''
+  }
   if (code === 'MANUFACTURING' && !row.editableModules.includes(code)) return '查看明细'
   if (isUnassigned(row)) return findModule(row.product, code)?.required ? '查看缺口' : '查看来源'
   if (row.editableModules.includes(code)) return findModule(row.product, code)?.moduleStatus === 'READY' ? '查看 / 修改' : ({ DRAWING_BOM: '登记 / 检查', MANUFACTURING: '填写原材料', PACKAGE: '引用 / 新增', AUXILIARY: '参考 / 上传', SOLDER: '参考 / 新增', SALARY: '参考 / 上传', NET_LOSS: '参考 / 填写', PRICE: '补录价格' })[code] || '填写'

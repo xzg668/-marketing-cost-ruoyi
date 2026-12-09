@@ -10,8 +10,11 @@
           </li>
         </ul>
       </el-alert>
-      <p class="hint">先查公共价，没有可用公共价才使用已确认可用的补录价。同一料号只补一次，可跨产品、报价和月份复用。</p>
+      <p class="hint">先查公共价，没有可用公共价才使用已确认可用的补录价。其他报价还在填写或送审时，本单可独立补价；提交前会重新检查已生效的适用价格。</p>
       <el-alert v-if="workspace.requirements?.issues.length" type="warning" :closable="false" :title="workspace.requirements.issues.join('；')" />
+      <p v-for="row in resolvedDrafts" :key="row.itemKey" class="hint">
+        {{ drawingPriceLabel(row.materialNo, row.specification, row.model) }} · 已有适用价格 {{ row.unitPrice }} 元/{{ row.unit }}，本次提交免填
+      </p>
       <div class="price-layout">
       <aside class="price-materials" aria-label="本次取价物料">
         <b>{{ gapsOnly ? '本次补价明细' : '本次取价物料' }} · {{ visibleRows.length }} 项</b>
@@ -28,7 +31,7 @@
       <div v-if="selected && draft" class="price-editor">
         <h3 ref="editorHeading" tabindex="-1">{{ drawingPriceLabel(selected.materialNo, selected.specification, selected.model) }} · {{ selected.name || '价格资料' }}</h3>
         <el-alert v-if="publication && selected.status !== 'AVAILABLE'" :type="publication.status === 'AVAILABLE' ? 'success' : 'warning'" :closable="false" :title="publication.message" />
-        <el-button v-if="canEdit && publication && ['FAILED','UNPUBLISHED'].includes(publication.status)" :disabled="busy" @click="recheck">重新检查补录价格</el-button>
+        <el-button v-if="canEdit && !trial && publication && ['FAILED','UNPUBLISHED'].includes(publication.status)" :disabled="busy" @click="recheck">重新检查补录价格</el-button>
         <p>不含税价格 · {{ selected.unit }} · {{ selected.organizationCode }}</p>
         <template v-if="selected.status === 'AVAILABLE'">
           <h3>已有不含税单价：{{ selected.unitPrice }} 元/{{ selected.unit }}</h3>
@@ -91,7 +94,7 @@ import { fetchTechnicalDataPrice, fetchTechnicalDataPriceReferences, saveTechnic
 import { drawingPriceLabel, incompletePriceRows, PRICE_MODES, priceDraft, pricePayload, switchPriceDraft } from '../../utils/technicalDataPrice'
 import { showErrorOnce } from '../../utils/errorHandler'
 
-const props = defineProps({ productId: Number, editable: Boolean, versionId: Number, previewData: Object, priceInspection: Object })
+const props = defineProps({ productId: Number, editable: Boolean, trial: Boolean, versionId: Number, previewData: Object, priceInspection: Object })
 const router = useRouter(), route = useRoute()
 const emit = defineEmits(['dirty', 'busy', 'saved'])
 const workspace = ref(null), drafts = ref({}), selectedKey = ref(''), original = ref('')
@@ -104,11 +107,13 @@ const visibleRows = computed(() => gapsOnly.value ? rows.value.filter(row => ['M
 const filteredRows = computed(() => visibleRows.value.filter(row => `${row.materialNo || ''} ${row.name || ''} ${row.model || ''} ${row.specification || ''}`.toLowerCase().includes(materialKeyword.value.trim().toLowerCase())))
 const searchBy = ref('CODE'), keyword = ref(''), references = ref([])
 const parameterLabels = { blankWeight: '下料重', netWeight: '净重', processFee: '加工费', agentFee: '代理费' }
-const canEdit = computed(() => !props.previewData && props.editable && workspace.value?.editable)
+const canEdit = computed(() => !props.previewData && (props.trial && workspace.value && !workspace.value.historical || props.editable && workspace.value?.editable))
 const busy = computed(() => loading.value || saving.value || searching.value)
 const rows = computed(() => workspace.value?.historical
   ? [...(workspace.value.content?.items || []).map(row => ({ ...row, status: 'RECORDED' })), ...(workspace.value.requirements?.items || [])]
   : workspace.value?.requirements?.items || [])
+const resolvedDrafts = computed(() => gapsOnly.value ? rows.value.filter(row => row.status === 'AVAILABLE'
+  && workspace.value?.content?.items?.some(saved => saved.itemKey === row.itemKey)) : [])
 const selected = computed(() => visibleRows.value.find(row => row.itemKey === selectedKey.value))
 const draft = computed(() => drafts.value[selectedKey.value])
 const publication = computed(() => workspace.value?.publications?.find(row => row.itemKey === selectedKey.value))
@@ -182,6 +187,7 @@ function choose(reference) {
   referenceOpen.value = false
 }
 async function save(next) {
+  if (props.trial) return
   if (!canEdit.value) return
   if (next && workspace.value?.moduleStatus === 'READY' && !workspace.value.issues?.length
       && signature.value === original.value && workspace.value.content?.items?.length) {
@@ -200,6 +206,7 @@ async function save(next) {
   finally { saving.value = false }
 }
 async function recheck() {
+  if (props.trial) return
   if (!canEdit.value) return
   saving.value = true
   const current = generation
@@ -220,7 +227,7 @@ async function refresh() {
 onBeforeUnmount(() => { disposed = true; generation++; searchGeneration++ })
 
 // The workbench owns the shared footer; validation and saving stay in this form.
-defineExpose({ refresh, getPreviewInputs: () => ({ prices: pricePayload(drafts.value, visibleRows.value, workspace.value.expectedVersion, workspace.value.requirements.fingerprint) }), save, canSave: computed(() => canEdit.value && !busy.value) })
+defineExpose({ refresh, getPreviewInputs: () => ({ prices: pricePayload(drafts.value, visibleRows.value, workspace.value.expectedVersion, workspace.value.requirements.fingerprint) }), save, canSave: computed(() => !props.trial && canEdit.value && !busy.value) })
 </script>
 
 <style scoped>

@@ -16,7 +16,8 @@ export function solderRow(item = {}) {
 }
 
 export function solderPayload(mode, form, expectedVersion) {
-  if (!['REFERENCE', 'MANUAL'].includes(mode)) throw new Error('请选择焊料录入方式')
+  if (mode === 'NONE') return { expectedVersion, entryMode: mode, items: [] }
+  if (!['REFERENCE', 'MANUAL', 'UPLOAD'].includes(mode)) throw new Error('请选择焊料录入方式')
   if (mode === 'REFERENCE' && !form.reference?.fingerprint) throw new Error('请选择参考成品')
   if (form.items.length > 500) throw new Error('焊料明细最多 500 行')
   const seen = new Set()

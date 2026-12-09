@@ -1,0 +1,110 @@
+import { packageRow } from './technicalDataPackage.js'
+import { solderRow } from './technicalDataSolder.js'
+
+const layouts = {
+  PACKAGE: {
+    sheet: '包装明细',
+    columns: ['本次母件底数', '子件料号', '子件原始用量', '单位', '名称', '型号／图号', '规格'],
+    help: ['每行填写一个子件，同一批次的母件底数每行相同。子件原始用量填写整批用量。',
+      '有料号时填完整料号，按料品档案带出其他资料。无料号时须填写名称、型号／图号和单位。'],
+  },
+  SOLDER: {
+    sheet: '焊料明细',
+    columns: ['焊料料号', '单件用量', '单位'],
+    help: ['每行填写一个焊料的完整料号及每件产品用量，单位填 kg。名称、图号由料品档案带出。'],
+  },
+}
+export async function materialWorkbook(type) {
+  const XLSX = await import('xlsx')
+  const { sheet, columns, help } = layouts[type]
+  const book = XLSX.utils.book_new()
+  const data = XLSX.utils.aoa_to_sheet([columns])
+  data['!cols'] = columns.map(() => ({ wch: 22 }))
+  XLSX.utils.book_append_sheet(book, data, sheet)
+  const instructions = XLSX.utils.aoa_to_sheet([...help, '从明细表第 2 行开始填写，料号请设为文本。选择模板后核对明细，点击保存后替换本产品该模块的明细。'].map(line => [line]))
+  instructions['!cols'] = [{ wch: 95 }]
+  XLSX.utils.book_append_sheet(book, instructions, '填写说明')
+  return book
+}
+export async function downloadMaterialWorkbook(type) {
+  const XLSX = await import('xlsx')
+  XLSX.writeFile(await materialWorkbook(type), layouts[type].sheet + '填写模板.xlsx')
+}
+
+export function packageMasterRow(option) {
+  return packageRow({ componentMaterialNo: option.materialNo, componentName: option.name, componentModel: option.model,
+    componentSpec: option.specification, unit: option.unit, evidence: { kind: 'MATERIAL_MASTER' } })
+}
+export async function exactPackageMaterial(lookup, code) {
+  const exact = (await lookup(code)).filter(option => option.materialNo === code)
+  if (exact.length !== 1) throw new Error('未找到唯一匹配的子件料号')
+  return exact[0]
+}
+
+export async function readMaterialWorkbook(type, file, lookup) {
+  const XLSX = await import('xlsx')
+  const layout = layouts[type], pkg = type === 'PACKAGE'
+  if (!/\.xlsx$/i.test(file.name) || !file.size || file.size > 5 * 1024 * 1024) throw new Error('请选择 5 MB 以内的 .xlsx 填写模板')
+  const book = XLSX.read(await file.arrayBuffer(), { type: 'array', sheetRows: 502, sheets: [layout.sheet] })
+  const sheet = book.Sheets[layout.sheet]
+  if (!sheet || !sheet['!ref']) throw new Error('缺少工作表「' + layout.sheet + '」')
+  const range = XLSX.utils.decode_range(sheet['!fullref'] || sheet['!ref'])
+  if (range.e.c !== layout.columns.length - 1 || range.s.c !== 0 || range.s.r !== 0
+      || !layout.columns.every((label, i) => sheet[XLSX.utils.encode_cell({ r: 0, c: i })]?.v === label))
+    throw new Error('第 1 行表头与' + layout.sheet + '模板不一致，请使用下载的模板')
+  if (range.e.r > 500) throw new Error('明细最多 500 行')
+  const items = [], seen = new Set()
+  let parentBaseQuantity = ''
+  for (let r = 1; r <= range.e.r; r++) {
+    function fail(c, message) { throw new Error('第 ' + (r + 1) + ' 行「' + layout.columns[c] + '」' + message) }
+    const cells = layout.columns.map((_, c) => sheet[XLSX.utils.encode_cell({ r, c })])
+    if (cells.every(cell => !cell?.f && String(cell?.v ?? '').trim() === '')) continue
+    const values = cells.map((cell, c) => {
+      if (cell?.f || cell?.t === 'e') fail(c, '请填写具体数值或文本')
+      return String(cell?.v ?? '').trim()
+    })
+    const codeColumn = pkg ? 1 : 0, code = values[codeColumn]
+    if (cells[codeColumn]?.t === 'n' && (!Number.isSafeInteger(cells[codeColumn].v) || code.length > 15 || cells[codeColumn].w !== code))
+      fail(codeColumn, '请将料号设为文本并重新填写，避免丢失数字或前导零')
+    const quantityColumn = pkg ? 2 : 1
+    function quantity(c, digits) {
+      const cell = cells[c]
+      const value = cell?.t === 'n' ? cell.v.toLocaleString('en-US', { useGrouping: false, maximumFractionDigits: 20 }) : values[c]
+      if (!new RegExp('^\\d{1,12}(\\.\\d{1,' + digits + '})?$').test(value) || !/[1-9]/.test(value)) fail(c, '须为正数，最多 12 位整数、' + digits + ' 位小数')
+      return value
+    }
+    const qty = quantity(quantityColumn, pkg ? 8 : 11)
+    let row
+    if (pkg) {
+      const base = quantity(0, 8)
+      const normalize = n => n.replace(/^0+(?=\d)/, '').replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '')
+      if (parentBaseQuantity && normalize(base) !== normalize(parentBaseQuantity)) fail(0, '与前面行的底数不一致')
+      parentBaseQuantity = base
+      if (code) {
+        let material
+        try { material = await exactPackageMaterial(lookup, code) } catch (error) { fail(1, error.message) }
+        row = packageMasterRow(material)
+        if (values[3] && values[3] !== row.unit) fail(3, '须与料品档案单位「' + row.unit + '」一致')
+        if (!row.unit || !row.componentName) fail(1, '料品档案缺少名称或单位')
+      } else {
+        for (const c of [3, 4, 5]) if (!values[c]) fail(c, '无料号子件必须填写')
+        row = packageRow({ unit: values[3], componentName: values[4], componentModel: values[5], componentSpec: values[6] })
+      }
+      row.quantity = qty
+    } else {
+      if (!code) fail(0, '不能为空')
+      if (!['kg', '公斤', '千克'].includes(values[2].toLowerCase())) fail(2, '须填写 kg')
+      let result
+      try { result = await lookup(code) } catch (error) { fail(0, error.message) }
+      if (!['FOUND', 'NO_DRAWING'].includes(result.status) || !result.material?.fingerprint) fail(0, result.message || '无有效焊料档案')
+      row = solderRow({ materialNo: result.material.materialNo, name: result.material.name, drawingNo: result.material.drawingNo,
+        quantityPerProduct: qty, evidence: { material: result.material, bom: null, sourceQuantityKg: null } })
+    }
+    const key = pkg ? JSON.stringify([row.componentMaterialNo || row.componentModel, row.componentSpec, row.unit]) : row.materialNo.toUpperCase()
+    if (seen.has(key)) fail(codeColumn, '明细重复，请合并用量')
+    seen.add(key)
+    items.push(row)
+  }
+  if (!items.length) throw new Error('请从第 2 行起填写至少一条明细')
+  return pkg ? { parentBaseQuantity, source: null, items } : { reference: null, items }
+}

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { auxiliaryFromCms, auxiliaryAmountText, auxiliaryFromUpload, auxiliaryPayload, auxiliaryTotal } from '../src/utils/technicalDataAuxiliary.js'
+import { auxiliaryFromCms, auxiliaryAmountText, auxiliaryFromUpload, manualAuxiliary, auxiliaryPayload, auxiliaryTotal } from '../src/utils/technicalDataAuxiliary.js'
 
 const source = { materialNo: 'REFERENCE-PRODUCT', name: '参考成品', model: 'MODEL', fingerprint: 'abc',
   items: [{ sourceId: 1, subjectCode: '01', subjectName: '清洗类', sourcePeriod: '2026-08', sourceAmount: 10 }] }
@@ -54,4 +54,12 @@ test('TW-11 uses the reviewed direct amount form and removes abandoned manual pr
   assert.match(form, /v-model="row.amount"/)
   assert.doesNotMatch(form, /multiplier|用量倍数|lossRate/)
   assert.doesNotMatch(router, /TechnicalDataAuxiliaryPage|auxiliary\/entry|auxiliary\/reference/)
+})
+
+
+test('manual auxiliary saves one exact amount with a distinct source key', () => {
+  const form = manualAuxiliary('0.03170001')
+  assert.deepEqual(auxiliaryPayload('MANUAL', form, 2), {
+    expectedVersion: 2, entryMode: 'MANUAL', items: [{ itemKey: 'MANUAL_AUXILIARY', amount: '0.03170001' }],
+  })
 })

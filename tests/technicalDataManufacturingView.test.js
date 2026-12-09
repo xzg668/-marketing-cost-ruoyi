@@ -69,9 +69,9 @@ function formHarness(props, response, overrides = {}) {
     saveTechnicalDataManufacturing: async (...args) => { calls.push(['save', ...args]); return { ...response, issues: [] } }, ...overrides }
   const body = formDeclarations.filter(node =>
     node.type === 'FunctionDeclaration' && ['install', 'load', 'currentInput', 'save', 'displayValue', 'netWeightGrams', 'changed', 'rawMaterialChanged', 'clear', 'rawInput','readSupplyRaw','setRaw', 'rawResult', 'autoScrap','matchesNotice','canNotify','reflectCodeMapping','syncGap','reportMissing','confirmRaw','findScrapForSpec','switchBasis','withdrawGap','recheckScrap','lookupRaw','onlyScrap'].includes(node.id.name)
-    || node.type === 'VariableDeclaration' && ['canEdit', 'editableRows', 'visibleRows', 'visibleSaved'].includes(node.declarations[0].id.name)
+    || node.type === 'VariableDeclaration' && ['canEdit', 'canFill', 'editableRows', 'visibleRows', 'visibleSaved'].includes(node.declarations[0].id.name)
   ).map(node => formSource.slice(node.start, node.end)).join('\n')
-  const methods = new Function(...Object.keys(deps), `${body}; return { load, save, canEdit, editableRows, displayValue, netWeightGrams, rawMaterialChanged, clear, setRaw, rawResult, autoScrap, currentInput, visibleRows, readSupplyRaw, confirmRaw, switchBasis, recheckScrap, reportMissing, withdrawGap, canNotify, onlyScrap }`)(...Object.values(deps))
+  const methods = new Function(...Object.keys(deps), `${body}; return { load, save, canEdit, canFill, editableRows, displayValue, netWeightGrams, rawMaterialChanged, clear, setRaw, rawResult, autoScrap, currentInput, visibleRows, readSupplyRaw, confirmRaw, switchBasis, recheckScrap, reportMissing, withdrawGap, canNotify, onlyScrap }`)(...Object.values(deps))
   return { ...methods, calls, state, draft, options: deps.options, candidates: deps.candidates, reported: deps.reported, error: deps.error, pendingMode: deps.pendingMode, visibleSupplies: deps.visibleSupplies }
 }
 
@@ -148,6 +148,23 @@ test('submitted details render the saved material, length and weight from the se
   assert.equal(h.canEdit.value, false)
   await h.save(false)
   assert.equal(h.calls.length, 1)
+})
+
+test('assigned admin can try the live manufacturing fields without saving or reporting a scrap gap', async () => {
+  const h = formHarness({ productId: 234, trial: true }, {
+    editable: false, historical: false, source: { sourceVersionId: 456, nodes: [{ sourceNodeId: 12, state: 'MISSING_RAW' }] },
+  })
+  await h.load()
+  assert.equal(h.canFill.value, true)
+  assert.equal(h.canEdit.value, false)
+  h.setRaw({ sourceNodeId: 12 }, '301050747')
+  assert.equal(h.draft[12].rawMaterialNo, '301050747')
+  await h.save(false)
+  assert.equal(await h.reportMissing({ sourceNodeId: 12 }), false)
+  assert.equal(await h.withdrawGap({ sourceNodeId: 12 }), false)
+  assert.deepEqual(h.calls, [['product', 234, undefined]])
+  h.state.value.historical = true
+  assert.equal(h.canFill.value, false)
 })
 
 test('single part net weight displays in grams for live and saved kilogram values', () => {

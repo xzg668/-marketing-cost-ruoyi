@@ -1,5 +1,5 @@
 <template>
-  <el-form label-position="top" class="profile-form" :disabled="!editable || busy" @submit.prevent>
+  <el-form label-position="top" class="profile-form" :disabled="!(editable || trial) || busy" @submit.prevent>
     <template v-if="!feesOnly">
     <h3>产品信息</h3>
     <div class="profile-fields">
@@ -7,7 +7,7 @@
     <el-form-item label="产品属性" required>
       <el-select v-model="draft.productProperty" aria-label="产品属性" placeholder="请选择产品属性"><el-option v-for="option in PRODUCT_PROPERTY_OPTIONS" :key="option" :label="option" :value="option" /></el-select>
     </el-form-item>
-    <el-form-item v-if="plate && plate.mode !== 'HIDDEN'" label="板片材质" :required="plate.mode === 'MANUAL_REQUIRED' && editable">
+    <el-form-item v-if="plate && plate.mode !== 'HIDDEN'" label="板片材质" :required="plate.mode === 'MANUAL_REQUIRED' && (editable || trial)">
       <el-select v-model="plate.value" aria-label="板片材质" placeholder="请选择板片材质" :disabled="plate.mode === 'CONFIG_LOCKED' || plate.historical" clearable>
         <el-option v-for="option in PLATE_MATERIAL_OPTIONS" :key="option" :label="option" :value="option" />
       </el-select>
@@ -41,7 +41,7 @@ import { PRODUCT_PROPERTY_OPTIONS, validateTechnicalDataProfile, isJjbFeeProfile
 import { PLATE_MATERIAL_OPTIONS, profileDraft, technicalProfilePayload, validatePlateMaterial, refreshProfilePlateMaterial } from '../../utils/technicalDataPlateMaterial'
 import { showErrorOnce } from '../../utils/errorHandler'
 
-const props = defineProps({ product: { type: Object, required: true }, taskId: [String, Number], editable: Boolean, focusFeeCode: String })
+const props = defineProps({ product: { type: Object, required: true }, taskId: [String, Number], editable: Boolean, trial: Boolean, focusFeeCode: String })
 const fees = [{ code: 'OTHER_EXP_TECH_MOULD', field: 'unitMouldFee', label: '模具费' }, { code: 'OTHER_EXP_TECH_CERTIFICATION', field: 'unitCertificationFee', label: '认证费' }, { code: 'OTHER_EXP_TECH_DEPRECIATION', field: 'unitDepreciationFee', label: '折旧费' }, { code: 'OTHER_EXP_TECH_TOOLING', field: 'unitToolingFee', label: '工装夹具费' }]
 const feesOnly = computed(() => isJjbFeeProfile(props.product))
 const showAllFees = ref(false)

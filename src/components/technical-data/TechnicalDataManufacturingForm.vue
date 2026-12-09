@@ -1,5 +1,5 @@
 <template>
-  <section class="manufacturing-form" v-loading="loading">
+  <section class="manufacturing-form" :class="{ 'manufacturing-form--compact': compact }" v-loading="loading">
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
     <el-alert v-if="state && quoteItemId && sourceNodeId && (String(state.source?.sourceVersionId) !== focusVersion || !state.source?.nodes?.some(node => String(node.sourceNodeId) === String(sourceNodeId)))"
       title="该图库节点已有变化，请返回核算页查看当前明细。" type="warning" :closable="false" />
@@ -9,10 +9,10 @@
         {{ row.drawingNo }} · {{ row.catalogMatched ? row.itemNo : '按型号' }} · 每份配方 {{ row.quantityPerParent }} {{ row.unit }}
       </p>
       <TechnicalDrawingRecipeForm v-else-if="row.recipeComponents?.length" :ref="instance => registerSupply(row, instance)"
-        :row="row" :state="state" :product-id="productId" :editable="canEdit"
+        :row="row" :state="state" :product-id="productId" :editable="canFill" :trial="trial"
         @dirty="supplyChanged" @busy="supplyBusy" @error="error = $event" @saved="supplySaved" />
       <TechnicalDrawingSupplyForm v-else :ref="instance => registerSupply(row, instance)"
-        :row="row" :state="state" :product-id="productId" :editable="canEdit" :read-raw="readSupplyRaw"
+        :row="row" :state="state" :product-id="productId" :editable="canFill" :trial="trial" :read-raw="readSupplyRaw"
         :price-editable="priceEditable && !state.historical" @dirty="supplyChanged" @busy="supplyBusy"
         @mode="pendingMode = $event" @error="error = $event"
         @saved="supplySaved" @open-price="$emit('open-price')" />
@@ -33,7 +33,7 @@
           <span v-if="!row.supplyMode && row.drawingNo">图号 {{ row.drawingNo }}</span>
           <span v-if="!row.supplyMode && row.parentMaterialNo">料号 {{ row.parentMaterialNo }}</span>
           <span v-if="row.quantityPerParent != null">BOM 用量 {{ row.quantityPerParent }}</span>
-          <el-button v-if="canEdit && !draft[row.sourceNodeId]?.reuseReference && !onlyScrap(row)" link :disabled="saving || pendingReports.has(row.sourceNodeId)" @click="clear(row)">清除</el-button>
+          <el-button v-if="canFill && !draft[row.sourceNodeId]?.reuseReference && !onlyScrap(row)" link :disabled="saving || pendingReports.has(row.sourceNodeId)" @click="clear(row)">清除</el-button>
         </div>
         <div v-if="onlyScrap(row)" class="known-material">
           {{ draft[row.sourceNodeId].processType || '已保存用料' }} · {{ draft[row.sourceNodeId].rawMaterialNo }}
@@ -42,22 +42,22 @@
         </div>
         <div v-else class="process-choice">
           <label>加工方式</label>
-          <el-radio-group v-if="canEdit && !draft[row.sourceNodeId]?.reuseReference" v-model="draft[row.sourceNodeId].processType"
+          <el-radio-group v-if="canFill && !draft[row.sourceNodeId]?.reuseReference" v-model="draft[row.sourceNodeId].processType"
             :disabled="saving" aria-label="加工方式" @change="processChanged(row)">
             <el-radio-button value="原材料加工">原材料加工</el-radio-button>
             <el-radio-button value="毛坯加工">毛坯加工</el-radio-button>
           </el-radio-group>
           <span v-else>{{ draft[row.sourceNodeId]?.processType || '未记录加工方式' }}</span>
         </div>
-        <div v-if="!canEdit || draft[row.sourceNodeId]?.processType || draft[row.sourceNodeId]?.rawMaterialNo" class="raw-fields">
+        <div v-if="!canFill || draft[row.sourceNodeId]?.processType || draft[row.sourceNodeId]?.rawMaterialNo" class="raw-fields">
           <div v-if="!onlyScrap(row)" class="identity-fields">
             <div class="field raw-code">
               <div class="identity-label">
                 <label>{{ draft[row.sourceNodeId]?.materialBasis === 'SPEC' ? '图库材质' : draft[row.sourceNodeId]?.processType === '毛坯加工' ? '毛坯料号' : '原材料料号' }}</label>
-                <el-button v-if="canEdit && row.specification && !draft[row.sourceNodeId]?.reuseReference" link type="primary" size="small"
+                <el-button v-if="canFill && row.specification && !draft[row.sourceNodeId]?.reuseReference" link type="primary" size="small"
                   :disabled="saving" @click="switchBasis(row)">{{ draft[row.sourceNodeId]?.materialBasis === 'SPEC' ? '改用料号' : '使用图库材质' }}</el-button>
               </div>
-              <TechnicalMaterialLookup v-if="canEdit && !draft[row.sourceNodeId]?.reuseReference && draft[row.sourceNodeId]?.materialBasis !== 'SPEC'"
+              <TechnicalMaterialLookup v-if="canFill && !draft[row.sourceNodeId]?.reuseReference && draft[row.sourceNodeId]?.materialBasis !== 'SPEC'"
                 :ref="instance => registerRaw(row, instance)" :key="rawFieldKeys[row.sourceNodeId] || 0"
                 :initial-result="rawResults[row.sourceNodeId]" :model-value="draft[row.sourceNodeId].rawMaterialNo" :label="`${row.name}${draft[row.sourceNodeId]?.processType === '毛坯加工' ? '毛坯' : '原材料'}料号`" placeholder="输入料号、图号或型号"
                 :disabled="saving" :lookup="keyword => lookupEnteredMaterial(row, keyword)" @choose="option => rawMaterialCodes[row.sourceNodeId] = option.materialNo.trim().toUpperCase()"
@@ -67,17 +67,17 @@
               <span v-if="options[row.sourceNodeId] && !rawResults[row.sourceNodeId]" class="note">{{ [options[row.sourceNodeId].name, options[row.sourceNodeId].specification, options[row.sourceNodeId].unit].filter(Boolean).join(' · ') }}</span>
               <p v-if="draft[row.sourceNodeId]?.reuseReference" class="note">引用 {{ draft[row.sourceNodeId].sourceProductCode }} 已填资料</p>
             </div>
-            <label class="field">用料图号
-              <el-input v-if="canEdit && scrapEditable(row) && !draft[row.sourceNodeId]?.reuseReference && !options[row.sourceNodeId]?.drawingNo"
+            <label v-if="showMaterialIdentifier(row, 'rawMaterialDrawingNo')" class="field raw-meta">用料图号
+              <el-input v-if="canFill && scrapEditable(row) && !draft[row.sourceNodeId]?.reuseReference && !options[row.sourceNodeId]?.drawingNo"
                 v-model="draft[row.sourceNodeId].rawMaterialDrawingNo" maxlength="128" aria-label="用料图号" placeholder="选填" :disabled="saving" @input="changed" />
               <span v-else class="readonly-value">{{ draft[row.sourceNodeId]?.rawMaterialDrawingNo || '—' }}</span>
             </label>
-            <label class="field">用料型号
-              <el-input v-if="canEdit && scrapEditable(row) && !draft[row.sourceNodeId]?.reuseReference && !options[row.sourceNodeId]?.model"
+            <label v-if="showMaterialIdentifier(row, 'rawMaterialModel')" class="field raw-meta">用料型号
+              <el-input v-if="canFill && scrapEditable(row) && !draft[row.sourceNodeId]?.reuseReference && !options[row.sourceNodeId]?.model"
                 v-model="draft[row.sourceNodeId].rawMaterialModel" maxlength="128" aria-label="用料型号" placeholder="选填" :disabled="saving" @input="changed" />
               <span v-else class="readonly-value">{{ draft[row.sourceNodeId]?.rawMaterialModel || '—' }}</span>
             </label>
-            <label v-if="canEdit && draft[row.sourceNodeId].rawUnit && draft[row.sourceNodeId].processType !== '毛坯加工'" class="field raw-unit">采购单位
+            <label v-if="canFill && draft[row.sourceNodeId].rawUnit && draft[row.sourceNodeId].processType !== '毛坯加工'" class="field raw-unit">采购单位
               <el-select v-model="draft[row.sourceNodeId].rawUnit" :disabled="saving" aria-label="无档原料采购单位" @change="changed">
                 <el-option label="kg" value="kg" /><el-option label="g" value="g" />
               </el-select>
@@ -85,24 +85,24 @@
           </div>
           <div v-if="!onlyScrap(row)" class="quantity-fields">
             <label class="field">单件净长（mm）
-              <el-input v-if="canEdit && !draft[row.sourceNodeId]?.reuseReference" v-model="draft[row.sourceNodeId].netLengthMm"
+              <el-input v-if="canFill && !draft[row.sourceNodeId]?.reuseReference" v-model="draft[row.sourceNodeId].netLengthMm"
                 :disabled="saving" type="number" min="0" step="any" placeholder="选填" :aria-label="`${row.name}单件净长`" @input="changed" />
               <span v-else class="readonly-value">{{ displayValue(draft[row.sourceNodeId]?.netLengthMm) }}</span>
             </label>
             <label class="field">单件净重（g）
-              <el-input v-if="canEdit && row.sourceNetWeight == null && !draft[row.sourceNodeId]?.reuseReference"
+              <el-input v-if="canFill && row.sourceNetWeight == null && !draft[row.sourceNodeId]?.reuseReference"
                 v-model="draft[row.sourceNodeId].netWeightG" :disabled="saving" type="number" min="0" step="any" :aria-label="`${row.name}单件净重`" @input="changed" />
               <span v-else class="readonly-value">{{ draft[row.sourceNodeId]?.netWeightG ?? netWeightGrams(row) }}</span>
             </label>
             <label class="field">单件毛重（kg）
-              <el-input v-if="canEdit && !draft[row.sourceNodeId]?.reuseReference" v-model="draft[row.sourceNodeId].grossWeightKg" :disabled="saving" type="number" min="0" step="any" :aria-label="`${row.name}单件毛重`" @input="changed" />
+              <el-input v-if="canFill && !draft[row.sourceNodeId]?.reuseReference" v-model="draft[row.sourceNodeId].grossWeightKg" :disabled="saving" type="number" min="0" step="any" :aria-label="`${row.name}单件毛重`" @input="changed" />
               <span v-else>{{ displayValue(draft[row.sourceNodeId]?.grossWeightKg) }}</span>
             </label>
           </div>
           <div class="field scrap-field">
             <label>回收废料</label>
             <div class="scrap-mapping">
-              <template v-if="canEdit && !draft[row.sourceNodeId]?.reuseReference">
+              <template v-if="canFill && !draft[row.sourceNodeId]?.reuseReference">
                 <template v-if="draft[row.sourceNodeId]?.materialBasis === 'SPEC'">
                   <span v-if="candidates[row.sourceNodeId]?.loading">正在查找材质对应的废料…</span>
                   <template v-else-if="candidates[row.sourceNodeId]?.rows?.length">
@@ -125,7 +125,7 @@
                 <span v-else class="readonly-value">{{ rawResults[row.sourceNodeId]?.status === 'loading' ? '正在查询…' : '确定用料后显示' }}</span>
                 <el-button v-if="canNotify(row)" link type="primary" size="small"
                   :disabled="saving || pendingReports.has(row.sourceNodeId)" @click="reportMissing(row)">{{ candidates[row.sourceNodeId]?.rows?.length ? '无合适废料，通知报价员' : '通知报价员' }}</el-button>
-                <template v-if="reported[row.sourceNodeId]?.missing">
+                <template v-if="canEdit && reported[row.sourceNodeId]?.missing">
                   <span class="note" role="status">{{ matchesNotice(row) ? '已通知报价员' : '已通知报价员补 ' + reported[row.sourceNodeId].materialNo }}</span>
                   <el-button link size="small" :disabled="saving || pendingReports.has(row.sourceNodeId)" @click="withdrawGap(row)">撤回通知</el-button>
                 </template>
@@ -157,7 +157,8 @@
         <el-button v-if="priceEditable" type="primary" plain :disabled="saving" @click="emit('open-price')">填写缺价</el-button>
       </div>
       <el-alert v-for="message in (compact ? (state.issues || []).filter(message => !routineIssues.has(message)) : state.issues || [])" :key="message" :title="message" type="warning" :closable="false" />
-      <el-alert v-if="state.bomMessage && (!compact || state.bomMessage.includes('未通过'))" :title="state.bomMessage" :type="state.bomComposed ? 'success' : 'info'" :closable="false" />
+      <el-alert v-if="state.bomMessage && (!compact || hasSavedNodeInputs && state.bomMessage.includes('未通过'))"
+        :title="state.bomMessage" :type="state.bomComposed ? 'success' : 'info'" :closable="false" />
     </template>
   </section>
 </template>
@@ -172,7 +173,7 @@ import TechnicalMaterialLookup from './TechnicalMaterialLookup.vue'
 import { manufacturingNodeRows, drawingSupplyRows, singlePartScrapWeight } from '../../utils/technicalBomWorkbench.js'
 import { fetchTechnicalDataManufacturing, fetchQuoteTechnicalDataManufacturing, fetchMaterialScrapOptions, recordTechnicalScrapGap, fetchManufacturingMaterialOptions, saveTechnicalDataManufacturing } from '../../api/technicalDataTasks'
 
-const props = defineProps({ compact: Boolean, initialState: Object, focusVersion: String, productId: Number, quoteItemId: [String, Number], accountingMonth: String, editable: Boolean, versionId: Number, priceEditable: Boolean, sourceNodeId: [String, Number] })
+const props = defineProps({ compact: Boolean, initialState: Object, focusVersion: String, productId: Number, quoteItemId: [String, Number], accountingMonth: String, editable: Boolean, trial: Boolean, versionId: Number, priceEditable: Boolean, sourceNodeId: [String, Number] })
 const emit = defineEmits(['dirty', 'busy', 'saved', 'open-price'])
 const state = ref(null)
 const loading = ref(false)
@@ -204,7 +205,7 @@ const codeChecks = new Map()
 const editKnown = ref(false)
 function onlyScrap(row) {
   const item = visibleSaved.value.find(item => String(item.parentSourceNodeId) === String(row.sourceNodeId))
-  return props.compact && canEdit.value && !editKnown.value && item?.evidence?.processType && item.rawMaterialNo && item.rawMaterialNo === draft[row.sourceNodeId]?.rawMaterialNo && item.netWeightKg > 0 && item.grossWeightKg > 0
+  return props.compact && canFill.value && !editKnown.value && item?.evidence?.processType && item.rawMaterialNo && item.rawMaterialNo === draft[row.sourceNodeId]?.rawMaterialNo && item.netWeightKg > 0 && item.grossWeightKg > 0
     && state.value.saved?.evidence?.sourceFingerprint === state.value.source?.fingerprint
     && ['MISSING', 'AMBIGUOUS'].includes(item.evidence?.scrapStatus)
 }
@@ -357,9 +358,15 @@ function autoScrap(row) {
 function scrapEditable(row) {
   return !!draft[row.sourceNodeId]?.rawUnit || !!options[row.sourceNodeId]
 }
+function showMaterialIdentifier(row, field) {
+  const input = draft[row.sourceNodeId]
+  return !props.compact || Boolean(input?.[field])
+    || canFill.value && scrapEditable(row) && !input?.reuseReference
+}
 
 const rawMaterialCodes = reactive({})
-const canEdit = computed(() => !props.quoteItemId && props.editable && state.value?.editable && !state.value?.historical)
+const canEdit = computed(() => !props.quoteItemId && !props.trial && props.editable && state.value?.editable && !state.value?.historical)
+const canFill = computed(() => canEdit.value || (props.trial && !props.quoteItemId && state.value && !state.value.historical))
 const inherited = computed(() => manufacturingNodeRows((state.value?.source?.nodes || []).filter(row =>
   !row.recipeComponents?.length && ['U9_READY', 'DRAWING_READY'].includes(row.state)), props.sourceNodeId))
 const waiting = computed(() => manufacturingNodeRows((state.value?.source?.nodes || []).filter(row => ['WAIT_FINANCE', 'ERROR'].includes(row.state)), props.sourceNodeId))
@@ -377,6 +384,8 @@ const visibleRows = computed(() => {
   return manufacturingNodeRows(editableRows.value, props.sourceNodeId)
 })
 const visibleSaved = computed(() => (state.value?.saved?.items || []).filter(row => props.sourceNodeId == null || String(row.parentSourceNodeId) === String(props.sourceNodeId)))
+const hasSavedNodeInputs = computed(() => visibleSaved.value.length > 0 || (state.value?.saved?.supplies || [])
+  .some(row => props.sourceNodeId == null || String(row.sourceNodeId) === String(props.sourceNodeId)))
 const scrapWeights = computed(() => Object.fromEntries(visibleRows.value.map(row => {
   const key = row.sourceNodeId, input = draft[key]
   const netG = row.sourceNetWeight != null ? netWeightGrams(row) : input?.netWeightG
@@ -433,7 +442,7 @@ function install(value) {
         draft[row.sourceNodeId].rawUnit ||= draft[row.sourceNodeId].processType === '毛坯加工' ? '件' : 'kg'
       } else delete draft[row.sourceNodeId].materialBasis
     }
-    if (inEditor && canEdit.value && !reference) {
+    if (inEditor && canFill.value && !reference) {
       if (draft[row.sourceNodeId].materialBasis === 'SPEC') void findScrapForSpec(row)
       else if (gap) void recheckScrap(row)
     }
@@ -564,7 +573,7 @@ async function save(next) {
 onMounted(() => props.initialState ? install(props.initialState) : load())
 
 // The workbench owns the shared footer; validation and saving stay in this form.
-defineExpose({ getPreviewInputs: () => supplyDirty.value ? {} : ({ manufacturing: currentInput() }), save,
+defineExpose({ getPreviewInputs: () => props.trial || supplyDirty.value ? {} : ({ manufacturing: currentInput() }), save,
   canSave: computed(() => canEdit.value && !loading.value && !saving.value && Boolean(state.value?.source?.sourceVersionId)
     && (visibleRows.value.length > 0 || visibleSupplies.value.some(row => row.mode || row.recipeComponents?.length)
       || visibleSupplies.value.length > 0 && !!pendingMode.value)) })
@@ -600,6 +609,26 @@ defineExpose({ getPreviewInputs: () => supplyDirty.value ? {} : ({ manufacturing
 .scrap-mapping .readonly-value { min-height:0; }
 .saved-relations { margin:12px 0; font-size:13px; }
 .saved-relations summary { cursor:pointer; }
+.manufacturing-form--compact .raw-heading { gap:4px 12px; padding-bottom:8px; }
+.manufacturing-form--compact .process-choice { margin-top:10px; gap:6px 10px; }
+.manufacturing-form--compact .process-choice label,
+.manufacturing-form--compact .scrap-field > label { color:#24384a; font-weight:600; }
+.manufacturing-form--compact .process-choice :deep(.el-radio-button__inner) { padding:7px 11px; }
+.manufacturing-form--compact .process-choice :deep(.el-radio-button.is-active .el-radio-button__inner) {
+  color:#184f77; background:#e8f2fa; border-color:#83b3d6; box-shadow:-1px 0 0 0 #83b3d6;
+}
+.manufacturing-form--compact .process-choice :deep(.el-radio-button__original-radio:focus-visible + .el-radio-button__inner) {
+  outline:2px solid #225987; outline-offset:2px; position:relative; z-index:1;
+}
+.manufacturing-form--compact .raw-fields { gap:10px; margin-top:12px; }
+.manufacturing-form--compact .identity-fields:not(:has(.raw-meta)) {
+  grid-template-columns:minmax(0,420px);
+}
+.manufacturing-form--compact .identity-fields:not(:has(.raw-meta)):has(.raw-unit) {
+  grid-template-columns:minmax(0,420px) minmax(72px,95px);
+}
+.manufacturing-form--compact .readonly-value { overflow-wrap:anywhere; }
+.manufacturing-form--compact .scrap-field { padding-top:9px; }
 @container (max-width:600px) {
   .identity-fields,.identity-fields:has(.raw-unit),.quantity-fields { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .raw-code { grid-column:1/-1; }
@@ -612,6 +641,8 @@ defineExpose({ getPreviewInputs: () => supplyDirty.value ? {} : ({ manufacturing
   .quantity-fields { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .raw-heading { gap:3px 10px; }
   .raw-heading strong { flex-basis:100%; }
+  .manufacturing-form--compact .identity-label { flex-wrap:wrap; }
+  .manufacturing-form--compact .raw-heading strong { flex-basis:100%; }
 }
 p { line-height: 1.6; }
 .note, small { color: #667085; }
