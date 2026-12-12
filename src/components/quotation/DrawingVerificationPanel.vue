@@ -5,7 +5,7 @@
       <template v-if="current">
         <el-tag :type="current.taskState === 'WAIT_REVIEW' || current.taskState === 'FAILED' ? 'warning' : current.taskState === 'RECEIVED' ? 'success' : 'info'" effect="plain">{{ drawingTaskLabel(displayTask) }}</el-tag>
         <a v-if="editUrl && canOperate && !error" :href="editUrl" target="_blank" rel="noopener noreferrer" class="edit-link">去修正</a>
-        <el-button v-if="current.taskState === 'RECEIVED' && current.currentResultId" link type="primary" @click="showResult(current.currentResultId)">查看明细</el-button>
+        <el-button v-if="current.currentResultId && ['RECEIVED', 'FAILED'].includes(current.taskState)" link type="primary" @click="showResult(current.currentResultId)">查看明细</el-button>
         <el-button v-if="current.taskState === 'FAILED' && canOperate" link type="primary" :loading="busy" @click="restart">重新获取</el-button>
         <el-button v-if="current.taskState === 'RECEIVED' && current.consumptionState === 'FAILED' && canOperate" link type="primary" :loading="busy" @click="perform('CONTINUE')">继续处理</el-button>
       </template>
@@ -14,7 +14,7 @@
     </div>
     <p v-if="!inline && current?.taskState === 'WAIT_REVIEW'" class="drawing-hint">明细有差异，请点击“去修正”。修正结果接收后自动继续处理。</p>
     <p v-if="current?.taskState === 'WAIT_REVIEW' && !editUrl" class="drawing-hint">编辑地址未返回，请联系管理员。</p>
-    <p v-if="!inline && current?.taskState === 'FAILED'" class="drawing-hint">{{ current.errorMessage }}</p>
+    <p v-if="!inline && current?.taskState === 'FAILED'" class="drawing-hint">{{ dataIssue?.noticeTitle || current.errorMessage }}</p>
     <p v-if="!inline && current?.taskState === 'RECEIVED'" class="drawing-hint">BOM准备：{{ preparationLabel }}</p>
     <p v-if="receiptError" class="drawing-hint">{{ receiptError }} <el-button link type="primary" @click="refreshReceipt">重试读取</el-button></p>
     <details v-if="current?.taskState === 'RECEIVED' && current?.consumptionState === 'FAILED'" class="drawing-previous">
@@ -28,22 +28,26 @@
         <el-alert v-if="detailError" :title="detailError" type="error" :closable="false" />
         <template v-if="detail">
           <el-alert title="这里保留图库返回的原始内容。财务在报价系统中修正的料号、用量及拆分材料，请在产品明细的“查看图库 BOM 修正”中查看。" type="info" :closable="false" />
-          <p class="detail-adoption">{{ adoptionLabel }}</p>
+          <el-alert v-if="detail.adoption === 'NO_DETAILS'" title="电子图库接口未返回本产品明细数据" type="warning" :closable="false" />
+          <p v-else class="detail-adoption">{{ adoptionLabel }}</p>
           <p v-if="detail.summary.confirmedAt" class="drawing-empty">确认时间（北京时间）{{ drawingDateTime(detail.summary.confirmedAt) }}</p>
           <section v-if="selectedGroup" class="drawing-group">
             <h4>图号 {{ selectedDrawingNo }}</h4>
             <p v-if="detail.productGroupKey && detail.productGroupKey !== selectedDrawingNo" class="drawing-empty">本次明细按请求图号与图纸来源关联展示，图库原始内容完整保留。</p>
-            <el-table :data="selectedGroup.params?.items || []" border size="small">
+            <el-table v-if="detail.adoption !== 'NO_DETAILS'" :data="selectedGroup.params?.items || []" border size="small">
               <el-table-column v-for="[field, label] in drawingColumns" :key="field" :label="label" :min-width="field === 'note' ? 140 : 95">
                 <template #default="{ row }">{{ drawingText(row[field]) }}</template>
               </el-table-column>
             </el-table>
           </section>
           <el-alert v-else-if="additionalGroups.length" title="图库已返回明细，但无法唯一关联本产品图号，请核对下方图纸来源与原始分组。" type="warning" :closable="false" />
-          <el-empty v-else description="当前产品尚无可采用的图纸明细" :image-size="60" />
+          <el-empty v-else-if="detail.adoption !== 'NO_DETAILS'" description="当前产品尚无可采用的图纸明细" :image-size="60" />
           <el-collapse class="drawing-history">
             <el-collapse-item title="图纸来源" name="source">
-              <p class="drawing-empty">接收时间（北京时间）{{ drawingDateTime(detail.receivedAt) }} · 原始差异 {{ detail.summary.differenceCount }} 处</p>
+              <p class="drawing-empty">
+                接收时间（北京时间）{{ drawingDateTime(detail.receivedAt) }}
+                <template v-if="detail.adoption !== 'NO_DETAILS'"> · 原始差异 {{ detail.summary.differenceCount }} 处</template>
+              </p>
               <article v-for="(record, index) in detail.plmData" :key="index" class="plm-record">
                 <strong>来源 {{ index + 1 }}</strong>
                 <dl><template v-for="field in plmFields.filter(field => record[field] != null)" :key="field">
@@ -84,7 +88,7 @@ import { useUserStore } from '../../store/modules/user'
 import { fetchDrawingVerificationWorkspace, fetchDrawingVerificationResult, operateDrawingVerification } from '../../api/quoteRequests'
 import { useDrawingVerification } from '../../composables/useDrawingVerification'
 import { useDrawingReceipt } from '../../composables/useDrawingReceipt'
-import { currentDrawingPublished } from '../../utils/drawingPreparation'
+import { currentDrawingPublished, drawingDataIssue } from '../../utils/drawingPreparation'
 import { drawingColumns, drawingTaskLabel, drawingEditUrl, drawingResultLabel, drawingText, safeDrawingUrl, drawingDateTime, drawingDetailGroups } from '../../utils/drawingVerification'
 
 const props = defineProps({ oaNo: String, itemId: [Number, String], accountingMonth: String, costVersionId: [Number, String], readonly: Boolean, inline: Boolean })
@@ -107,10 +111,13 @@ const displayedState = computed(() => state.value ? {
   ...state.value, current: current.value ? displayTask.value : null,
   sourceReceipt: receipt.value, receiptReadError: receiptError.value,
 } : null)
+const dataIssue = computed(() => drawingDataIssue(displayedState.value))
 const preparationLabel = computed(() => {
   if (receiptLoading.value) return '正在核对已接收明细'
   if (receiptError.value) return '明细读取失败，待重试'
   if (currentDrawingPublished(state.value)) return '图库 BOM 已发布'
+  if (dataIssue.value?.code === 'DRAWING_HIERARCHY_DUPLICATE') return '层级序号待核对'
+  if (dataIssue.value) return '待技术核对图纸明细'
   if (current.value?.consumptionState === 'PENDING') return '正在准备'
   if (state.value?.workflowStage === 'MAPPING_PENDING') return '待确认物料料号'
   if (current.value?.consumptionState === 'COMPLETE') {

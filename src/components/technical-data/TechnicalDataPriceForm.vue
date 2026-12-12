@@ -1,5 +1,6 @@
 <template>
-  <section v-loading="loading" class="price-form">
+  <section v-loading="loading && !!workspace" class="price-form" :aria-busy="loading">
+    <el-skeleton v-if="loading && !workspace" :rows="4" animated aria-label="正在读取价格资料" />
     <template v-if="workspace">
       <el-alert v-if="missingRows.length" class="missing-prices" type="warning" :closable="false" show-icon>
         <template #title>还有 {{ missingRows.length }} 项价格资料未填完整，请补录齐全</template>

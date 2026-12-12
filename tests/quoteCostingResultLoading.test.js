@@ -70,9 +70,12 @@ test('deferred input reads do not turn an already calculated product into a fals
     inputTabsNeedRefresh: ref(true), drawingBomAvailable: ref(true),
     presentedEffectiveBom: ref({ nodes: [] }),
   }), false)
-  const deps = { costRun: ref({ canStartTrial: true }), inputTabsNeedRefresh: ref(true),
+  const deps = { costRun: ref({ canStartTrial: true }), technicalBlockMessage: ref(''), inputTabsNeedRefresh: ref(true),
     pricePrepareReady: ref(false), quotationWritesAllowed: ref(true) }
   assert.equal(pageComputed('canStartCostRun', deps), true)
+  deps.technicalBlockMessage.value = '工资未审批，请技术补录'
+  assert.equal(pageComputed('canStartCostRun', deps), false)
+  deps.technicalBlockMessage.value = ''
   deps.costRun.value.canStartTrial = false
   assert.equal(pageComputed('canStartCostRun', deps), false, 'real server blockage still wins')
 })
@@ -81,7 +84,7 @@ function harness(overrides = {}) {
   const calls = []
   const record = name => async () => { calls.push(name) }
   const deps = {
-    oaNo: ref('OA-1'), itemId: ref('1'), loading: ref(false),
+    oaNo: ref('OA-1'), itemId: ref('1'), loading: ref(false), readingProductBom: ref(false), keepingDisplayedBom: ref(false), priceTypeDeferred: ref(false),
     workbench: ref({ item: { id: 1 }, periodMonth: '2026-10' }),
     workbenchLoadError: ref(''), inputTabsNeedRefresh: ref(false),
     historyViewMode: ref(false), activeTab: ref('COST_RUN'),
@@ -155,6 +158,28 @@ test('direct result entry reads the quote month before requesting its cost', asy
   await request
   assert.deepEqual(months, ['2025-12'])
   assert.deepEqual(h.calls, [])
+})
+
+test('工资待补产品直接进入和刷新保存版本时只读旧成本，切回当前才检查工资', async () => {
+  let liveReads = 0, savedReads = 0
+  const h = harness({
+    oaNo: ref('FI-SC-006-20261206-001'), itemId: ref('761'), historyViewMode: ref(true),
+    workbench: ref({}), resetCurrentInputTabs() {},
+    fetchQuoteCostingWorkbench: async () => {
+      liveReads++
+      throw new Error('直接人工缺少生效工资')
+    },
+    loadCostRun: async () => { savedReads++ },
+  })
+  await h.load({ resetTab: true })
+  await h.load({ resetTab: false, loadChildren: true })
+  assert.equal(savedReads, 2)
+  assert.equal(liveReads, 0)
+  assert.equal(h.deps.workbenchLoadError.value, '')
+  h.deps.historyViewMode.value = false
+  await h.load({ costResultOnly: true })
+  assert.equal(liveReads, 1)
+  assert.match(h.deps.workbenchLoadError.value, /直接人工缺少生效工资/)
 })
 
 test('opening inputs after costing refreshes the BOM and price tabs', async () => {
@@ -362,11 +387,29 @@ test('opening input tabs reveals the ready BOM while price details are still loa
   assert.equal(h.deps.inputTabsNeedRefresh.value, false)
 })
 
+test('ordinary entry and refresh reveal the first step while BOM and price reads finish', async () => {
+  assert.match(source, /costResultOnly: resultEntry, revealInputsEarly: firstStep/)
+  assert.match(source, /revealInputsEarly: activeTab.value === 'PRODUCT_DETAIL' && !inputGapGuideVisible.value/)
+  const bom = pending(), prices = pending()
+  const h = harness({ activeTab: ref('PRODUCT_DETAIL'), loadEffectiveBom: () => bom.promise,
+    refreshAllTabData: () => prices.promise })
+  const task = h.load({ resetTab: true, loadChildren: true, revealInputsEarly: true })
+  await flush()
+  assert.equal(h.deps.readingProductBom.value, true)
+  assert.equal(h.deps.loading.value, true, 'actions wait until current BOM returns')
+  bom.resolve()
+  await flush()
+  assert.equal(h.deps.loading.value, false, 'tree is interactive while prices are pending')
+  prices.resolve()
+  await task
+  assert.equal(h.deps.readingProductBom.value, false)
+})
+
 test('switching while other inputs load does not start a second full refresh', async () => {
   const node = declarations.find(node => node.type === 'ExpressionStatement' && node.expression?.callee?.name === 'watch' && node.expression.arguments[0]?.name === 'activeTab')
   const callback = node.expression.arguments[1]
   let refreshes=0, priceReads=0, checks=0
-  const deps={initializingWorkbench:false,loading:ref(false),historyViewMode:ref(false),inputTabsNeedRefresh:ref(true),
+  const deps={initializingWorkbench:false,loading:ref(false),historyViewMode:ref(false),inputTabsNeedRefresh:ref(true),priceTypeDeferred:ref(false),
     refreshingTabs:ref(true),pricingBomReadyForNextStep:ref(true),canReviewConfirmedFees:ref(false),
     priceTypeLoading:ref(false),isCostRunTab:()=>false,isPriceTypeTab:()=>true,
     loadWorkbench:async()=>{refreshes++},loadPriceType:async()=>{priceReads++},ensurePriceSourceChecked:async()=>{checks++}}
@@ -410,4 +453,65 @@ test('仅有报价查看权限时显示已保存的价格，不调用要求核�
   deps.canCheckGapMaterials.value = true
   await check()
   assert.equal(requests, 1)
+})
+
+test('资料检查未返回时已开始读当前 BOM，核算动作等两者完成', async () => {
+  const preparation = pending(), bom = pending()
+  let reads = 0
+  const h = harness({ activeTab: ref('PRODUCT_DETAIL'), materials: { refresh: () => preparation.promise },
+    loadEffectiveBom: () => { reads++; return bom.promise } })
+  const loading = h.load({ resetTab: true, revealInputsEarly: true })
+  await flush()
+  assert.equal(reads, 1)
+  bom.resolve()
+  await flush()
+  assert.equal(h.deps.loading.value, true)
+  preparation.resolve()
+  await loading
+  assert.equal(h.deps.loading.value, false)
+})
+
+test('切换产品后到达的旧 BOM 不覆盖新产品，刷新指示器跟随最新请求', async () => {
+  const body = declarations.find(node => node.type === 'FunctionDeclaration' && node.id.name === 'loadEffectiveBom')
+  const old = pending(), next = pending()
+  const deps = { oaNo: ref('OA'), itemId: ref('1'), historyVersionId: ref(null),
+    effectiveBom: ref(null), effectiveBomLoading: ref(false), normalizeQuoteEffectiveBom: value => value,
+    fetchQuoteEffectiveBom: (_, id) => id === '1' ? old.promise : next.promise }
+  const load = new Function(...Object.keys(deps),
+    `let effectiveBomRead = 0; ${source.slice(body.start, body.end)}; return loadEffectiveBom`)(...Object.values(deps))
+  const oldTask = load()
+  deps.itemId.value = '2'
+  const nextTask = load()
+  old.resolve({ oaFormItemId: 1 })
+  await oldTask
+  assert.equal(deps.effectiveBom.value, null)
+  assert.equal(deps.effectiveBomLoading.value, true)
+  next.resolve({ oaFormItemId: 2 })
+  await nextTask
+  assert.equal(deps.effectiveBom.value.oaFormItemId, 2)
+  assert.equal(deps.effectiveBomLoading.value, false)
+})
+
+test('图库回执与刚读到的成本使用同一版时只更新回执，其他版本仍刷新', async () => {
+  const sourceNode = declarations.find(node => node.type === 'FunctionDeclaration' && node.id.name === 'onDrawingState')
+  const { currentDrawingPublished } = await import('../src/utils/drawingPreparation.js')
+  async function read({ batch = 'SUPPLEMENT_VERSION:128', tab = 'COST_RUN', state = 'SUCCESS', month = '2026-12', sourceVersionId = 128, deferred = true } = {}) {
+    const events = []
+    const deps = {
+      drawingWorkspace: ref(null), quotationWritesAllowed: ref(true), route: { query: {} },
+      drawingContinuation: { accept: async () => events.push('accept') },
+      refreshWorkbench: async () => events.push('refresh'),
+      currentDrawingPublished, activeTab: ref(tab), isCostRunTab: value => value === 'COST_RUN',
+      workbench: ref({ header: { oaNo: '015' }, item: { id: 811 }, periodMonth: '2026-12',
+        costingWorkspace: { workspaceStatus: state }, bomStatus: { bomSource: 'ELECTRONIC_DRAWING_BOM', syncBatchId: batch } }),
+      inputTabsNeedRefresh: ref(deferred),
+    }
+    const apply = new Function(...Object.keys(deps), "let lastDrawingState = 'old';" + source.slice(sourceNode.start, sourceNode.end) + '; return onDrawingState')(...Object.values(deps))
+    await apply({ oaNo: '015', itemId: 811, accountingMonth: month, sourceVersionId, workflowStage: 'E_DRAWING_PUBLISHED',
+      current: { localTaskId: 186, taskState: 'RECEIVED', consumptionState: 'COMPLETE', currentResultId: 105, consumedResultId: 105 } })
+    return events
+  }
+  assert.deepEqual(await read(), ['accept'])
+  for (const options of [{ sourceVersionId: 129 }, { batch: null }, { state: 'WAIT_BOM' }, { month: '2026-11' }, { tab: 'PRODUCT_DETAIL' }, { deferred: false }])
+    assert.deepEqual(await read(options), ['accept', 'refresh'])
 })

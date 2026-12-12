@@ -141,6 +141,7 @@ export const request = async (
         '请求失败'
       const normalized = new Error(message)
       normalized.userNotified = Boolean(error?.userNotified)
+      normalized.httpStatus = error?.response?.status
       normalized.resultCode = error?.resultCode ?? error?.response?.status
       normalized.domainCode = error?.domainCode
         || String(message).split(':', 1)[0]

@@ -54,8 +54,10 @@ describe('T8 CMS 原材料对应回收废料页面', () => {
   })
 
   it('页面文案区分回收废料映射和废料回收价职责', () => {
-    assert.match(pageContent, /Excel 导入 CMS 原材料与回收废料映射/)
-    assert.match(pageContent, /后续 CMS 自动同步也会沉淀为当前有效映射/)
+    assert.match(pageContent, /多条映射可通过 Excel 导入/)
+    assert.match(pageContent, /保存映射/)
+    assert.match(pageContent, /result.updatedMappingCount/)
+    assert.match(pageContent, /result.skippedRowCount/)
     assert.match(pageContent, /废料回收价仍在价格源管理维护/)
     assert.match(pageContent, /选择映射 Excel/)
     assert.match(pageContent, /导入映射/)

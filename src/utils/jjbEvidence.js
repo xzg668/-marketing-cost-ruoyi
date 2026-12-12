@@ -9,7 +9,7 @@ export function selectEvidenceRow(rows, trace) {
 
 export function selectAmountComposition(row, costRunNo) {
   if (!costRunNo || !row) return null
-  if (['OTHER_EXP_PACKAGE','BOM_BUCKET_PACKAGE'].includes(row.code)) {
+  if (['OTHER_EXP_PACKAGE','BOM_BUCKET_PACKAGE','BOM_BUCKET_WELD'].includes(row.code)) {
     const id = /^COST:(\d+)$/.exec(row.key || '')?.[1]
     if (id && row.costItemIds?.some(value => String(value) === id)) return { costItemId: id }
     return row.costItemIds?.length === 1 ? { costItemId: row.costItemIds[0] } : null

@@ -22,6 +22,21 @@ export const compositionColumns = Object.freeze([
   ['sourceRow', '导入行号'], ['cmsRowId', 'CMS原行标识'], ['note', '核对说明'],
 ].map(([key, label]) => ({ key, label })))
 
+export function referenceColumns(reference) {
+  const packaging = reference.rows.some(row => Object.hasOwn(row, 'technicalOriginalQuantity'))
+  const technicalColumns = packaging
+    ? [['technicalOriginalQuantity','补录原始用量'], ['technicalOriginalUnit','补录单位']]
+    : [['technicalQuantity','补录单件用量'], ['technicalUnit','补录单位']]
+  const fields = [
+    ['materialCode','物料料号'], ['materialName','物料名称'], ['workshopName','车间'], ['subjectName','科目'],
+    ['processName','工序'], ['referenceQuantity','参考用量'], ['referenceUnit','参考单位'], ...technicalColumns,
+    ['quantity','本次计价用量'], ['unit','本次单位'], ['unitPrice','本次单价（元）'], ['amountYuan', reference.source?.startsWith('CMS') ? 'CMS 原始金额（元）' : '行金额（元）'],
+    ['workingHours','工时'], ['bomPath','参考 BOM 路径'], ['path','CMS 原始路径'], ['sourceRow','原表行号'],
+    ['sourceId','来源记录 ID'], ['note','核对说明'],
+  ]
+  return fields.filter(([key]) => reference.rows.some(row => row[key] != null && row[key] !== '')).map(([key,label]) => ({key,label}))
+}
+
 export function visibleCompositionColumns(view) {
   const packaging = ['OTHER_EXP_PACKAGE','BOM_BUCKET_PACKAGE'].includes(view?.costCode)
   const columns = compositionColumns.filter(column => view?.composition?.rows?.some(row => row[column.key] != null && row[column.key] !== ''))
@@ -115,7 +130,7 @@ export function compositionWorkbook(view) {
   const packaging = ['OTHER_EXP_PACKAGE','BOM_BUCKET_PACKAGE'].includes(view.costCode)
   const detailRows = compositionDetailRows(view)
   const columns = visibleCompositionColumns({ ...view, composition: { ...view.composition, rows: detailRows } })
-  const numeric = new Set(['originalCent','amountYuan','originalAmountYuan','excludedAmountYuan','adoptedAmountYuan','quantity','unitPrice','workingHours','funding',
+  const numeric = new Set(['originalCent','amountYuan','originalAmountYuan','excludedAmountYuan','adoptedAmountYuan','quantity','technicalQuantity','technicalOriginalQuantity','referenceQuantity','unitPrice','workingHours','funding',
     'parentBaseQty','childBaseQty','packageQuantity','effectiveQuantity','childAmount','coefficient',
     'directLabor','indirectLabor','laborTotal','manhourRate','baseAmount','rate','quoteRatio','upliftRatio',
     'budgetAmount','totalWorkMinutes','planRate'])
@@ -126,6 +141,19 @@ export function compositionWorkbook(view) {
     if (significant.length > 15) return text
     const scale = text.split('.')[1]?.length || 0
     return { t: 'n', v: Number(text), z: scale ? `0.${'0'.repeat(scale)}` : '0' }
+  }
+  if (view.technicalReferences?.length) {
+    const rows = [['核算项目', view.costName], ['本次计入（元）', cell('amountYuan', view.amount)]]
+    for (const ref of view.technicalReferences) {
+      rows.push([], ['来源', ref.source], ['参考型号', ref.model], ['参考料号', ref.materialNo], ['名称或原表', ref.name],
+        ['来源期间', ref.period], ['参考金额（元）', cell('amountYuan', ref.referenceAmount)],
+        ['补录行采用金额（元）', cell('amountYuan', ref.adoptedAmount)], ['说明', ref.note])
+      const fields = referenceColumns(ref)
+      if (fields.length) rows.push(fields.map(f => f.label), ...ref.rows.map(r => fields.map(f => cell(f.key, r[f.key]))))
+    }
+    const sheet = XLSX.utils.aoa_to_sheet(rows)
+    sheet['!cols'] = Array.from({length: Math.max(...rows.map(r => r.length))}, () => ({wch:28}))
+    XLSX.utils.book_append_sheet(book, sheet, '技术补录依据')
   }
   const detail = XLSX.utils.aoa_to_sheet([columns.map(column => column.label),
     ...(detailRows || []).map(row => columns.map(column => cell(column.key, row[column.key])))])

@@ -17,11 +17,11 @@
       </el-table>
     </template>
     <template v-if="(editable || preview) && mode === 'UPLOAD'">
-      <div class="upload-controls">
-        <el-button type="primary" plain :disabled="!canFillInputs || busy" @click="templateVisible = true">下载填写模板（含示例）</el-button>
-        <el-upload :auto-upload="false" :show-file-list="false" accept=".xlsx" :disabled="!canFillInputs || busy" :on-change="upload"><el-button :loading="busy" :disabled="!canFillInputs || busy">选择填写好的BOM文件</el-button></el-upload>
-      </div>
-      <p class="hint">参照“填写示例”的层级格式，在“BOM填写”表编制本产品的完整BOM，包括辅料和焊料。上传只读取填写表。</p>
+      <TechnicalWorkbookActions :download-disabled="!canFillInputs || busy" :upload-disabled="!canFillInputs || busy"
+        :uploading="busy" @download="templateVisible = true" @choose="fileInput.click()">
+        <template #instructions>在「BOM填写」表编制完整 BOM，包括辅料和焊料。「填写示例」仅供参考。</template>
+      </TechnicalWorkbookActions>
+      <input ref="fileInput" type="file" accept=".xlsx" hidden @change="upload" />
     </template>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <el-alert v-if="issues.length" type="warning" :closable="false" title="请修正以下内容后重新上传或选择参考BOM">
@@ -88,6 +88,7 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import TechnicalWorkbookActions from './TechnicalWorkbookActions.vue'
 import { technicalBomQuantity } from '../../utils/technicalBomQuantity.js'
 import { discardTemporaryTechnicalAttachment, searchTechnicalBomReferences, fetchTechnicalBomReference, checkTechnicalBomReference, searchTechnicalBomReplacements, searchQuoteBomPreviewReplacements, searchQuoteBomPreviewReferences, fetchQuoteBomPreviewReference, checkQuoteBomPreviewReference, uploadQuoteBomPreview, downloadQuoteBomPreviewTemplate, previewTechnicalBomUpload, saveTechnicalBom, downloadTechnicalBom } from '../../api/technicalDataTasks'
 const props = defineProps({ productId: Number, state: { type: Object, required: true }, allowed: Boolean, preview: Boolean, previewContext: Object })
@@ -95,6 +96,7 @@ const emit = defineEmits(['dirty', 'busy', 'saved'])
 const mode = ref(''), rows = ref([]), product = ref(null), reference = ref(null), file = ref(null), issues = ref([]), error = ref('')
 const keyword = ref(''), matches = ref([]), searched = ref(false), busy = ref(false), saved = ref(false)
 const templateVisible = ref(false), exampleKeyword = ref(''), examples = ref([])
+const fileInput = ref(null)
 const previewChecked = ref(false)
 const replacements = ref({})
 const replacementVisible = ref(false), replacementRow = ref(null), replacementKeyword = ref('')
@@ -163,12 +165,15 @@ async function selectReference(row) {
     if (current()) { releaseTemporary(); replacements.value = {}; applyPreview(result) }
   })
 }
-async function upload(value) {
+async function upload(event) {
+  const workbook = event.target.files[0]
+  event.target.value = ''
+  if (!workbook) return
   if (!canFillInputs.value || !await allowDiscard()) return
   await run(async current => {
     const result = canPreviewInputs.value
-      ? await uploadQuoteBomPreview(props.previewContext.itemId, props.previewContext.accountingMonth, value.raw)
-      : await previewTechnicalBomUpload(props.productId, value.raw)
+      ? await uploadQuoteBomPreview(props.previewContext.itemId, props.previewContext.accountingMonth, workbook)
+      : await previewTechnicalBomUpload(props.productId, workbook)
     if (current()) {
       if (result.issues?.length) { issues.value = result.issues; previewChecked.value = false; return }
       releaseTemporary(result.upload?.sha256)
@@ -276,7 +281,7 @@ onBeforeUnmount(() => { generation++ })
 </script>
 
 <style scoped>
-.source-actions,.upload-controls,.reference-line { display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0 16px; }
+.source-actions,.reference-line { display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0 16px; }
 .source-actions .el-button { margin-left:0; }
 .reference-line { padding:12px 16px;border:1px solid #dfe5ee;border-radius:5px; }
 .reference-line .el-input { max-width:360px; }

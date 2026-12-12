@@ -155,7 +155,8 @@ test('editing or changing product while the last source check runs cannot valida
 const confirm = functions('../src/components/technical-data/TechnicalDataProductEditor.vue', ['confirmSave'])
 function confirmHarness(overrides = {}) {
   const calls = []
-  const deps = { props: { adminDirect: true }, directEntry: ref(true), confirmationReady: ref(true), dirty: ref(false), busy: ref(false),
+  const deps = { props: { adminDirect: true }, directEntry: ref(true), assignedDirectEntry: ref(false),
+    confirmationReady: ref(true), loading: ref(false), dirty: ref(false), busy: ref(false),
     confirming: ref(false), task: ref({ id: 25 }), product: ref({ rowVersion: 3 }), validation: ref(null),
     saveAdminTechnicalDataForQuote: async (...args) => { calls.push(['confirm', ...args]); return { effectiveVersionId: 99 } },
     ElMessage: { success: text => calls.push(['success', text]) }, emit: (...args) => calls.push(args),
@@ -173,6 +174,11 @@ test('technicians and unsaved or incomplete admin drafts cannot confirm', async 
     { confirmationReady: ref(false) }, { busy: ref(true) }, { confirming: ref(true) }]) {
     const h = confirmHarness(override); await h.confirm(); assert.deepEqual(h.calls, [])
   }
+})
+test('assigned local admin submits the loaded draft without a separate validation click', async () => {
+  const h = confirmHarness({ assignedDirectEntry: ref(true), confirmationReady: ref(false) })
+  await h.confirm()
+  assert.deepEqual(h.calls[0], ['confirm', 25, 3])
 })
 test('failed confirmation keeps the editor and saved draft available', async () => {
   const h = confirmHarness({ saveAdminTechnicalDataForQuote: async () => { throw new Error('版本已变化') } })

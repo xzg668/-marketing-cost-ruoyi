@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import * as XLSX from 'xlsx'
-import { materialWorkbook, readMaterialWorkbook } from '../src/utils/technicalMaterialWorkbook.js'
+import { materialWorkbook, materialWorkbookBytes, readMaterialWorkbook } from '../src/utils/technicalMaterialWorkbook.js'
 import { packagePayload, packageQuantityPerProduct } from '../src/utils/technicalDataPackage.js'
 import { solderPayload } from '../src/utils/technicalDataSolder.js'
 
@@ -15,8 +15,24 @@ async function filled(type, rows, edit = () => {}) {
 }
 const master = { materialNo: '00121', name: '垫板', model: 'BZ01', unit: '块' }
 const find = async code => code === master.materialNo ? [master] : []
+
+test('实际下载的包装和焊料工作簿给必填列标红，旧表头继续支持上传', async () => {
+  for (const [type, cells] of [['PACKAGE', ['A1', 'C1']], ['SOLDER', ['A1', 'B1', 'C1']]]) {
+    const bytes = await materialWorkbookBytes(type)
+    const archive = XLSX.default.CFB.read(new Uint8Array(bytes), { type: 'array' })
+    const xml = name => new TextDecoder().decode(XLSX.default.CFB.find(archive, name).content)
+    assert.match(xml('/xl/styles.xml'), /color rgb="FFC62828"/)
+    const sheet = xml('/xl/worksheets/sheet1.xml')
+    assert.deepEqual([...sheet.matchAll(/<c r="([A-Z]+1)" s="1"/g)].map(match => match[1]), cells)
+  }
+  const legacy = await filled('PACKAGE', [[150, '00121', 3]], sheet => {
+    for (const col of ['A', 'C', 'D', 'E', 'F']) sheet[col + '1'].v = sheet[col + '1'].v.slice(0, -2)
+  })
+  assert.equal((await readMaterialWorkbook('PACKAGE', legacy, find)).parentBaseQuantity, '150')
+})
+
 test('包装模板保留前导零并折算，手工无料号行与档案行可在同一上传中核算', async () => {
-  const file = await filled('PACKAGE', [[150, '00121', 3], [150, '', 6, '只', '纸箱', 'BZ02']])
+  const file = await filled('PACKAGE', [[150, '00121', 3], ['', '', 6, '只', '纸箱', 'BZ02']])
   const data = await readMaterialWorkbook('PACKAGE', file, find)
   const saved = packagePayload('UPLOAD', data, 7)
   assert.equal(saved.entryMode, 'UPLOAD')

@@ -49,7 +49,7 @@ describe('QEB-14 核算工作台最终有效 BOM 接入', () => {
   it('当前 BOM 就绪后加载价格类型，并在每次重新进入第三步时刷新只读投影', () => {
     assert.match(
       pageContent,
-      /pricingBomReadyForNextStep\.value \? loadPriceType\(false\) : Promise\.resolve\(\)/,
+      /pricingBomReadyForNextStep\.value && !deferSources \? loadPriceType\(false\) : Promise\.resolve\(\)/,
     )
     assert.match(pageContent, /workbenchCanLoadPriceType\(workbench\.value\)/)
     const activeTabWatcher = pageContent.match(

@@ -103,13 +103,18 @@ export function createWorkbook(XLSX, definition, rows, template = false) {
   help['!cols'] = [{ wch: 30 }, { wch: 95 }, { wch: 38 }]
   XLSX.utils.book_append_sheet(book, help, '填写说明')
   book.Workbook = { ...(book.Workbook || {}), CalcPr: { calcMode: 'auto', fullCalcOnLoad: true } }
+  const markedFields = template ? definition.templateRequiredFields : definition.exportRequiredFields
+  if (markedFields) {
+    book.requiredAsterisks = { [definition.sheet]: columns.flatMap((column, index) =>
+      markedFields.includes(column.field) ? [XLSX.utils.encode_cell({ r: leading.length, c: index })] : []) }
+  }
   if (template && definition.templateRequiredHeaders) book.requiredHeaders = definition.templateRequiredHeaders
   return book
 }
 
 export function writeWorkbook(XLSX, book) {
   const bytes = XLSX.write(book, { type: 'array', bookType: 'xlsx' })
-  if (!book.requiredHeaders) return bytes
+  if (!book.requiredHeaders && !book.requiredAsterisks) return bytes
 
   // SheetJS Community writes values and number formats, but does not write cell fills.
   const zip = XLSX.CFB ?? XLSX.default.CFB
@@ -120,7 +125,7 @@ export function writeWorkbook(XLSX, book) {
     entry.content = encoder.encode(update(decoder.decode(entry.content)))
   }
   let headerStyle
-  updateXml('/xl/styles.xml', xml => {
+  if (book.requiredHeaders) updateXml('/xl/styles.xml', xml => {
     let fillId
     const fill = '<fill><patternFill patternType="solid"><fgColor rgb="FFFFEB9C"/><bgColor indexed="64"/></patternFill></fill>'
     return xml.replace(/<fills count="(\d+)">(.*?)<\/fills>/s, (_, count, entries) => {
@@ -132,12 +137,21 @@ export function writeWorkbook(XLSX, book) {
       return `<cellXfs count="${headerStyle + 1}">${entries}${style}</cellXfs>`
     })
   })
-  for (const [sheetName, addresses] of Object.entries(book.requiredHeaders)) {
+  for (const [sheetName, addresses] of Object.entries(book.requiredHeaders || {})) {
     const sheetNumber = book.SheetNames.indexOf(sheetName) + 1
     const headers = new Set(addresses)
     updateXml(`/xl/worksheets/sheet${sheetNumber}.xml`, xml =>
       xml.replace(/<c r="([A-Z]+\d+)"(?: s="\d+")?/g, (tag, address) =>
         headers.has(address) ? `<c r="${address}" s="${headerStyle}"` : tag))
+  }
+  for (const [sheetName, addresses] of Object.entries(book.requiredAsterisks || {})) {
+    const sheetNumber = book.SheetNames.indexOf(sheetName) + 1
+    const marked = new Set(addresses)
+    updateXml(`/xl/worksheets/sheet${sheetNumber}.xml`, xml =>
+      xml.replace(/<c r="([A-Z]+\d+)" t="str"><v>([^<]*)<\/v><\/c>/g, (cell, address, label) => {
+        if (!marked.has(address)) return cell
+        return `<c r="${address}" t="inlineStr"><is><r><rPr><color rgb="FFCC0000"/></rPr><t>*</t></r><r><t xml:space="preserve"> ${label}</t></r></is></c>`
+      }))
   }
   return zip.write(archive, { type: 'array', fileType: 'zip', compression: true })
 }

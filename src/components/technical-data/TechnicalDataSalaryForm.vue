@@ -1,7 +1,7 @@
 <template>
   <section v-loading="loading" class="salary-form">
     <template v-if="workspace">
-      <div class="upload-actions"><el-button :loading="downloading" :disabled="busy" @click="download('template')">下载工时模板</el-button></div>
+      <div v-if="mode !== 'UPLOAD'" class="upload-actions"><el-button :loading="downloading" :disabled="busy" @click="download('template')">下载工时填写模板</el-button></div>
       <section v-if="!previewData && !versionId" class="salary-card" aria-label="工时PDF附件">
         <div class="card-heading"><h4>工时PDF附件</h4>
           <el-button v-if="canEdit" :loading="pdfUploading" :disabled="busy || !!pdfError" @click="pdfInput.click()">{{ pdfDocument ? '重新上传PDF' : '上传工时PDF' }}</el-button>
@@ -18,7 +18,7 @@
         <section v-for="type in ['DIRECT', 'INDIRECT']" :key="type" class="salary-card" :data-labor-type="type">
           <div class="card-heading">
             <h4>{{ type === 'DIRECT' ? '直接人工工资' : '辅助人员工资' }}</h4>
-            <el-radio-group v-if="type === 'DIRECT' && (canEdit || previewData)" v-model="mode" :disabled="busy" size="small">
+            <el-radio-group v-if="type === 'DIRECT' && (canEdit || previewData)" v-model="mode" :disabled="busy" aria-label="工时录入方式" size="small">
               <el-radio-button value="REFERENCE">参考料号</el-radio-button>
               <el-radio-button value="UPLOAD">上传工时表</el-radio-button>
               <el-radio-button v-if="workspace.manualEntryAllowed" value="MANUAL">直接填写</el-radio-button>
@@ -30,13 +30,13 @@
             <label>备注说明（必填） <textarea v-model="form.note" maxlength="500" rows="2" :disabled="!canEdit || !workspace.manualEntryAllowed || busy"></textarea></label>
           </div>
           <template v-if="type === 'DIRECT' && mode === 'UPLOAD'">
-            <div class="upload-actions">
-              <el-button v-if="canEdit || previewData" :loading="uploading" :disabled="!canEdit || busy" @click="fileInput.click()">{{ form.upload ? '重新上传' : '选择 Excel' }}</el-button>
-              <input ref="fileInputs" type="file" accept=".xlsx" hidden @change="upload" />
+            <TechnicalWorkbookActions :show-upload="canEdit || !!previewData" :upload-disabled="!canEdit || busy"
+              :download-disabled="busy" :downloading="downloading" :uploading="uploading" @download="download('template')" @choose="fileInput.click()">
               <el-button v-if="savedFile && savedFile.fileSha256 === form.upload?.fileSha256" :disabled="!!previewData || busy" @click="download('file')">导出已保存数据（原表）</el-button>
-            </div>
+              <template #instructions>表内单件工资以分计，合计除以 100 后计入直接人工工资（元／只）。</template>
+            </TechnicalWorkbookActions>
+            <input ref="fileInputs" type="file" accept=".xlsx" hidden @change="upload" />
             <p v-if="form.upload" class="file-meta">{{ form.upload.fileName }} · {{ form.upload.items.length }} 条有效明细</p>
-            <p class="hint">工时表单件工资按分计算，合计除以 100 后计入直接人工工资（元／只）。</p>
             <el-alert v-if="uploadIssues.length" type="error" :closable="false" title="文件未通过检查，请修正后重新上传">
               <ul><li v-for="(issue, index) in uploadIssues" :key="index">{{ issue.sheetName || '工作表' }}{{ issue.row ? ` 第 ${issue.row} 行` : '' }}：{{ issue.message }}</li></ul>
             </el-alert>
@@ -115,6 +115,7 @@ import { discardTemporaryTechnicalAttachment, fetchTechnicalDataSalary, fetchTec
   fetchTechnicalDataSalaryPdf, uploadTechnicalDataSalaryPdf, downloadTechnicalDataSalaryPdf } from '../../api/technicalDataTasks'
 import { salaryManualPayload, adjustedDirectSalary, salaryAmountText, salaryReferencePayload, salaryUploadPayload, salaryTotal } from '../../utils/technicalDataSalary'
 import { showErrorOnce } from '../../utils/errorHandler'
+import TechnicalWorkbookActions from './TechnicalWorkbookActions.vue'
 
 const props = defineProps({ productId: Number, editable: Boolean, versionId: Number, previewData: Object })
 const emit = defineEmits(['dirty', 'busy', 'saved'])
@@ -289,6 +290,7 @@ defineExpose({ getPreviewInputs: () => ({ salary: currentPayload() }), save, can
 .indirect-choice { display:flex; flex-wrap:wrap; align-items:center; gap:8px 18px; }
 .salary-card { border: 1px solid var(--el-border-color); border-radius: 6px; padding: 18px; margin: 16px 0; }
 .card-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
+.card-heading + .workbook-panel { margin-top: 12px; }
 h4 { margin: 0; font-size: 16px; }
 .card-heading strong, .total strong { color: var(--el-color-primary); margin-left: auto; }
 .hint { color: var(--el-text-color-secondary); font-size: 13px; }

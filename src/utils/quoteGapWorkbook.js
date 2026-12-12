@@ -60,7 +60,8 @@ export function buildScrapGapWorkbook(XLSX, gaps, importUrl) {
     })
   }
   const book = createWorkbook(XLSX, { ...definition, columns: [...columns, { field: 'material', label: '材质' }],
-    exportLeadingRows: definition.leadingRows, notes: [['填写', '填写 F 列「回收料号」后，在 CMS 回收废料映射页面导入本文件。']] },
+    exportLeadingRows: definition.leadingRows, exportRequiredFields: definition.templateRequiredFields,
+    notes: [['填写', '红色 * 为必填。A 列物料料号已带出，请填写 F 列回收料号，再到 CMS 回收废料映射页面导入。']] },
     [...entries.values()])
   const help = book.Sheets['填写说明']
   XLSX.utils.sheet_add_aoa(help, [['去导入回收废料映射']], { origin: -1 })

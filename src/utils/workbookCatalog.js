@@ -70,7 +70,7 @@ export const workbookDefinitions = {
     '填写表提供无料号、无供方的固定价、联动价和三档区间价示例。按实际报价修改或删除不需要的示例。',
     '固定价填写批量价总价；联动价在“不含税价格”保留实际Excel公式和影响因素工作表。',
     '区间价行情因素填写财务基价里的完整名称，例如“1#电解铜”。同一型号和供方的各档分别填一行，型号、供方、行情因素和单位保持一致。没有供方时各档都留空。',
-    '区间含下限、不含上限。连续档位的上一档上限等于下一档下限，例如 92500 接 92500。最后一档上限可留空。档位不得重叠，未覆盖行情时不能核算。',
+    '区间不含下限、含上限。连续档位的上一档上限等于下一档下限，例如 92500 接 92500。最后一档上限可留空。超过最高档时可按连续等宽的有效档位续算。',
     '区间单价为人民币不含税价，行情因素采用财务含税口径。区间上下限与填写的行情单位一致，例如元/吨。',
     '导出保留原固定价、联动公式和全部区间，可修改后重新导入；导入月份在页面选择。']),
   household: define('家用询价', '明细表2', [
@@ -271,6 +271,7 @@ workbookDefinitions.cmsWorkshop.templateColumns = workbookDefinitions.cmsWorksho
 workbookDefinitions.cmsWorkshop.columns = workbookDefinitions.cmsWorkshop.columns.filter(column => ["id", "importBatchId", "rowNo", "period", "firstUnitCode", "firstUnitName", "parentCode", "parentName", "parentSpec", "parentType", "lastUnitName", "lastUnitCode", "workingHours", "funding", "workingCostCent", "workingCostYuan", "buildFlag", "path", "sourceRowId", "sequenceNo", "sequenceStatus", "materialPrice", "firstSubjectCode", "firstSubjectName", "secondSubjectCode", "secondSubjectName", "thirdSubjectCode", "thirdSubjectName", "businessUnitType", "createdAt"].includes(column.field))
 workbookDefinitions.cmsSubject.templateColumns = workbookDefinitions.cmsSubject.columns
 workbookDefinitions.cmsSubject.columns = workbookDefinitions.cmsSubject.columns.filter(column => ["id", "importBatchId", "rowNo", "period", "firstUnitCode", "firstUnitName", "parentCode", "parentName", "parentSpec", "parentType", "lastSubjectCode", "lastSubjectName", "lastSubjectLevel", "materialPrice", "materialPriceYuan", "buildFlag", "path", "firstSubjectCode", "firstSubjectName", "secondSubjectCode", "secondSubjectName", "thirdSubjectCode", "thirdSubjectName", "sourceRowId", "sequenceNo", "sequenceStatus", "businessUnitType", "createdAt"].includes(column.field))
+workbookDefinitions.cmsScrap.templateRequiredFields = ['materialCode', 'scrapCode']
 workbookDefinitions.cmsScrap.templateColumns = workbookDefinitions.cmsScrap.columns
 workbookDefinitions.cmsScrap.columns = workbookDefinitions.cmsScrap.columns.map(column => ({ ...column, field: ({ sourceRowId: 'cmsRecordId', effectiveDate: 'cmsEffectiveDate', postingPeriod: 'cmsPostingPeriod' })[column.field] || column.field }))
 workbookDefinitions.cmsScrap.columns = workbookDefinitions.cmsScrap.columns.filter(column => ["id", "materialCode", "materialName", "materialSpec", "materialUnit", "scrapCode", "scrapName", "scrapSpec", "scrapUnit", "ratio", "effectiveFrom", "effectiveTo", "businessUnitType", "sourceType", "sourceDocNo", "cmsRecordId", "linkDetailId", "cmsPostingPeriod", "cmsEffectiveDate", "approvalTime", "syncTime", "remark", "createdAt", "updatedAt"].includes(column.field))
@@ -366,7 +367,7 @@ workbookDefinitions.inquiry.templateNotes = [
   ['锌价第1档', 'M 填 25，N 填 30', 'O 填 1.40'],
   ['锌价第2档', 'M 填 30，N 留空', 'O 填 1.65'],
   ['示例数字按实填写', 'M、N 按供应商约定的行情档位，O 填对应的人民币未税单价。行情采用财务含税基价。'],
-  ['区间如何衔接', '上限不含。要连续衔接，上一档上限与下一档下限填同一个数，例如 92500 接 92500。'],
-  ['分界值取下一档', '铜价正好 100000 元/吨时进入第 2 档，取 2.4 元/件。末档上限留空表示向上不限。'],
-  ['未命中当月行情', '本月财务基价没落入任何一个已填区间，单价留空。点「查看」核对实际基价及档位。'],
+  ['区间如何衔接', '下限不含，上限包含。要连续衔接，上一档上限与下一档下限填同一个数，例如 92500 接 92500。'],
+  ['分界值取上一档', '铜价正好 100000 元/吨时进入第 1 档，取 2 元/件。末档上限留空表示向上不限。'],
+  ['未命中当月行情', '基价超过最高区间时，末段至少四个连续等宽有效档、未税档差非负且最大最小档差相差不超过 0.001 元，按平均档差续算到四位小数。缺少依据时本行单价留空。点「查看」核对实际基价及档位。'],
 ]

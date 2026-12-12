@@ -89,8 +89,10 @@ export const fetchTechnicalDataProducts = ({
   suppressErrorToast: true,
 })
 
-export const fetchTechnicalDataTask = (taskId) =>
-  request(`/api/v2/technical-data/tasks/${id(taskId)}`, { suppressErrorToast: true })
+export const fetchTechnicalDataTask = (taskId, { fresh = false } = {}) =>
+  request(`/api/v2/technical-data/tasks/${id(taskId)}`, {
+    suppressErrorToast: true, dedupKey: fresh ? `fetchTechnicalDataTask:${taskId}:fresh` : undefined,
+  })
 
 export const fetchTechnicalDataDrawing = (productId, versionId) =>
   request(`/api/v2/technical-data/products/${id(productId)}/drawing`, {
@@ -150,8 +152,10 @@ export const saveTechnicalDataManufacturing = (productId, body) =>
 export const openTechnicalMaterialGaps = taskId =>
   request(`/api/v2/technical-data/tasks/${id(taskId)}/open-material-gaps`, { method: 'POST', suppressErrorToast: true })
 
-export const fetchTechnicalDataWorkflow = (taskId) =>
-  request(`/api/v2/technical-data/tasks/${id(taskId)}/workflow`, { suppressErrorToast: true })
+export const fetchTechnicalDataWorkflow = (taskId, { fresh = false } = {}) =>
+  request(`/api/v2/technical-data/tasks/${id(taskId)}/workflow`, {
+    suppressErrorToast: true, dedupKey: fresh ? `fetchTechnicalDataWorkflow:${taskId}:fresh` : undefined,
+  })
 
 export const previewTechnicalDataReturn = taskIds =>
   request('/api/v2/technical-data/returns/preview', { method: 'POST', body: { taskIds }, suppressErrorToast: true })

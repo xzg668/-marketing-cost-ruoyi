@@ -2,12 +2,12 @@
   <cms-cost-page-shell
     class="material-scrap-ref-page"
     title="CMS 回收废料映射"
-    description="Excel 导入 CMS 原材料与回收废料映射；后续 CMS 自动同步也会沉淀为当前有效映射。废料回收价仍在价格源管理维护。"
+    description="多条映射可通过 Excel 导入。财务补录当月生效，后续月份优先采用 CMS。废料回收价仍在价格源管理维护。"
   >
     <template #actions>
       <div class="mapping-upload-actions">
-        <WorkbookActions kind="cmsScrap" :fetch-page="fetchCmsMaterialScrapRefsCurrent" :query="pagedParams()" page-key="current" size-key="size" import-permission="cms:cost:import" />
-        <el-upload
+        <WorkbookActions kind="cmsScrap" :definition="mappingWorkbook" :show-template="canMaintain" :fetch-page="fetchCmsMaterialScrapRefsCurrent" :query="pagedParams()" page-key="current" size-key="size" />
+        <el-upload v-if="canMaintain"
           :auto-upload="false"
           :show-file-list="false"
           accept=".xlsx,.xls"
@@ -35,8 +35,18 @@
       </div>
     </template>
 
+    <section v-if="canMaintain" class="mapping-entry">
+      <h2>补充废料映射</h2>
+      <el-form inline @submit.prevent="saveMapping">
+        <el-form-item label="原材料料号"><el-input v-model.trim="entry.materialCode" aria-label="待保存的原材料料号" maxlength="64" /></el-form-item>
+        <el-form-item label="回收料号"><el-input v-model.trim="entry.scrapCode" aria-label="待保存的回收料号" maxlength="64" /></el-form-item>
+        <el-button type="primary" native-type="submit" :disabled="saving || !entry.materialCode || !entry.scrapCode" :loading="saving">保存映射</el-button>
+      </el-form>
+    </section>
+    <el-alert v-if="importFeedback" :title="importFeedback" :type="importWarning ? 'warning' : 'success'" :closable="false" show-icon />
     <section class="cms-query-panel">
       <el-form class="cms-query-form" :inline="true" :model="filters" label-width="84px">
+        <el-form-item label="核算月份"><el-date-picker v-model="filters.periodMonth" type="month" value-format="YYYY-MM" placeholder="当前月份" clearable /></el-form-item>
         <el-form-item label="原材料料号">
           <el-input v-model="filters.materialCode" clearable placeholder="301050066" />
         </el-form-item>
@@ -72,6 +82,8 @@
       <el-table-column prop="scrapName" label="回收废料名称" min-width="180" show-overflow-tooltip />
       <el-table-column prop="scrapSpec" label="回收废料规格" min-width="150" show-overflow-tooltip />
       <el-table-column prop="scrapUnit" label="回收废料单位" width="110" />
+      <el-table-column prop="effectiveMonth" label="生效月" width="104" />
+      <el-table-column label="映射来源" width="110"><template #default="{ row }">{{ row.origin === 'FINANCE' ? '财务补录' : row.origin === 'CONFIRMED' ? '一键确认' : 'CMS' }}</template></el-table-column>
       <el-table-column prop="cmsPostingPeriod" label="CMS期间" width="105" />
       <el-table-column prop="cmsEffectiveDate" label="生效日期" width="120" />
       <el-table-column prop="sourceDocNo" label="CMS单据" width="150" show-overflow-tooltip />
@@ -92,7 +104,7 @@
 
 <script setup>
 import WorkbookActions from '../components/WorkbookActions.vue'
-import { onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
@@ -103,8 +115,11 @@ import {
 } from '@element-plus/icons-vue'
 import BasePagination from '../components/BasePagination.vue'
 import CmsCostPageShell from '../components/CmsCostPageShell.vue'
+import { useUserStore } from '../store/modules/user'
+import { workbookDefinitions } from '../utils/workbookCatalog'
 import { getCmsCostUploadFile, getCmsCostUploadFileName, validateCmsCostFile } from '../api/cmsCost'
 import {
+  addCmsMaterialScrapRef,
   fetchCmsMaterialScrapRefsCurrent,
   importCmsMaterialScrapRefExcel,
   normalizeCmsMaterialScrapRefPage,
@@ -118,9 +133,19 @@ const queryString = (key, fallback = '') => {
 
 const filters = reactive({
   materialCode: queryString('materialCode', ''),
+  periodMonth: queryString('periodMonth', ''),
   scrapCode: '',
   keyword: '',
 })
+const user = useUserStore()
+const canMaintain = computed(() => user.permissions.some(p => ['*:*:*', 'cms:cost:import', 'cms:scrap-ref:import'].includes(p)))
+const entry = reactive({ materialCode: filters.materialCode, scrapCode: '' })
+const saving = ref(false)
+const importFeedback = ref('')
+const importWarning = ref(false)
+const mappingWorkbook = { ...workbookDefinitions.cmsScrap, leadingRows: [], templateExamples: [],
+  templateColumns: workbookDefinitions.cmsScrap.templateColumns.filter(c => ['materialCode', 'scrapCode'].includes(c.field)),
+  templateNotes: ['红色 * 为必填。在表头下每行填写一组原材料料号和回收料号。'] }
 const currentRows = ref([])
 const currentTotal = ref(0)
 const currentPage = ref(1)
@@ -135,6 +160,7 @@ function commonParams() {
     materialCode: filters.materialCode.trim(),
     scrapCode: filters.scrapCode.trim(),
     keyword: filters.keyword.trim(),
+    periodMonth: filters.periodMonth || undefined,
   }
 }
 
@@ -166,6 +192,7 @@ function applyFilters() {
 }
 
 function resetFilters() {
+  filters.periodMonth = ''
   filters.materialCode = ''
   filters.scrapCode = ''
   filters.keyword = ''
@@ -173,6 +200,7 @@ function resetFilters() {
 }
 
 function handleUploadChange(file) {
+  importFeedback.value = ''
   const raw = getCmsCostUploadFile(file)
   const validation = validateCmsCostFile(raw)
   if (!validation.valid) {
@@ -185,6 +213,23 @@ function handleUploadChange(file) {
   uploadFileName.value = getCmsCostUploadFileName(raw)
 }
 
+async function saveMapping() {
+  if (saving.value || !canMaintain.value || !entry.materialCode || !entry.scrapCode) return
+  const values = { ...entry }
+  saving.value = true
+  try {
+    await addCmsMaterialScrapRef(values)
+    Object.assign(filters, { ...values, periodMonth: '', keyword: '' })
+    currentPage.value = 1
+    await fetchRows()
+    ElMessage.success(`映射已保存：${values.materialCode} → ${values.scrapCode}`)
+  } catch (error) {
+    ElMessage.error(error.message || '映射保存失败')
+  } finally {
+    saving.value = false
+  }
+}
+
 async function submitImport() {
   if (!uploadFile.value) {
     ElMessage.warning('请先选择原材料对应回收废料 Excel')
@@ -192,14 +237,21 @@ async function submitImport() {
   }
   importing.value = true
   try {
-    await importCmsMaterialScrapRefExcel({
+    const result = await importCmsMaterialScrapRefExcel({
       file: uploadFile.value,
     })
-    ElMessage.success('回收废料映射导入完成')
+    const count = result.updatedMappingCount
+    importWarning.value = !count || result.skippedRowCount > 0
+    importFeedback.value = `读取 ${result.sourceRowCount} 行，生效 ${count} 条映射，跳过 ${result.skippedRowCount} 行。`
+    if (result.skippedRowReasons?.length) importFeedback.value += result.skippedRowReasons.join('；')
+    if (!count) return
+    uploadFile.value = null
+    uploadFileName.value = ''
     currentPage.value = 1
     fetchRows()
   } catch (error) {
-    ElMessage.error(error.message || 'CMS 原材料对应回收废料导入失败')
+    importWarning.value = true
+    importFeedback.value = error.message || 'CMS 原材料对应回收废料导入失败'
   } finally {
     importing.value = false
   }
@@ -210,6 +262,8 @@ watch(
   () => route.query.materialCode,
   (value) => {
     const materialCode = Array.isArray(value) ? String(value[0] || '') : String(value || '')
+    entry.materialCode = materialCode
+    entry.scrapCode = ''
     if (materialCode !== filters.materialCode) {
       filters.materialCode = materialCode
       currentPage.value = 1
@@ -254,6 +308,9 @@ onMounted(fetchRows)
   border-radius: 8px;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
+
+.mapping-entry h2 { font-size: 16px; margin: 0 0 12px; }
+.mapping-entry { margin-bottom: 12px; }
 
 .mapping-upload-actions {
   display: flex;

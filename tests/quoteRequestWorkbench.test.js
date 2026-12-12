@@ -503,7 +503,7 @@ describe('T11 报价单接入页面契约', () => {
     const stored = withQuoteItemWorkflow({
       items: [
         { id: 1, calcStatus: '未核算', bomStatus: { bomStatus: 'U9_BOM_EXISTS' } },
-        { id: 2, calcStatus: '未核算', bomStatus: { bomStatus: 'NO_BOM' } },
+        { id: 2, calcStatus: '未核算', bomStatus: { bomStatus: 'NO_BOM', checkedAt: '2026-12-10T09:00:00' } },
         { id: 3, calcStatus: '已核算', confirmedCostVersionId: 33, bomStatus: { bomStatus: 'SYNCED' } },
         {
           id: 4,
@@ -669,7 +669,9 @@ describe('T11 报价单接入页面契约', () => {
     assert.match(costingWorkbenchPageContent, /fixed="left"/)
     assert.match(costingWorkbenchPageContent, /show-overflow-tooltip/)
     assert.doesNotMatch(costingWorkbenchPageContent, /@tab-click/)
-    assert.doesNotMatch(costingWorkbenchPageContent, /fetchQuoteRequestDetail/)
+    const loader = costingWorkbenchPageContent.split('async function loadWorkbench(')[1].split('function isWaitingForBom(')[0]
+    assert.doesNotMatch(loader, /fetchQuoteRequestDetail/)
+    assert.match(costingWorkbenchPageContent, /async function openQuoteDetails\(\) \{\s*if \(historyViewMode\.value\)[\s\S]*?await fetchQuoteRequestDetail\(no\)/)
     assert.match(costingWorkbenchPageContent, /tab-index/)
     assert.match(costingWorkbenchPageContent, /tabBadgeLabel\(tab\)/)
     assert.match(costingWorkbenchPageContent, /tabBadgeType\(tab\)/)

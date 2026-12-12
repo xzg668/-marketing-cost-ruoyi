@@ -6,6 +6,10 @@
     <JjbTotalExplanation v-if="selectedTotal" :sheet="sheet" :selected-total="selectedKey" />
     <div v-else-if="selected" class="saved-evidence" :data-evidence-row="selected.key">
       <h3>{{ selected.displayName || selected.name || selected.displayCode || selected.code }}</h3>
+      <CostAmountComposition v-if="compositionSelector" :cost-run-no="sheet.identity.costRunNo"
+        :allow-labor-period="allowLaborPeriod" v-bind="compositionSelector" @technical-reference="hasReference = $event" @cost-saved="emit('cost-saved', $event)" />
+      <component :is="hasReference && compositionSelector ? 'details' : 'div'">
+        <summary v-if="hasReference && compositionSelector">核算行及来源记录</summary>
       <dl>
         <dt>本次金额</dt><dd>{{ savedMoney(selected.amount) || '未记录金额' }}</dd>
         <template v-if="selected.unitPrice != null"><dt>{{ selected.kind === 'HOUSEHOLD' ? '询价单价 P' : '单价' }}</dt><dd>{{ selected.unitPrice }}</dd></template>
@@ -18,10 +22,11 @@
         <template v-if="selected.paths?.length"><dt>实际计价路径</dt><dd>{{ selected.paths.join('；') }}</dd></template>
         <dt>说明</dt><dd>{{ selected.remark || '' }}</dd>
       </dl>
+      <div v-for="source in selected.sources" :key="`${source.table}:${source.id}`" class="source-note">来源：{{ source.table || '历史未记录' }}<span v-if="source.id != null"> #{{ source.id }}</span> {{ source.description || '' }}</div>
+      </component>
       <FinanceDirectWageEditor v-if="selected.code === 'DIRECT_LABOR'"
         :item-id="sheet.identity.oaFormItemId" :product-code="sheet.identity.productCode" :month="sheet.identity.pricingMonth" />
-      <CostAmountComposition v-if="compositionSelector" :cost-run-no="sheet.identity.costRunNo"
-        :allow-labor-period="allowLaborPeriod" v-bind="compositionSelector" @cost-saved="emit('cost-saved', $event)" />
+
       <article v-for="(line, index) in selected.manufacturing || []" :key="index" class="monthly-evidence" aria-label="制造件计算明细">
         <h4>{{ line.processType || '历史未记录加工方式' }} · {{ line.childMaterialNo }} {{ line.childMaterialName }}</h4>
         <dl>
@@ -44,7 +49,7 @@
         <p>铜、锌价格单位为元/公斤，重量单位为克。下表列出本次计算实际采用的价格、重量和差额。</p>
         <dl><template v-for="field in householdFields" :key="field.key"><dt>{{ field.label }}</dt><dd>{{ selected.householdCalculation[field.key] ?? '未记录' }}</dd></template></dl>
       </section>
-      <div v-for="source in selected.sources" :key="`${source.table}:${source.id}`" class="source-note">来源：{{ source.table || '历史未记录' }}<span v-if="source.id != null"> #{{ source.id }}</span> {{ source.description || '' }}</div>
+
       <article v-for="price in selectedPrices" :key="price.id" class="monthly-evidence" :data-monthly-price-id="price.id">
         <h4>已采用月价 #{{ price.id }} · {{ price.materialCode }}</h4>
         <dl><dt>保存单价</dt><dd>{{ price.price }} {{ price.currency }}/{{ price.unit }}</dd>
@@ -93,6 +98,7 @@ const householdFields = [
   ['financialAmount','P0 换算后金额'],['customerAmount','W 换算后金额'],['difference','材料差异']
 ].map(([key,label]) => ({key,label}))
 const selectedKey = ref('')
+const hasReference = ref(false)
 watch(() => [props.sheet, props.initialTrace], () => {
   const initial = props.initialTrace
   const found = selectEvidenceRow(props.sheet.rows, initial)

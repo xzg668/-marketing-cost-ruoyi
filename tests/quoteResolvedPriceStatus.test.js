@@ -37,8 +37,33 @@ function harness() {
   deps.costingPreviousIssueDetail = pageComputed('costingPreviousIssueDetail', deps, '')
   deps.costingIssueDetail = pageComputed('costingIssueDetail', deps)
   deps.costingStatusSummary = pageComputed('costingStatusSummary', deps)
+  deps.costingNextAction = pageComputed('costingNextAction', deps, '')
   return deps
 }
+
+test('the workbench header shows one action for a drawing with both material and technical gaps', () => {
+  const h = harness()
+  h.costingWorkspace.value.workspaceStatus = 'WAIT_BOM'
+  h.localWorkflowGuideText.value = '图纸明细已接收，仍有 1 个物料需要选择 U9 料号\n请补录本次包装\n请补录辅助人员工资'
+  h.drawingPreparation.value = {
+    applies: true, type: 'warning', title: 'BOM资料待处理（2项）',
+    message: '请按下列具体缺项处理',
+    issues: [{ kind: 'DRAWING_SUPPLY', message: '请确认末级图号的供货方式' },
+      { kind: 'MATERIAL_MATCH', message: '仍有 1 个物料需要选择 U9 料号' }],
+  }
+  assert.equal(h.costingStatusSummary.value, 'BOM待处理')
+  assert.equal(h.costingNextAction.value, '先确认下方 BOM 中的待选料号。')
+  assert.match(h.costingIssueDetail.value, /请确认末级图号的供货方式/)
+  h.drawingPreparation.value = { ...h.drawingPreparation.value, type: 'error', title: '资料读取或处理异常' }
+  assert.equal(h.costingStatusSummary.value, '资料读取或处理异常')
+  assert.equal(h.costingNextAction.value, '')
+
+  const template = page.template.content
+  const header = template.slice(0, template.indexOf('    <el-dialog'))
+  assert.match(header, /\{\{ costingNextAction \}\}/)
+  assert.doesNotMatch(header, /\{\{ (?:localWorkflowGuideText|costingIssueDetail|openingGapMessage) \}\}/)
+  assert.match(template.slice(header.length), /<summary>本次核算缺项<\/summary>[\s\S]*?\{\{ localWorkflowGuideText \}\}/)
+})
 
 test('the actual page distinguishes current zero-gap prices from its saved WAIT_PRICE error and historical successful cost', () => {
   const h = harness()

@@ -48,6 +48,62 @@ test('editor refresh failure preserves the loaded task and input component while
   assert.match(deps.refreshError.value, /资料已保留.*刷新失败/)
 })
 
+function openAssignedEditor({ lookup, reconcile }) {
+  const detail = { id: 88, externalTaskStatus: 'PUBLISHED', products: [{ id: 88, modules: [
+    { moduleType: 'PROFILE', required: false }, { moduleType: 'AUXILIARY', required: true, currentVersionId: 122 },
+  ] }] }
+  const state = { editableModules: ['AUXILIARY'] }
+  const errors = []
+  const deps = { generation: 0, loading: ref(false), task: ref(null), workflow: ref(null), props: { taskId: 88 },
+    confirmationReady: ref(false), refreshError: ref(''), directEntry: ref(false), activeModule: ref('AUXILIARY'),
+    visibleScope: ref(['AUXILIARY']), fetchTechnicalDataTask: lookup || (async () => detail),
+    fetchTechnicalDataWorkflow: async () => state, openTechnicalMaterialGaps: reconcile,
+    showErrorOnce: error => errors.push(error) }
+  const load = new Function(...Object.keys(deps), `${functions('../src/components/technical-data/TechnicalDataProductEditor.vue', ['load'])}; return load`)(...Object.values(deps))
+  return { load, deps, detail, state, errors }
+}
+
+test('assigned technician can open the saved task when the API has no optional gap reconciliation endpoint', async () => {
+  const h = openAssignedEditor({ reconcile: async () => { throw Object.assign(new Error('资源不存在'), { httpStatus: 404 }) } })
+  await h.load(false, true)
+  assert.equal(h.deps.task.value, h.detail)
+  assert.equal(h.deps.workflow.value, h.state)
+  assert.deepEqual(h.errors, [])
+})
+
+test('a missing task still fails before optional gap reconciliation can run', async () => {
+  const missing = Object.assign(new Error('资源不存在'), { httpStatus: 404 })
+  let reconciliations = 0
+  const h = openAssignedEditor({ lookup: async () => { throw missing }, reconcile: async () => { reconciliations++; return [] } })
+  assert.equal(await h.load(false, true), false)
+  assert.equal(h.deps.task.value, null)
+  assert.deepEqual(h.errors, [missing])
+  assert.equal(reconciliations, 0)
+})
+
+test('gap reconciliation keeps authorization and domain errors visible', async () => {
+  for (const failure of [Object.assign(new Error('无权处理'), { httpStatus: 403 }),
+    Object.assign(new Error('补录任务不存在'), { resultCode: 404 })]) {
+    const h = openAssignedEditor({ reconcile: async () => { throw failure } })
+    assert.equal(await h.load(false, true), false)
+    assert.deepEqual(h.errors, [failure])
+  }
+})
+
+test('a supported reconciliation that adds a module reloads the assigned task and workflow', async () => {
+  let reconciliations = 0
+  let loads = 0
+  const h = openAssignedEditor({
+    lookup: async () => ++loads === 1 ? h.detail : expanded,
+    reconcile: async () => { reconciliations++; return ['PROFILE'] },
+  })
+  const expanded = { ...h.detail, products: [{ id: 88, modules: [{ moduleType: 'PROFILE', required: true }] }] }
+  await h.load(false, true)
+  assert.equal(h.deps.task.value, expanded)
+  assert.equal(reconciliations, 1)
+  assert.deepEqual(h.errors, [])
+})
+
 test('a technician can open the product while its document submission status is loading', async () => {
   let release
   const pending = new Promise(resolve => { release = resolve })

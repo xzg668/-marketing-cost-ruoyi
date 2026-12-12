@@ -64,6 +64,65 @@ test('真实工作台的旧未生成兜底只在本次未消费且明细已核�
   assert.equal(drawingPreparationIssues({ drawing: verified(), effectiveBom: { ...bom, state: 'ERROR' } }).length, 1)
 })
 
+test('已接收图纸明确缺图号时提示财务核对原图，真正的读取故障仍显示异常', () => {
+  const errorMessage = '图号 CDF3T01-MX 第 25 行图号未填写'
+  const rows = Array.from({ length: 28 }, (_, i) => i === 24
+    ? { name: '横接管焊料', code: '' } : { name: '示例物料', code: 'PART' })
+  const drawing = { ...verified(), current: { ...verified().current, errorMessage,
+    drawingNo: 'CDF3T01-MX', receivedDetailCount: rows.length }, sourceReceipt: { drawingNo: 'CDF3T01-MX', rows } }
+  const monthlyIssue = { issueCode: 'MONTHLY_BOM_NOT_READY',
+    message: '系统未能从已有原始BOM生成本次计价BOM，请联系管理员检查数据' }
+  const bom = { state: 'BLOCKED', nodes: [], blockIssues: [monthlyIssue, { issueCode: 'SOURCE_INVALID', message: errorMessage }] }
+  const view = drawingPreparationView({ drawing, effectiveBom: bom })
+  assert.equal(view.type, 'warning')
+  assert.equal(view.title, '电子图库明细格式待检查')
+  assert.deepEqual(view.issues.map(issue => issue.message), ['第 25 行「横接管焊料」缺少图号。'])
+  assert.match(view.message, /联系技术人员核对原图/)
+  assert.equal(view.pendingImport, true)
+  assert.equal(effectiveBomCanPrepare(bom), false)
+  assert.equal(drawingPreparationView({ drawing, effectiveBom: bom, readError: '资料读取超时' }).type, 'error')
+  assert.equal(drawingPreparationView({ drawing: { ...drawing, sourceReceipt: null }, effectiveBom: bom }).type, 'error')
+  assert.equal(drawingPreparationView({ drawing, effectiveBom: { ...bom, state: 'ERROR' } }).type, 'error')
+  assert.equal(drawingPreparationView({ drawing, effectiveBom: bom, historyView: true }).dataIssue, undefined)
+})
+
+test('电子图库层级序号重复时指出图号、序号和原始行，不撤销其他读取异常', () => {
+  const drawingNo = 'YCQB1L814-MX'
+  const errorMessage = `图号 ${drawingNo} 的层级序号重复：5`
+  const drawing = { ...verified(), current: { ...verified().current, drawingNo, errorMessage, receivedDetailCount: 3 },
+    sourceReceipt: { drawingNo, rows: [{ no: '1.1' }, { no: '5', name: '转接线', code: 'YCQB2-029001' },
+      { no: ' 5 ', name: '接插口组件', code: 'YCQB2-033004' }] } }
+  const bom = { state: 'BLOCKED', nodes: [], blockIssues: [{ issueCode: 'MONTHLY_BOM_NOT_READY',
+    message: '系统未能从已有原始BOM生成本次计价BOM，请联系管理员检查数据' }] }
+  const view = drawingPreparationView({ drawing, effectiveBom: bom })
+  assert.equal(view.title, '电子图库层级序号重复')
+  assert.equal(view.type, 'warning')
+  assert.equal(view.issues[0].message, '图号 YCQB1L814-MX 的层级序号 5 重复，涉及第 2 行（转接线 YCQB2-029001）、第 3 行（接插口组件 YCQB2-033004）。')
+  assert.equal(drawingPreparationView({ drawing, effectiveBom: bom, readError: '图库明细读取失败' }).type, 'error')
+  assert.equal(drawingPreparationView({ drawing: { ...drawing, sourceReceipt: { ...drawing.sourceReceipt, drawingNo: 'OTHER' } },
+    effectiveBom: bom }).type, 'error')
+})
+
+test('电子图库返回不符合标准格式时还没有接收明细，标准格式核对提示仍可见', () => {
+  const errorMessage = '电子图库协议错误：明细缺少字段 code'
+  const drawing = { ...stored(), current: { ...stored().current, taskState: 'FAILED', consumptionState: 'NOT_READY',
+    currentResultId: null, errorMessage } }
+  const bom = { state: 'BLOCKED', nodes: [], blockIssues: [{ issueCode: 'MONTHLY_BOM_NOT_READY',
+    message: '系统未能从已有原始BOM生成本次计价BOM，请联系管理员检查数据' }] }
+  const view = drawingPreparationView({ drawing, effectiveBom: bom })
+  assert.equal(view.applies, true)
+  assert.equal(view.received, false)
+  assert.equal(view.pendingImport, false)
+  assert.equal(view.type, 'warning')
+  assert.equal(view.title, '接入的图库格式与标准格式不一致')
+  assert.equal(view.issues[0].message, '图号 PRODUCT-MX · 明细缺少「图号」字段')
+  assert.match(view.message, /修正后重新获取/)
+  for (const message of ['电子图库核验失败，HTTP 503', '电子图库连接超时', '电子图库接口未返回本产品明细数据']) {
+    const other = { ...drawing, current: { ...drawing.current, errorMessage: message } }
+    assert.equal(drawingPreparationView({ drawing: other, effectiveBom: bom }).dataIssue, undefined)
+  }
+})
+
 test('已续接当前结果后的真实缺项替代未生成兜底，其他版本和真实读取错误仍保留', () => {
   const drawing = { ...verified(), sourceVersionId: 100, current: { ...verified().current,
     consumptionState: 'COMPLETE', consumedResultId: 31, errorMessage: null } }

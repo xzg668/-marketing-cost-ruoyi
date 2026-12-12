@@ -3,13 +3,11 @@
     <div>
       <h1>单产品核算工作台</h1>
       <p>{{ [oaNo, openingGap.product, headerReadyForGap ? displayedPeriodMonth : openingGap.month].filter(Boolean).join(' / ') }}</p>
-      <strong v-if="openingGapMessage">{{ headerReadyForGap ? '工作台记录的缺口' : '报价单记录的缺口' }}</strong>
-      <p v-if="openingGapMessage" class="gap-message">{{ openingGapMessage }}</p>
       <small>正在读取最新核算资料…</small>
     </div>
     <el-button :icon="ArrowLeft" @click="goBack">返回报价单</el-button>
   </div>
-  <section class="costing-page" v-show="!openingGap || headerReadyForGap" :inert="openingGap ? true : undefined" v-loading="loading && !openingGap">
+  <section class="costing-page" v-show="!openingGap || headerReadyForGap" :inert="openingGap ? true : undefined" v-loading="loading && !openingGap && !((readingProductBom || keepingDisplayedBom) && activeTab === 'PRODUCT_DETAIL')">
     <div v-show="!openingGap" class="page-head">
       <div>
         <h1>单产品核算工作台</h1>
@@ -19,21 +17,20 @@
           <el-button v-if="costingIssueVisible" link type="primary" @click="viewCostingIssue">
             {{ previousPriceIssueResolved ? '查看说明' : hasPriceGaps ? '查看缺口' : '查看原因' }}
           </el-button>
-          <el-button v-if="!historyViewMode && materialState?.hasSupplement" link type="primary" @click="openProductSupplement">
+          <el-button v-if="!historyViewMode && (materialState?.hasSupplement || technicalBlockMessage)" link type="primary" @click="openProductSupplement">
             技术补录
           </el-button>
         </div>
         <p v-if="route.query.productFeeMonth && workbench.periodMonth && route.query.productFeeMonth !== workbench.periodMonth" class="gap-message">费用属于 {{ route.query.productFeeMonth }}，当前核算月份已变更。</p>
-        <p v-if="localWorkflowGuideText && !costRunActionLoading && !historyViewMode" class="gap-message">{{ localWorkflowGuideText }}</p>
-        <p v-else-if="inputGapGuideVisible && costingIssueVisible && !historyViewMode && !workbenchLoadError" class="gap-message">{{ costingIssueDetail }}</p>
+        <p v-if="costingNextAction" class="gap-message">{{ costingNextAction }}</p>
       </div>
       <div class="page-actions">
-        <el-button @click="quoteDetailsVisible = true">报价资料</el-button>
+        <el-button @click="openQuoteDetails">报价资料</el-button>
         <el-button
           v-if="!historyViewMode"
           type="primary"
           :loading="costRunActionLoading"
-          :disabled="!quotationWritesAllowed || materialDisabled || feeReturnBlocked"
+          :disabled="loading || !quotationWritesAllowed || materialDisabled || feeReturnBlocked"
           @click="!feeReturnBlocked && submitProductCosting('USER_REQUEST')"
         >
           {{ productCostingActionLabel }}
@@ -153,6 +150,10 @@
 
     <el-dialog v-model="costingIssueDetailsVisible" :title="previousPriceIssueResolved ? '核算状态说明' : '核算未完成'" width="min(720px, 90vw)">
       <p class="costing-issue-detail">{{ costingIssueDetail }}</p>
+      <details v-if="drawingPreparation.applies && localWorkflowGuideText.includes('\n')" class="previous-costing-issue">
+        <summary>本次核算缺项</summary>
+        <p>{{ localWorkflowGuideText }}</p>
+      </details>
       <details v-if="costingPreviousIssueDetail" class="previous-costing-issue">
         <summary>上次核算记录</summary>
         <p>{{ costingPreviousIssueDetail }}</p>
@@ -227,6 +228,7 @@
             v-if="tab.code === 'PRODUCT_DETAIL'"
             v-loading="effectiveBomPreparing"
             element-loading-text="正在生成报价物料明细"
+            :inert="(readingProductBom && !keepingDisplayedBom) || undefined"
             class="product-detail-tab"
           >
             <div class="pricing-bom-summary">
@@ -239,8 +241,8 @@
                 <el-tag v-if="effectiveBomPreviewActive" type="warning" effect="light">
                   预览中 · 尚未保存
                 </el-tag>
-                <el-tag :type="effectiveBomStateInfo.type" effect="plain">
-                  {{ effectiveBomStateInfo.label }}
+                <el-tag :type="keepingDisplayedBom ? 'info' : effectiveBomStateInfo.type" effect="plain">
+                  {{ keepingDisplayedBom ? '正在更新 BOM' : effectiveBomStateInfo.label }}
                 </el-tag>
                 <span v-if="presentedEffectiveBom.alternativeSelections?.length">{{ effectiveAlternativeSummaryText }}</span>
               </div>
@@ -252,7 +254,7 @@
                   type="warning"
                   plain
                   :loading="alternativeLoading"
-                  :disabled="effectiveBomLoading"
+                  :disabled="effectiveBomLoading || keepingDisplayedBom"
                   @click="openAlternativeDrawer"
                 >
                   选择计价方案
@@ -295,6 +297,7 @@
                   </li>
                 </ul>
                 <el-button v-if="drawingPreparation.type === 'error'" link type="primary" @click="refreshWorkbench">重新读取</el-button>
+                <span v-else-if="drawingPreparation.dataIssue">{{ drawingPreparation.message }}</span>
                 <span v-else-if="drawingPreparation.pendingImport && !drawingPreparation.issues.length">请点击电子图库栏的“继续处理”。</span>
               </template>
             </el-alert>
@@ -328,7 +331,8 @@
               :product="item" :month="displayedPeriodMonth" :revision="drawingBomRevision" :supplement-enabled="!historyViewMode"
               :resolution-state="drawingResolution" :resolution-loading="drawingResolutionLoading" :resolution-error="drawingResolutionError" />
             <section v-else-if="showRawDrawingPreview" class="raw-drawing-preview" aria-label="已接收图库明细，计价BOM待准备">
-              <p>以下是已接收的原始图纸明细，尚未形成可核算的计价BOM。请从已有结果继续准备，核对物料及下级资料。</p>
+              <p v-if="drawingPreparation.dataIssue">以下是已接收的图纸明细，按图库原始行序显示。</p>
+              <p v-else>以下是已接收的原始图纸明细，尚未形成可核算的计价BOM。请从已有结果继续准备，核对物料及下级资料。</p>
               <el-table :data="currentDrawingWorkspace.sourceReceipt.rows" border size="small" height="380">
                 <el-table-column v-for="[field, label] in drawingColumns" :key="field" :label="label" :min-width="field === 'note' ? 140 : 95">
                   <template #default="{ row }">{{ drawingText(row[field]) }}</template>
@@ -340,7 +344,7 @@
             <div v-if="!historyViewMode && effectiveBomTreeData.length" class="bom-shape-batch">
               <el-button link type="primary" @click="openOrderMaterialShapes()">到本单多源物料形态统一调整</el-button>
             </div>
-            <div class="bom-tree-panel" v-loading="effectiveBomLoading">
+            <div class="bom-tree-panel" v-loading="effectiveBomLoading && !keepingDisplayedBom">
               <div v-if="workbenchLoadError" class="empty-tip">工作台读取失败：{{ workbenchLoadError }}</div>
               <div v-else-if="!hasProductIdentity" class="empty-tip">当前产品行无料号、型号和图号</div>
               <div v-else-if="effectiveBomTreeData.length === 0 && !effectiveBomLoading" class="empty-tip">
@@ -386,6 +390,11 @@
                       >
                         {{ effectiveShapeInfo(data).label }}
                       </el-tag>
+                      <template v-if="!historyViewMode && drawingPurchaseReviewPaths.has(data.sourceNodePath)">
+                        <el-tag type="warning" size="small">疑似重复</el-tag>
+                        <el-button v-if="canRemoveDrawingPurchase" link type="danger" size="small"
+                          :disabled="removingDrawingPurchase" @click.stop="removeDrawingPurchase(data)">删除</el-button>
+                      </template>
                       <el-button v-if="data.multiPriceSource && !historyViewMode" link type="primary"
                         @click.stop="openOrderMaterialShapes(data.materialCode)">本单统一形态</el-button>
                       <el-tag
@@ -659,6 +668,10 @@
                 <p>{{ priceSourceSupplementText(tab) }}</p>
               </div>
               <div class="toolbar-actions">
+                <el-button v-if="!historyViewMode" v-hasPermi="['cms:cost:import','cms:scrap-ref:import']"
+                  :loading="scrapMappingConfirming" :disabled="!quotationWritesAllowed || isBlockedTab(tab) || autoPriceSourceChecking || pricePrepareActionLoading"
+                  title="按核算月确认废料映射；下月优先采用 CMS，缺失时沿用已确认关系"
+                  @click="confirmMonthScrapMappings">一键确认废料映射</el-button>
                 <template v-if="exportablePriceGaps">
                   <el-button v-for="group in financeFileGroups" :key="group.label" :disabled="exportingGaps"
                     @click="exportPriceGaps(group)">导出{{ group.label }}</el-button>
@@ -797,64 +810,69 @@
               class="inline-alert"
             />
 
-            <TableTopScrollbar v-if="sourceMaintenanceGaps.length" :table="workbenchTables.sourceGaps" :active="activeTab === tab.code" label="价格源缺口" />
-            <el-table :ref="workbenchTableRefs.sourceGaps"
-              :data="sourceMaintenanceGapTree"
-              row-key="gapTreeKey"
-              default-expand-all
-              v-if="sourceMaintenanceGaps.length"
-              border
-              stripe
-              scrollbar-always-on
-              max-height="max(360px, calc(100vh - 320px))"
-              class="source-gap-table"
-            >
-              <el-table-column prop="gapMaterialCode" label="料号" min-width="170" fixed="left" show-overflow-tooltip>
-                <template #default="{ row }">{{ row.gapMaterialCode || row.materialCode || '-' }}</template>
-              </el-table-column>
-              <el-table-column prop="materialName" label="品名" min-width="180" fixed="left" show-overflow-tooltip>
-                <template #default="{ row }">{{ row.materialName || '-' }}</template>
-              </el-table-column>
-              <el-table-column prop="financeMaterial.model" label="型号" min-width="170" show-overflow-tooltip />
-              <el-table-column prop="financeMaterial.material" label="材质" min-width="150" show-overflow-tooltip />
-              <el-table-column label="价格类型" width="130">
-                <template #default="{ row }">{{ priceSourceGapTypeText(row) }}</template>
-              </el-table-column>
-              <el-table-column label="缺口类型" width="140" show-overflow-tooltip><template #default="{ row }">{{ financeGapLabel(row) || row.displayGapType || row.gapType }}</template></el-table-column>
-              <el-table-column label="说明" min-width="260" show-overflow-tooltip><template #default="{ row }">{{ row.financeMaterial?.reason || row.displayMessage || row.message }}</template></el-table-column>
-              <el-table-column label="建议处理" min-width="180" show-overflow-tooltip>
-                <template #default="{ row }">{{ row.displayAction || priceSourceGapActionText(row) }}</template>
-              </el-table-column>
-              <el-table-column label="操作" width="260" fixed="right">
-                <template #default="{ row }">
-                  <div v-if="!row.isGapContext" class="row-actions">
-                    <template v-if="isMissingScrapMappingGap(row)">
-                      <el-button link type="primary" @click="goSupplementScrapMapping(row)">
-                        补充废料映射
+            <section v-if="sourceMaintenanceGaps.length" class="source-gap-list" aria-label="价格源缺口">
+              <div class="source-gap-list__heading">
+                <strong>缺项明细</strong>
+                <span>报价单 {{ oaNo }} · 核算月份 {{ displayedPeriodMonth }}</span>
+              </div>
+              <TableTopScrollbar :table="workbenchTables.sourceGaps" :active="activeTab === tab.code" label="价格源缺口" />
+              <el-table :ref="workbenchTableRefs.sourceGaps"
+                :data="sourceMaintenanceGapTree"
+                row-key="gapTreeKey"
+                default-expand-all
+                border
+                stripe
+                scrollbar-always-on
+                max-height="clamp(180px, 52dvh, 480px)"
+                class="source-gap-table"
+              >
+                <el-table-column prop="gapMaterialCode" label="料号" min-width="170" fixed="left" show-overflow-tooltip>
+                  <template #default="{ row }">{{ row.gapMaterialCode || row.materialCode || '-' }}</template>
+                </el-table-column>
+                <el-table-column prop="materialName" label="品名" min-width="180" fixed="left" show-overflow-tooltip>
+                  <template #default="{ row }">{{ row.materialName || '-' }}</template>
+                </el-table-column>
+                <el-table-column prop="financeMaterial.model" label="型号" min-width="170" show-overflow-tooltip />
+                <el-table-column prop="financeMaterial.material" label="材质" min-width="150" show-overflow-tooltip />
+                <el-table-column label="价格类型" width="130">
+                  <template #default="{ row }">{{ priceSourceGapTypeText(row) }}</template>
+                </el-table-column>
+                <el-table-column label="缺口类型" width="140" show-overflow-tooltip><template #default="{ row }">{{ financeGapLabel(row) || row.displayGapType || row.gapType }}</template></el-table-column>
+                <el-table-column label="说明" min-width="260" show-overflow-tooltip><template #default="{ row }">{{ row.financeMaterial?.reason || row.displayMessage || row.message }}</template></el-table-column>
+                <el-table-column label="建议处理" min-width="180" show-overflow-tooltip>
+                  <template #default="{ row }">{{ row.displayAction || priceSourceGapActionText(row) }}</template>
+                </el-table-column>
+                <el-table-column label="操作" width="260" fixed="right">
+                  <template #default="{ row }">
+                    <div v-if="!row.isGapContext" class="row-actions">
+                      <template v-if="isMissingScrapMappingGap(row)">
+                        <el-button link type="primary" @click="goSupplementScrapMapping(row)">
+                          补充废料映射
+                        </el-button>
+                        <el-button
+                          v-if="canConfirmNoScrap(row)"
+                          link
+                          type="warning"
+                          :loading="noScrapConfirming && currentNoScrapGap === row"
+                          @click="openNoScrapConfirmDialog(row)"
+                        >
+                          确认无废料，按0处理
+                        </el-button>
+                        <el-tag v-else-if="isNoScrapConfirmed(row)" size="small" type="success" effect="plain">
+                          已确认按0处理
+                        </el-tag>
+                      </template>
+                      <el-button v-else link type="primary" @click="openPriceSource(row)">
+                        {{ priceSourceGapButtonText(row) }}
                       </el-button>
-                      <el-button
-                        v-if="canConfirmNoScrap(row)"
-                        link
-                        type="warning"
-                        :loading="noScrapConfirming && currentNoScrapGap === row"
-                        @click="openNoScrapConfirmDialog(row)"
-                      >
-                        确认无废料，按0处理
-                      </el-button>
-                      <el-tag v-else-if="isNoScrapConfirmed(row)" size="small" type="success" effect="plain">
-                        已确认按0处理
-                      </el-tag>
-                    </template>
-                    <el-button v-else link type="primary" @click="openPriceSource(row)">
-                      {{ priceSourceGapButtonText(row) }}
-                    </el-button>
-                  </div>
+                    </div>
+                  </template>
+                </el-table-column>
+                <template #empty>
+                  <el-empty description="暂无价格源缺口" />
                 </template>
-              </el-table-column>
-              <template #empty>
-                <el-empty description="暂无价格源缺口" />
-              </template>
-            </el-table>
+              </el-table>
+            </section>
           </div>
 
           <div v-else-if="isPricePrepareTab(tab.code)" class="price-prepare-tab" v-loading="pricePrepareLoading">
@@ -1100,7 +1118,7 @@
                   v-if="!historyViewMode"
                   type="primary"
                   :loading="costRunActionLoading"
-                  :disabled="!quotationWritesAllowed || materialDisabled || feeReturnBlocked"
+                  :disabled="loading || !quotationWritesAllowed || materialDisabled || feeReturnBlocked"
                   @click="!feeReturnBlocked && submitProductCosting('USER_REQUEST')"
                 >
                   {{ productCostingActionLabel }}
@@ -1340,10 +1358,9 @@
 <script setup>
 import FinanceDirectWageEditor from '../components/FinanceDirectWageEditor.vue'
 import { costingGapMessage, takeQuoteGap } from '../utils/quoteCostingGapEntry'
-import { hasQuoteItemCostingGap } from '../utils/quoteItemWorkflow'
 import { checkTechnicalDataSources } from '../api/technicalDataTasks'
 import { fetchQuoteCostingPreparation, prepareQuoteCosting, fetchDrawingVerificationWorkspace, fetchElectronicDrawingMaterialResolution } from '../api/quoteRequests'
-import { acceptedDrawingInputs, checkedDrawingSteps, drawingPreparationView, hasCurrentDrawingSource } from '../utils/drawingPreparation'
+import { acceptedDrawingInputs, checkedDrawingSteps, drawingFormatNotice, drawingPreparationView, currentDrawingPublished, hasCurrentDrawingSource } from '../utils/drawingPreparation'
 import { drawingColumns, drawingText } from '../utils/drawingVerification'
 import { useDrawingCostingContinuation } from '../composables/useDrawingCostingContinuation'
 import { useQuoteCostingPreparation } from '../composables/useQuoteCostingPreparation'
@@ -1369,6 +1386,7 @@ import QuoteBomAlternativeDrawer from '../components/QuoteBomAlternativeDrawer.v
 import TableTopScrollbar from '../components/TableTopScrollbar.vue'
 import { useUserStore } from '../store/modules/user'
 import {
+  confirmQuoteScrapMappings,
   fetchQuoteGapMaterials,
   exportQuoteCostRunVersion,
   fetchQuoteBomAlternativeGroups,
@@ -1376,8 +1394,10 @@ import {
   fetchQuoteBomAlternativeHistory,
   fetchQuoteCostRun,
   fetchQuoteCostingWorkbench,
+  fetchQuoteRequestDetail,
   prepareQuoteModelProduct,
   fetchQuoteEffectiveBom,
+  removeQuoteDrawingPurchase,
   fetchQuotePricePrepare,
   fetchQuotePriceTypeRecognition,
   generateQuotePricePrepare,
@@ -1446,7 +1466,7 @@ const preparationOaNo = computed(() => !historyViewMode.value && itemId.value ? 
 const materials = useQuoteCostingPreparation(preparationOaNo, {
   fetch: (number) => fetchQuoteCostingPreparation(number, { itemId: Number(itemId.value) }),
   submit: prepareQuoteCosting,
-}, computed(() => `${oaNo.value}:${itemId.value}`))
+}, computed(() => `${preparationOaNo.value}:${itemId.value}`), { refreshOnScopeChange: false })
 const { state: materialState, checks: materialChecks, error: materialError, disabled: materialDisabled } = materials
 const drawingContinuation = useDrawingCostingContinuation(computed(() => `${oaNo.value}:${itemId.value}:${historyVersionId.value || ''}`), {
   fetchDrawing: (_, productId, month) => fetchDrawingVerificationWorkspace(oaNo.value, productId, month),
@@ -1462,7 +1482,15 @@ async function onDrawingState(workspace) {
   const changed = lastDrawingState && lastDrawingState !== next
   lastDrawingState = next
   if (quotationWritesAllowed.value && !route.query.productFeeMonth) await drawingContinuation.accept(workspace)
-  if (changed && workspace.current?.taskState === 'RECEIVED') await refreshWorkbench()
+  if (!changed || workspace.current?.taskState !== 'RECEIVED') return
+  const shown = workbench.value
+  // 成本页已读取这版已发布的图库 BOM，其他步骤在打开时读取。
+  if (isCostRunTab(activeTab.value) && inputTabsNeedRefresh.value && currentDrawingPublished(workspace)
+      && shown.costingWorkspace?.workspaceStatus === 'SUCCESS'
+      && shown.header?.oaNo === workspace.oaNo && String(shown.item?.id) === String(workspace.itemId)
+      && shown.periodMonth === workspace.accountingMonth && shown.bomStatus?.bomSource === 'ELECTRONIC_DRAWING_BOM'
+      && shown.bomStatus.syncBatchId === `SUPPLEMENT_VERSION:${workspace.sourceVersionId}`) return
+  await refreshWorkbench()
 }
 // 历史入口同时承载首次报价和后续重新核算，必须把两类结果明确区分，避免用户误认版本。
 const historyResultLabel = computed(() => (
@@ -1470,9 +1498,29 @@ const historyResultLabel = computed(() => (
 ))
 const classificationRevision = ref(0)
 const loading = ref(false)
+const readingProductBom = ref(false)
+const keepingDisplayedBom = ref(false)
+const priceTypeDeferred = ref(false)
 const refreshingTabs = ref(false)
 const activeTab = ref('PRODUCT_DETAIL')
 const quoteDetailsVisible = ref(false)
+async function openQuoteDetails() {
+  if (historyViewMode.value) {
+    const no = oaNo.value, id = itemId.value, version = historyVersionId.value
+    const current = () => no === oaNo.value && id === itemId.value && version === historyVersionId.value
+    try {
+      const quote = await fetchQuoteRequestDetail(no)
+      if (!current()) return
+      const product = quote.items?.find(row => String(row.id) === id)
+      if (!product) throw new Error('报价资料中未找到本产品')
+      workbench.value = { header: quote, item: product, bomStatus: product.bomStatus }
+    } catch (error) {
+      if (current()) ElMessage.error(error?.message || '读取报价资料失败')
+      return
+    }
+  }
+  quoteDetailsVisible.value = true
+}
 const costingIssueDetailsVisible = ref(false)
 const workspaceRef = ref(null)
 const bomTreeRef = ref(null)
@@ -1575,13 +1623,15 @@ const submittedGapResolved = computed(() => supplement.value?.status === 'SUBMIT
   && costingWorkspace.value.workspaceStatus === 'READY'
   && ['WAIT_TECH_DATA', 'WAIT_PRICE'].includes(workbench.value.costingWorkspace?.workspaceStatus))
 const costingProductCode = computed(() => (
-  costingWorkspace.value.productCode || item.value.materialNo || ''
+  historyViewMode.value ? costRun.value.productCode || costRun.value.resultHeader?.productCode || ''
+    : costingWorkspace.value.productCode || item.value.materialNo || ''
 ))
 const hasProductIdentity = computed(() => Boolean(
   item.value.materialNo || item.value.sunlModel || item.value.customerDrawing,
 ))
 const productIdentityLabel = computed(() => (
-  item.value.materialNo || item.value.sunlModel || item.value.customerDrawing || '-'
+  historyViewMode.value ? costingProductCode.value.replace(/^(MODEL|DRAWING|SPEC):/, '') || '-'
+    : item.value.materialNo || item.value.sunlModel || item.value.customerDrawing || '-'
 ))
 const latestPriceType = computed(() => workbench.value.latestPriceTypeRecognition || {})
 const latestPrepare = computed(() => {
@@ -1695,6 +1745,7 @@ watch(() => [route.query.drawingBom, drawingBomAvailable.value], ([requested, av
 const drawingBomRevision = computed(() => `${drawingWorkspace.value?.sourceVersionId}:${drawingWorkspace.value?.workflowStage}:${classificationRevision.value}`)
 const effectiveBomPreviewActive = computed(() => Boolean(effectiveBomPreview.value))
 const effectiveBomTreeData = computed(() => buildQuoteEffectiveBomTree(presentedEffectiveBom.value.nodes))
+const drawingPurchaseReviewPaths = computed(() => new Set(presentedEffectiveBom.value.drawingPurchaseReviewPaths || []))
 const effectiveBomDefaultExpandedKeys = computed(() => effectiveBomTreeData.value.map((node) => node.nodeKey))
 const effectiveBomStateInfo = computed(() => {
   if (inputTabsNeedRefresh.value && costingWorkspace.value.workspaceStatus === 'SUCCESS') {
@@ -1702,7 +1753,8 @@ const effectiveBomStateInfo = computed(() => {
   }
   if (drawingPreparation.value.phase) return { label: drawingPreparation.value.phaseLabel, type: 'info' }
   if (drawingPreparation.value.applies && (drawingPreparation.value.pendingImport || drawingPreparation.value.issues.length))
-    return { label: drawingPreparation.value.type === 'error' ? '资料读取或处理异常' : drawingPreparation.value.pendingImport ? '待继续准备BOM' : '待补齐BOM资料',
+    return { label: drawingPreparation.value.type === 'error' || drawingPreparation.value.dataIssue
+        ? drawingPreparation.value.title : drawingPreparation.value.pendingImport ? '待继续准备BOM' : '待补齐BOM资料',
       type: drawingPreparation.value.type === 'error' ? 'danger' : 'warning' }
   if (drawingPreparation.value.published && showDrawingBomPreview.value) return { label: '图库 BOM 已发布', type: 'success' }
   if (showDrawingBomPreview.value) return { label: '待完善图库资料', type: 'warning' }
@@ -1821,12 +1873,17 @@ const costRunRepriceLocked = computed(() => workbench.value.quotationBlockedByRe
 const quotationWritesAllowed = computed(() => !historyViewMode.value && !workbenchLoadError.value
   && workbench.value.header?.oaNo === oaNo.value && String(workbench.value.item?.id) === itemId.value
   && workbench.value.quotationBlockedByReprice === false)
-const canStartCostRun = computed(() => Boolean(costRun.value.canStartTrial)
+const removingDrawingPurchase = ref(false)
+const canRemoveDrawingPurchase = computed(() => quotationWritesAllowed.value && !effectiveBomPreviewActive.value)
+const technicalBlockMessage = computed(() => costingWorkspace.value.workspaceStatus === 'WAIT_TECH_DATA'
+  ? costingWorkspace.value.lastErrorMessage || '请完成技术补录后核算' : '')
+const canStartCostRun = computed(() => !technicalBlockMessage.value && Boolean(costRun.value.canStartTrial)
   && (inputTabsNeedRefresh.value || pricePrepareReady.value) && quotationWritesAllowed.value)
 const costRunBlockingText = computed(() => {
   if (costRunRepriceLocked.value) {
     return repriceLockMessage
   }
+  if (technicalBlockMessage.value) return technicalBlockMessage.value
   const reasons = costRun.value.blockingReasons || []
   if (reasons.length > 0) return displayBusinessText(reasons.join('；'))
   return 'BOM、价格类型、最终价格均通过后可开始核算'
@@ -2018,10 +2075,6 @@ const inputGapGuideVisible = computed(() => route.query.guide === 'costing-input
 const initialGap = ref(null)
 const openingGap = computed(() => loading.value && inputGapGuideVisible.value && !historyViewMode.value ? initialGap.value : null)
 const headerReadyForGap = computed(() => workbench.value.header?.oaNo === oaNo.value && String(workbench.value.item?.id) === itemId.value)
-const openingGapMessage = computed(() => {
-  if (!headerReadyForGap.value) return openingGap.value?.message
-  return hasQuoteItemCostingGap({ costingWorkspace: costingWorkspace.value }) ? costingWorkspace.value.lastErrorMessage : ''
-})
 const workflowGuideVisible = computed(() =>
   !historyViewMode.value
   && !acceptedDrawingReady.value
@@ -2047,12 +2100,28 @@ const costingStatusSummary = computed(() => {
   if (acceptedDrawingReady.value) return '补录资料已生效，可核算本产品'
   if (acceptedDrawing.value && !costRunRepriceLocked.value && isWaitingForBom())
     return drawingMaterialError.value ? '补录资料已生效，取价检查失败' : '补录资料已生效，待核对取价'
-  if (drawingPreparation.value.applies && (drawingPreparation.value.pendingImport || drawingPreparation.value.issues.length)) return drawingPreparation.value.title
+  if (drawingPreparation.value.applies && drawingPreparation.value.issues.length) {
+    return drawingPreparation.value.type === 'error' || drawingPreparation.value.dataIssue ? drawingPreparation.value.title : 'BOM待处理'
+  }
+  if (drawingPreparation.value.applies && drawingPreparation.value.pendingImport) return drawingPreparation.value.title
   if (submittedGapResolved.value) return '补录已提交，待核算'
   if (showDrawingBomPreview.value && !drawingPreparation.value.published) return '图库明细已接收，待完善物料后继续核算'
   if (hasPriceGaps.value) return `价格缺口 ${currentPriceSourceGapCount()} 项`
   if (costingWorkspace.value.workspaceStatus === 'WAIT_TECH_DATA') return '待补齐技术资料'
   return costRunWorkbenchStatusText.value
+})
+const costingNextAction = computed(() => {
+  if (historyViewMode.value || costRunActionLoading.value || hasRunningCostVersion.value
+      || materialError.value || workbenchLoadError.value || materialState.value?.canCost === false) return ''
+  const { applies, type, phase, pendingImport, issues, dataIssue, message } = drawingPreparation.value
+  if (!applies || type === 'error') return ''
+  if (phase === 'RECALCULATE') return `点击「${productCostingActionLabel.value}」继续。`
+  if (phase === 'WAIT_SUBMISSION') return '请在原补录任务提交供货方式。'
+  if (phase) return ''
+  if (dataIssue) return message
+  if (issues.some(issue => issue.kind === 'MATERIAL_MATCH')) return '先确认下方 BOM 中的待选料号。'
+  if (pendingImport) return '请在电子图库查看明细处理进度。'
+  return issues.length ? '请处理下方 BOM 中的待办。' : ''
 })
 const costingPreviousIssueDetail = computed(() => previousPriceIssueResolved.value
   ? costingWorkspace.value.lastErrorMessage || localWorkflowGuideText.value : '')
@@ -2182,8 +2251,20 @@ async function loadWorkbench(options = {}) {
   if (workbench.value.item?.id && String(workbench.value.item.id) !== String(itemId.value)) {
     workbench.value = { header: {}, item: {}, bomRows: [], tabs: [], workflowStatus: {} }
   }
+  keepingDisplayedBom.value = options.keepCurrentTree === true && !history && !effectiveBomPreviewActive.value
+    && effectiveBom.value.nodes.length > 0 && effectiveBom.value.oaNo === no
+    && String(effectiveBom.value.oaFormItemId) === id && effectiveBom.value.costPeriodMonth === workbench.value.periodMonth
+  readingProductBom.value = false
+  priceTypeDeferred.value = false
   loading.value = true
   try {
+    if (history) {
+      activeTab.value = 'COST_RUN'
+      clearEffectiveBom()
+      resetCurrentInputTabs()
+      await loadCostRun(false)
+      return
+    }
     if (costResultOnly) {
       // The successful submit already refreshed material readiness. Show the saved result
       // without waiting for BOM, price recognition and price evidence on unopened tabs.
@@ -2196,33 +2277,40 @@ async function loadWorkbench(options = {}) {
       if (current()) workbench.value = nextWorkbench
       return
     }
-    clearEffectiveBom()
-    const [nextWorkbench] = await Promise.all([
-      fetchQuoteCostingWorkbench(oaNo.value, itemId.value),
-      historyViewMode.value ? Promise.resolve() : materials.refresh(),
-    ])
+    if (!keepingDisplayedBom.value) clearEffectiveBom()
+    const preparationRead = materials.refresh()
+    const nextWorkbench = await fetchQuoteCostingWorkbench(no, id)
     if (!current()) return
-    workbench.value = nextWorkbench
-    if (historyViewMode.value) {
-      activeTab.value = 'COST_RUN'
-      resetCurrentInputTabs()
-      await loadCostRun(false)
-      return
+    if (keepingDisplayedBom.value && (nextWorkbench.periodMonth !== workbench.value.periodMonth
+        || nextWorkbench.buildBatchId !== workbench.value.buildBatchId
+        || nextWorkbench.modelBomMatch?.selected !== workbench.value.modelBomMatch?.selected)) {
+      keepingDisplayedBom.value = false
+      clearEffectiveBom()
     }
+    workbench.value = nextWorkbench
     if (nextWorkbench.modelBomMatch && awaitingModelProduct.value && !costRunRepriceLocked.value) {
+      await preparationRead
+      if (!current()) return
+      if (keepingDisplayedBom.value) clearEffectiveBom()
       resetCurrentInputTabs()
       return
     }
     const match = nextWorkbench.modelBomMatch
     if (match?.selected && canPrepareModel.value && quotationWritesAllowed.value && (!match.saved || !nextWorkbench.buildBatchId)) {
+      await preparationRead
+      if (!current()) return
       await prepareAndReload(() => prepareQuoteModelProduct(no, id, { month: match.month, model: match.model, materialCode: match.selected }))
       if (!current()) return
     }
     if (resetTab || !activeTab.value) {
       activeTab.value = 'PRODUCT_DETAIL'
     }
+    readingProductBom.value = revealInputsEarly && activeTab.value === 'PRODUCT_DETAIL'
     await loadEffectiveBom()
+    await preparationRead
     if (!current()) return
+    readingProductBom.value = false
+    keepingDisplayedBom.value = false
     if (quotationWritesAllowed.value && isWaitingForBom() && nextWorkbench.costingWorkspace?.workspaceStatus === 'WAIT_BOM'
         && !nextWorkbench.costingWorkspace.currentBomBuildBatchId && !nextWorkbench.costingWorkspace.currentCostVersionId
         && effectiveBomCanPrepare(effectiveBom.value) && effectiveBom.value.nodes[0]?.sourceBomType === 'U9'
@@ -2239,7 +2327,8 @@ async function loadWorkbench(options = {}) {
       return
     }
     if (loadChildren) {
-      const inputReads = refreshAllTabData()
+      const deferSources = revealInputsEarly && activeTab.value === 'PRODUCT_DETAIL'
+      const inputReads = refreshAllTabData(deferSources)
       if (revealInputsEarly) loading.value = false
       await inputReads
       inputTabsNeedRefresh.value = false
@@ -2255,6 +2344,8 @@ async function loadWorkbench(options = {}) {
     ElMessage.error(workbenchLoadError.value)
   } finally {
     if (current()) {
+      readingProductBom.value = false
+      keepingDisplayedBom.value = false
       loading.value = false
       if (!costResultOnly && loadChildren && !historyViewMode.value) await ensurePriceSourceChecked()
     }
@@ -2293,22 +2384,26 @@ async function refreshWorkbench() {
 async function refreshCurrentWorkbench() {
   classificationRevision.value++
   autoPriceSourceCheckedKey.value = ''
-  await loadWorkbench({ resetTab: false, loadChildren: true })
+  await loadWorkbench({ resetTab: false, loadChildren: true,
+    revealInputsEarly: activeTab.value === 'PRODUCT_DETAIL' && !inputGapGuideVisible.value,
+    keepCurrentTree: activeTab.value === 'PRODUCT_DETAIL' && !inputGapGuideVisible.value })
   if (isPriceTypeTab(activeTab.value) && canReviewConfirmedFees.value) await loadPriceType(false)
   if (!historyViewMode.value) await ensurePriceSourceChecked()
 }
 
-async function refreshAllTabData() {
+async function refreshAllTabData(deferSources = false) {
   if (effectiveBom.value.state === 'NOT_PREPARED') {
     resetCurrentInputTabs()
     await Promise.all([loadCostRun(false), loadPartialBomPrices()])
     return
   }
   refreshingTabs.value = true
+  priceTypeDeferred.value = deferSources && pricingBomReadyForNextStep.value
+  if (priceTypeDeferred.value) priceType.value = emptyPriceTypeResponse()
   await Promise.allSettled([
     loadAlternativeFeatureStatus(false).then(() => alternativeFeatureEnabled.value
       ? loadAlternativeGroups(false) : undefined),
-    pricingBomReadyForNextStep.value ? loadPriceType(false) : Promise.resolve(),
+    pricingBomReadyForNextStep.value && !deferSources ? loadPriceType(false) : Promise.resolve(),
     loadPricePrepare(false),
     loadCostRun(false),
   ])
@@ -2744,7 +2839,10 @@ function openCurrentCosting() {
   })
 }
 
+let effectiveBomRead = 0
 function clearEffectiveBom(state = '') {
+  effectiveBomRead++
+  effectiveBomLoading.value = false
   clearAlternativePreview()
   effectiveBom.value = emptyQuoteEffectiveBom(state)
   selectedBomNode.value = null
@@ -2756,12 +2854,15 @@ async function loadEffectiveBom(showError = true) {
     clearEffectiveBom()
     return
   }
+  const read = ++effectiveBomRead, no = oaNo.value, id = itemId.value, version = historyVersionId.value
+  const current = () => read === effectiveBomRead && no === oaNo.value && id === itemId.value
+    && version === historyVersionId.value
   effectiveBomLoading.value = true
   try {
-    effectiveBom.value = normalizeQuoteEffectiveBom(
-      await fetchQuoteEffectiveBom(oaNo.value, itemId.value, { suppressErrorToast: true }),
-    )
+    const response = await fetchQuoteEffectiveBom(no, id, { suppressErrorToast: true })
+    if (current()) effectiveBom.value = normalizeQuoteEffectiveBom(response)
   } catch (error) {
+    if (!current()) return
     if (isEffectiveBomNotPreparedError(error)) {
       clearEffectiveBom('NOT_PREPARED')
       return
@@ -2773,7 +2874,26 @@ async function loadEffectiveBom(showError = true) {
     })
     if (showError) ElMessage.error(message)
   } finally {
-    effectiveBomLoading.value = false
+    if (read === effectiveBomRead) effectiveBomLoading.value = false
+  }
+}
+
+async function removeDrawingPurchase(node) {
+  if (!canRemoveDrawingPurchase.value || removingDrawingPurchase.value) return
+  const no = oaNo.value, id = itemId.value, variant = effectiveBom.value.effectiveVariantHash
+  removingDrawingPurchase.value = true
+  try {
+    const updated = await removeQuoteDrawingPurchase(no, id,
+      { sourcePath: node.sourceNodePath, expectedVariantHash: variant })
+    if (no !== oaNo.value || id !== itemId.value) return
+    effectiveBom.value = normalizeQuoteEffectiveBom(updated)
+    autoPriceSourceCheckedKey.value = ''
+    await loadWorkbench({ resetTab: false, loadChildren: true, keepCurrentTree: true })
+    ElMessage.success('已删除计价物料行')
+  } catch (error) {
+    ElMessage.error(error?.message || '删除计价物料失败')
+  } finally {
+    removingDrawingPurchase.value = false
   }
 }
 
@@ -2951,6 +3071,26 @@ async function generatePricePrepare(successText = '最终价格已生成') {
     return false
   } finally {
     pricePrepareActionLoading.value = false
+  }
+}
+
+const scrapMappingConfirming = ref(false)
+async function confirmMonthScrapMappings() {
+  if (scrapMappingConfirming.value || !quotationWritesAllowed.value) return
+  const scope = priceSourceAutoCheckKey()
+  const month = workbench.value.periodMonth
+  scrapMappingConfirming.value = true
+  try {
+    const result = await confirmQuoteScrapMappings(oaNo.value, itemId.value, month)
+    if (scope !== priceSourceAutoCheckKey() || historyViewMode.value) return
+    const summary = `${month} 新确认 ${result.confirmed} 项，其中 U9 补录 ${result.u9Added} 项，之前已确认 ${result.alreadyConfirmed} 项`
+    if (result.unresolved?.length) ElMessage.warning(`${summary}。需人工核对：${result.unresolved.join('、')}`)
+    else ElMessage.success(summary)
+    await runPriceSourceCheck('', true)
+  } catch (error) {
+    if (scope === priceSourceAutoCheckKey()) ElMessage.error(error?.message || '确认废料映射失败')
+  } finally {
+    scrapMappingConfirming.value = false
   }
 }
 
@@ -3196,6 +3336,9 @@ function priceSourceSupplementText(tab) {
   if (isBlockedTab(tab)) {
     return tab.blockedReason || '请先生成报价物料，再检查取价来源'
   }
+  if (pricePrepare.value.supplierPriceReviews?.some(row => row.scope?.priceType === 'SRM_PURCHASE')) {
+    return '请财务补齐供货比率后重新核算'
+  }
   if (pricePrepare.value.supplierPriceReviews?.some(row => row.status !== 'FALLBACK_HIGH')) {
     return '请确认是否有供货比率新增审核，价格补齐后自动继续核算'
   }
@@ -3377,7 +3520,13 @@ async function submitProductCosting(reason = 'USER_REQUEST') {
     localWorkflowGuideText.value = costingGapMessage(result)
     activeTab.value = productCostingResultTab(result?.currentStep)
     if (result?.pipelineStatus === 'BLOCKED') {
-      ElMessage.warning(result.message || '核算未完成，请查看缺口')
+      let notice = result.message
+      if (result.currentStep === 'QUOTE_BOM') {
+        const issue = drawingPreparation.value.type === 'warning' && drawingPreparation.value.dataIssue
+        if (issue && notice === currentDrawingWorkspace.value?.current?.errorMessage) notice = issue.noticeTitle
+        else notice = drawingFormatNotice(notice) || notice
+      }
+      ElMessage.warning(notice || '核算未完成，请查看缺口')
       return
     }
     costRunError.value = localWorkflowGuideText.value
@@ -3424,16 +3573,17 @@ function openCostRunDetail(row = null) {
     return
   }
   const productCode = costRun.value.resultHeader?.productCode || costingProductCode.value
+  const savedHeader = costRun.value.sheet?.header
   router.push({
     name: 'cost-run-detail',
     params: { oaNo: oaNo.value, itemId: itemId.value },
     query: {
-      customer: header.value.customer || '',
-      productName: costRun.value.resultHeader?.productName || item.value.productName || '',
-      productModel: costRun.value.resultHeader?.productModel || item.value.sunlModel || item.value.spec || '',
+      customer: savedHeader?.customerName || header.value.customer || '',
+      productName: costRun.value.resultHeader?.productName || savedHeader?.productName || item.value.productName || '',
+      productModel: costRun.value.resultHeader?.productModel || savedHeader?.productModel || item.value.sunlModel || item.value.spec || '',
       productCode,
       materialCode: productCode,
-      customerDrawing: item.value.customerDrawing || '',
+      customerDrawing: savedHeader?.customerDrawing || item.value.customerDrawing || '',
       costRunNo: displayVersion.costRunNo || '',
       versionNo: displayVersion.versionNo || displayVersion.costRunNo || '',
       versionId: displayVersion.id,
@@ -3607,10 +3757,12 @@ function tabBadgeLabel(tab) {
     if (completedLabels[code]) return completedLabels[code]
   }
   if (code === 'PRODUCT_DETAIL') {
+    if (drawingPreparation.value.type === 'warning' && drawingPreparation.value.dataIssue?.code === 'DRAWING_FORMAT_MISMATCH')
+      return '图库格式待检查'
     return effectiveBomStateInfo.value.label
   }
   if (code === 'QUOTE_BOM') {
-    if (drawingPreparation.value.applies && drawingPreparation.value.pendingImport) return '待BOM准备'
+    if (drawingPreparation.value.applies && (drawingPreparation.value.pendingImport || drawingPreparation.value.dataIssue)) return '待BOM准备'
     if (drawingPreparation.value.phase === 'ACCEPTED' || isWaitingForBom() && effectiveBomCanPrepare(presentedEffectiveBom.value)) return '待生成报价物料'
     if (isWaitingForBom()) return '待准备 BOM'
     if (showDrawingBomPreview.value) return '待生成计价明细'
@@ -3935,8 +4087,13 @@ async function initializeWorkbench() {
   initializingWorkbench = true
   try {
     const resultEntry = !historyViewMode.value && isCostRunTab(route.query.tab)
-    if (resultEntry) activeTab.value = 'COST_RUN'
-    await loadWorkbench({ resetTab: true, loadChildren: true, costResultOnly: resultEntry })
+    if (resultEntry) {
+      activeTab.value = 'COST_RUN'
+      void materials.refresh()
+    }
+    const requestedTab = normalizeTabCode(route.query.tab)
+    const firstStep = !inputGapGuideVisible.value && (!requestedTab || requestedTab === 'PRODUCT_DETAIL')
+    await loadWorkbench({ resetTab: true, loadChildren: true, costResultOnly: resultEntry, revealInputsEarly: firstStep })
     await applyRouteTab()
     if (historyViewMode.value) return
     if (isPriceTypeTab(activeTab.value) && canReviewConfirmedFees.value) await loadPriceType(false)
@@ -3968,6 +4125,11 @@ watch([oaNo, itemId, historyVersionId], () => {
 })
 
 watch(activeTab, async (tabCode) => {
+  if (isPriceTypeTab(tabCode) && priceTypeDeferred.value) {
+    priceTypeDeferred.value = false
+    await loadPriceType(false)
+    return
+  }
   if (!initializingWorkbench && !loading.value && !historyViewMode.value
       && !isCostRunTab(tabCode) && inputTabsNeedRefresh.value && !refreshingTabs.value) {
     await loadWorkbench({ resetTab: false, loadChildren: true, revealInputsEarly: true })
@@ -4106,7 +4268,7 @@ onMounted(async () => {
 
 .costing-status--blocked { color: #a15c14; }
 .costing-status .el-button { margin: 0; padding: 0; }
-.costing-issue-detail { margin: 0; line-height: 1.7; overflow-wrap: anywhere; }
+.costing-issue-detail { margin: 0; line-height: 1.7; white-space: pre-line; overflow-wrap: anywhere; }
 .quote-details-drawer .section-block + .section-block { margin-top: 16px; }
 
 .page-actions,
@@ -4472,6 +4634,38 @@ onMounted(async () => {
 
 .quote-bom-tab > .bom-table { margin-top: 10px; }
 .quote-bom-tab .table-top-scroll + .bom-table { margin-top: 0; }
+
+.source-gap-list {
+  container-type: inline-size;
+  width: 100%;
+}
+
+.source-gap-list__heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
+  margin-bottom: 6px;
+  overflow-wrap: anywhere;
+}
+
+.source-gap-list__heading span {
+  color: #697386;
+  font-size: 13px;
+}
+
+@container (max-width: 720px) {
+  .source-gap-table :deep(.el-table-fixed-column--left),
+  .source-gap-table :deep(.el-table-fixed-column--right) {
+    position: static !important;
+  }
+
+  .source-gap-table :deep(.el-table-fixed-column--left::before),
+  .source-gap-table :deep(.el-table-fixed-column--right::before) {
+    display: none;
+  }
+}
 
 .source-gap-cards {
   display: flex;

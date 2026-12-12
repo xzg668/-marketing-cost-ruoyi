@@ -15,12 +15,14 @@
       <template v-else-if="needsSolder === 'YES'">
         <el-radio-group v-if="canEdit || previewData" v-model="mode" aria-label="焊料录入方式" :disabled="busy" class="modes">
           <el-radio-button value="REFERENCE">参考焊料</el-radio-button>
+          <el-radio-button value="UPLOAD">上传焊料表</el-radio-button>
           <el-radio-button value="MANUAL">新增焊料</el-radio-button>
-          <el-radio-button value="UPLOAD">上传模板</el-radio-button>
         </el-radio-group>
-        <p v-else class="hint">{{ mode === 'MANUAL' ? '新增焊料' : mode === 'UPLOAD' ? '上传模板' : '参考焊料' }} · 只读</p>
+        <p v-else class="hint">{{ mode === 'MANUAL' ? '新增焊料' : mode === 'UPLOAD' ? '上传焊料表' : '参考焊料' }} · 只读</p>
         <TechnicalMaterialUpload v-if="canEdit && mode === 'UPLOAD'" type="SOLDER" :disabled="busy"
-          :has-entries="Boolean(form.items.length)" :import-file="importFile" />
+          :has-entries="Boolean(form.items.length)" :import-file="importFile">
+          <template #instructions>按单件产品填写焊料用量，单位为公斤（kg）。</template>
+        </TechnicalMaterialUpload>
         <template v-if="mode === 'REFERENCE'">
           <div v-if="canEdit || previewData" class="search-bar">
             <el-input v-model="keyword" placeholder="参考成品料号 / 型号" :disabled="!canEdit || busy" @keyup.enter="search" />
@@ -38,7 +40,7 @@
         </template>
         <template v-if="mode && (previewData || mode === 'MANUAL' || form.reference || form.items.length)">
           <div class="detail-heading"><b>本次焊料明细</b><el-button v-if="(canEdit || previewData) && mode === 'MANUAL'" :disabled="!canEdit || busy || form.items.length >= 500" @click="addRow">＋ 新增焊料</el-button></div>
-          <p class="hint">{{ mode === 'REFERENCE' ? '已带出参考成品的全部适用焊料，可修改用量或删除。' : '输入焊料料号，从料品档案自动带出名称和图号。' }}</p>
+          <p v-if="mode !== 'UPLOAD'" class="hint">{{ mode === 'REFERENCE' ? '已带出参考成品的全部适用焊料，可修改用量或删除。' : '输入焊料料号，从料品档案自动带出名称和图号。' }}</p>
           <el-table :data="form.items" row-key="uiId" border class="solder-items">
             <el-table-column label="焊料料号 *" min-width="210"><template #default="{ row }">
               <el-input v-if="(canEdit || previewData) && mode === 'MANUAL'" :model-value="row.materialNo" aria-label="焊料料号" placeholder="如 311990182" :disabled="!canEdit || busy" @update:model-value="changeMaterial(row, $event)" />

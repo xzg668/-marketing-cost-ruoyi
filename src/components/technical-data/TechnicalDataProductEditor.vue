@@ -1,7 +1,7 @@
 <template>
   <section class="product-workbench" aria-label="产品补录资料">
     <header class="workbench-header">
-      <div><h2>补录资料</h2><p v-if="task">{{ task.oaNo }} · {{ task.accountingMonth }}</p></div>
+      <div><h2>补录资料</h2><p v-if="task"><span>{{ task.oaNo }}</span><span>{{ task.accountingMonth }}</span></p></div>
       <el-button :disabled="busy" @click="close">返回列表</el-button>
     </header>
     <el-skeleton v-if="loading && !task" :rows="8" animated />
@@ -11,44 +11,65 @@
       <el-alert v-if="trialModule" title="当前由技术员办理。可以在这里试填，退出后丢弃试填内容。" type="info" :closable="false" />
       <el-alert v-else-if="readOnly" :title="submissionId ? '正在查看本次提交的资料' : adminDirect ? '正在查看办理人已保存的资料' : '已提交资料可查看，待补录板块可预览填写页。'" type="info" :closable="false" />
       <el-alert v-else-if="directEntry" title="保存草稿后仍可修改。提交后资料直接用于报价核算，无需 OA 审批。" type="info" :closable="false" />
-        <main class="product-editor" v-loading="loading">
-          <template v-if="product">
-            <div class="product-heading"><h3>当前产品：{{ product.materialNo || product.sourceModel }}</h3><el-button v-if="!readOnly && editableScope.some(code => ['DRAWING_BOM','MANUFACTURING','PACKAGE','SOLDER','PRICE'].includes(code))" link type="primary" :disabled="busy || dirty" :loading="loading" @click="checkPrices">检查价格</el-button><el-button link type="primary" :disabled="busy" @click="refresh">刷新资料</el-button></div>
-            <el-alert v-for="person in workflow?.participants?.filter(person => person.returnReason && ['OPEN', 'RETURN_PENDING'].includes(person.status)) || []"
-              :key="person.recipientId" :title="`${person.status === 'RETURN_PENDING' ? '退回待确认' : '修改要求'}：${person.returnReason}`" type="warning" :closable="false" show-icon />
-            <el-alert v-if="sourceError" :title="sourceError" type="warning" :closable="false" show-icon />
-            <p v-if="!visibleScope.length" class="scope">暂无待补内容</p>
-            <p v-if="currentMissing.length && !inputPending && !checkingSources" class="current-source" aria-label="当前待填资料">当前待填：{{ [...new Set(currentMissing.map(module => moduleName(module.type)))].join('、') }}</p>
-            <p v-if="inputPending || checkingSources" class="current-source" role="status">{{ checkingSources ? '正在核实资料…' : '当前填写待检查' }}</p>
-            <p v-else-if="currentModule" class="current-source" aria-label="当前资料检查">{{ currentModule.message }}</p>
-            <div class="module-heading">
-              <h3>{{ moduleName(activeModule) }} · {{ moduleStatus(activeModule) }}</h3>
-              <span v-if="editable">第 {{ activeStep + 1 }} / {{ visibleEditableScope.length }} 项</span>
+      <main ref="editorViewport" class="product-editor" v-loading="loading">
+        <template v-if="product">
+          <div class="product-heading">
+            <div class="product-identity">
+              <h3>当前产品：{{ product.materialNo || product.sourceModel }}</h3>
+              <p v-if="product.productName || product.materialNo && product.sourceModel">
+                <span v-if="product.productName">{{ product.productName }}</span>
+                <span v-if="product.materialNo && product.sourceModel">{{ product.sourceModel }}</span>
+              </p>
             </div>
-            <nav class="module-nav" :aria-label="editable ? '切换补录模块' : '切换查看板块'">
-              <button v-for="code in switchableModules" :key="code" type="button" :aria-pressed="activeModule === code"
-                :class="{ required: tabNeedsInput(code) }" :disabled="busy || loading || !visibleScope.includes(code)" :title="visibleScope.includes(code) ? moduleStatus(code) : '无需填写'" @click="selectModule(code)">{{ moduleName(code) }}</button>
-            </nav>
-            <p v-if="editable && !coveredState && moduleGuides[activeModule] && !(activeModule === 'PROFILE' && isJjbFeeProfile(product))" class="entry-guide">{{ moduleGuides[activeModule] }}</p>
-            <el-table v-if="validation && !validation.valid" :data="validation.issues" size="small" border>
-              <el-table-column label="板块" width="130"><template #default="{ row }">{{ moduleName(row.moduleType) }}</template></el-table-column>
-              <el-table-column prop="lineNo" label="明细行" width="80" /><el-table-column prop="message" label="问题" />
-              <el-table-column label="操作" width="90"><template #default="{ row }"><el-button link type="primary" @click="selectModule(row.moduleType)">去处理</el-button></template></el-table-column>
-            </el-table>
-            <el-alert v-if="coveredState" title="已有（来自BOM）" description="本模块材料及用量已随完整BOM提供，无需重复填写。已有待办仍按原流程提交。" type="success" :closable="false" show-icon />
-            <component v-else-if="showForm" :is="formComponent" ref="formRef" :key="formKey" v-bind="formProps" @dirty="formDirty" @busy="formBusy" @input="invalidateInputs" @change.capture="queueInputCheck" @focusout="queueInputCheck" @click.capture="queueInputCheck" @saved="afterSave" @open-price="selectModule('PRICE')" />
-            <TechnicalDataEntryPreview v-else-if="readOnly && !submissionId && previewModules.includes(activeModule)" :row="previewRow" :module-type="activeModule" />
-            <el-empty v-else :description="readOnly ? '本板块尚未提交，当前为待处理。' : '请选择本人需要补录的板块。'" />
-            <details v-if="workflow && !submissionId" class="progress-details"><summary>查看办理进度</summary><TechnicalDataApprovalPanel :task="task" :workflow="workflow" @changed="load" /></details>
-            <div v-if="editable" class="product-actions">
-              <span>{{ dirty ? '当前修改尚未保存' : coveredState ? '' : moduleDraftSaved ? '当前板块草稿已保存' : '当前板块尚未确认' }}</span>
-              <el-button v-if="activeStep > 0" :disabled="busy" @click="selectModule(visibleEditableScope[activeStep - 1])">上一步</el-button>
-              <el-button v-if="needsSave" :loading="busy" :disabled="loading || !formRef?.canSave" @click="save(false)">保存草稿</el-button>
-              <el-button :type="directEntry && confirmationReady ? 'default' : 'primary'" :loading="busy" :disabled="loading || needsSave && !formRef?.canSave" @click="save(true)">{{ nextActionLabel }}</el-button>
-              <el-button v-if="directEntry" type="primary" :loading="confirming" :disabled="busy || dirty || !confirmationReady" @click="confirmSave">提交补录并生效</el-button>
+            <div class="product-tools">
+              <el-button v-if="!readOnly && editableScope.some(code => ['DRAWING_BOM','MANUFACTURING','PACKAGE','SOLDER','PRICE'].includes(code))" link type="primary" :disabled="busy || dirty" :loading="loading" @click="checkPrices">检查价格</el-button>
+              <el-button link type="primary" :disabled="busy" @click="refresh">刷新资料</el-button>
             </div>
-          </template>
-        </main>
+          </div>
+          <el-alert v-for="person in workflow?.participants?.filter(person => person.returnReason && ['OPEN', 'RETURN_PENDING'].includes(person.status)) || []"
+            :key="person.recipientId" :title="`${person.status === 'RETURN_PENDING' ? '退回待确认' : '修改要求'}：${person.returnReason}`" type="warning" :closable="false" show-icon />
+          <el-alert v-if="sourceError" :title="sourceError" type="warning" :closable="false" show-icon />
+          <p v-if="!visibleScope.length" class="scope">暂无待补内容</p>
+          <p v-if="currentMissing.length && !inputPending && !checkingSources" class="current-source" aria-label="当前待填资料">当前待填：{{ [...new Set(currentMissing.map(module => moduleName(module.type)))].join('、') }}</p>
+          <nav class="module-nav" :aria-label="editable ? '切换补录模块' : '切换查看板块'">
+            <button v-for="code in switchableModules" :key="code" type="button" :aria-pressed="activeModule === code"
+              :class="{ required: tabNeedsInput(code) }" :disabled="busy || loading || !visibleScope.includes(code)" :title="visibleScope.includes(code) ? moduleStatus(code) : '无需填写'" @click="selectModule(code)">{{ moduleName(code) }}</button>
+          </nav>
+          <div class="module-sheet">
+            <header v-if="activeModule" class="module-heading">
+              <div class="module-title">
+                <h3>{{ moduleName(activeModule) }}</h3>
+                <span class="module-status" :class="{ 'needs-input': tabNeedsInput(activeModule) }">{{ moduleStatus(activeModule) }}</span>
+              </div>
+              <span v-if="editable" class="module-step">第 {{ activeStep + 1 }} / {{ visibleEditableScope.length }} 项</span>
+            </header>
+            <div class="technical-module-body">
+              <p v-if="inputPending || checkingSources" class="current-source" role="status">{{ checkingSources ? '正在核实资料…' : '当前填写待检查' }}</p>
+              <p v-else-if="currentModule?.message" class="current-source" aria-label="当前资料检查">{{ currentModule.message }}</p>
+              <p v-if="editable && !coveredState && moduleGuides[activeModule] && !(activeModule === 'PROFILE' && isJjbFeeProfile(product))" class="entry-guide">{{ moduleGuides[activeModule] }}</p>
+              <el-table v-if="validation && !validation.valid" :data="validation.issues" size="small" border>
+                <el-table-column label="板块" width="130"><template #default="{ row }">{{ moduleName(row.moduleType) }}</template></el-table-column>
+                <el-table-column prop="lineNo" label="明细行" width="80" /><el-table-column prop="message" label="问题" />
+                <el-table-column label="操作" width="90"><template #default="{ row }"><el-button link type="primary" @click="selectModule(row.moduleType)">去处理</el-button></template></el-table-column>
+              </el-table>
+              <el-alert v-if="coveredState" title="已有（来自BOM）" description="本模块材料及用量已随完整BOM提供，无需重复填写。已有待办仍按原流程提交。" type="success" :closable="false" show-icon />
+              <component v-else-if="showForm" :is="formComponent" ref="formRef" :key="formKey" v-bind="formProps" @dirty="formDirty" @busy="formBusy" @input="invalidateInputs" @change.capture="queueInputCheck" @focusout="queueInputCheck" @click.capture="queueInputCheck" @saved="afterSave" @open-price="selectModule('PRICE')" />
+              <TechnicalDataEntryPreview v-else-if="readOnly && !submissionId && previewModules.includes(activeModule)" :row="previewRow" :module-type="activeModule" />
+              <el-empty v-else :description="readOnly ? '本板块尚未提交，当前为待处理。' : '请选择本人需要补录的板块。'" />
+            </div>
+          </div>
+          <details v-if="workflow && !submissionId" class="progress-details"><summary>查看办理进度</summary><TechnicalDataApprovalPanel :task="task" :workflow="workflow" @changed="load" /></details>
+        </template>
+      </main>
+      <footer v-if="product && (editable || assignedDirectEntry)" class="product-actions">
+        <span role="status" class="save-status" :class="{ unsaved: dirty }">{{ dirty ? '当前修改尚未保存' : coveredState ? '' : moduleDraftSaved ? '当前板块草稿已保存' : '当前板块尚未确认' }}</span>
+        <div class="action-buttons">
+          <el-button v-if="!assignedDirectEntry && activeStep > 0" :disabled="busy" @click="selectModule(visibleEditableScope[activeStep - 1])">上一步</el-button>
+          <el-button v-if="editable && needsSave" :loading="busy" :disabled="loading || !formRef?.canSave" @click="save(false)">保存草稿</el-button>
+          <el-button v-if="!assignedDirectEntry" :type="directEntry && confirmationReady ? 'default' : 'primary'" :loading="busy" :disabled="loading || needsSave && !formRef?.canSave" @click="save(true)">{{ nextActionLabel }}</el-button>
+          <el-button v-if="directEntry" type="primary" :loading="confirming" :disabled="loading || busy || dirty || !assignedDirectEntry && !confirmationReady" @click="confirmSave">提交补录并生效</el-button>
+        </div>
+      </footer>
     </template>
   </section>
 </template>
@@ -81,13 +102,17 @@ const emit = defineEmits(['close'])
 const route = useRoute()
 const task = ref(null), workflow = ref(null), loading = ref(false), busy = ref(false), dirty = ref(false)
 const activeModule = ref(''), revision = ref(0), formRef = ref(null), validation = ref(null)
+const editorViewport = ref(null)
+watch(activeModule, () => editorViewport.value?.scrollTo(0, 0), { flush: 'post' })
 const currentCheck = ref(null), sourceError = ref('')
 const inputPending = ref(false), checkingSources = ref(false)
 let sourceGeneration = 0, inputCheckTimer = null, lastInputKey = ''
 const confirmationReady = ref(false), confirming = ref(false), refreshError = ref('')
 let activePreview = null
 let generation = 0
-const directEntry = computed(() => props.adminDirect && task.value?.taskStatus === 'UNASSIGNED')
+const assignedDirectEntry = computed(() => props.adminDirect && !props.submissionId
+  && !props.productFeeScope && workflow.value?.canSubmitAssignedDirect)
+const directEntry = computed(() => assignedDirectEntry.value || props.adminDirect && task.value?.taskStatus === 'UNASSIGNED')
 const adminDraftEntry = computed(() => workflow.value?.canAdminister && !directEntry.value && workflow.value.editableModules?.length > 0)
 const readOnly = computed(() => Boolean(props.submissionId || workflow.value?.canViewSupplementOverview
   && !(directEntry.value && workflow.value?.editableModules?.length) && !adminDraftEntry.value))
@@ -95,10 +120,7 @@ const product = computed(() => task.value?.products[0])
 const moduleGuides = {
   PROFILE: '先选产品属性。页面要求填写板片材质时，再选材质。',
   BOM: '按当前页面补明细。看到“技术待补”时，点开待处理零件，按提示选形态或填用料。',
-  PACKAGE: '有相似成品时，可引用整套包装再核对用量，也可以自行录入。',
-  AUXILIARY: '选择参考成品或上传辅料表，再核对每行的本次金额。',
-  SOLDER: '可参考相似成品的焊料，也可新增焊料料号并填单件用量。',
-  SALARY: '直接人工可参考已有料号或上传工时表，再核对辅助人员工资。',
+  PACKAGE: '已有单件包装费用时，可直接填写。按子件计价时，请核对母件底数。',
   NET_LOSS: '选参考成品带入费率，或选“直接填写”并输入百分比。',
   PRICE: '先选待补价物料，再按它的取价方式填写单价或联动公式。',
 }
@@ -201,11 +223,13 @@ function moduleStatus(code) {
   const current = !props.submissionId && !['FROZEN', 'SUBMITTED', 'APPROVED'].includes(saved?.moduleStatus) && currentCheck.value?.modules?.find(module => module.type === code)
   if (current) return currentTechnicalPresentation(current).label
   if (code === 'BOM') return BOM_MODULE_CODES.filter(type => scope.value.includes(type) && (type !== 'MANUFACTURING' || !hasCompleteBom(product.value))).map(type => `${type === 'DRAWING_BOM' ? '明细' : '图库制造件'}：${moduleStatus(type)}`).join(' · '); return ({ PENDING: '待处理', EDITING: '填写中', READY: '已补齐', FROZEN: '待确认', SUBMITTED: '已提交', APPROVED: '已提交', RETURNED: '待修改' })[findModule(product.value, code)?.moduleStatus] || '待处理' }
-async function load(autoCheck = true, reconcileGaps = false) {
+async function load(autoCheck = true, reconcileGaps = false, fresh = false) {
   const current = ++generation
   loading.value = true
   try {
-    const [detail, state] = await Promise.all([fetchTechnicalDataTask(props.taskId), fetchTechnicalDataWorkflow(props.taskId)])
+    const [detail, state] = await Promise.all([
+      fetchTechnicalDataTask(props.taskId, { fresh }), fetchTechnicalDataWorkflow(props.taskId, { fresh }),
+    ])
     if (current !== generation) return false
     if (props.productFeeScope && !matchesFeeTask(props.productFeeScope, detail)) {
       task.value = null
@@ -214,13 +238,18 @@ async function load(autoCheck = true, reconcileGaps = false) {
     if (reconcileGaps && !props.productFeeScope && !props.submissionId && detail.externalTaskStatus === 'PUBLISHED'
         && state.editableModules?.length && detail.products[0]?.modules.some(module =>
           ['PROFILE', 'AUXILIARY', 'SOLDER'].includes(module.moduleType) && !module.required && !module.currentVersionId)) {
-      const added = await openTechnicalMaterialGaps(detail.id)
+      // Older APIs can read the assigned task without supporting this optional follow-up.
+      const added = await openTechnicalMaterialGaps(detail.id).catch(cause => {
+        if (cause?.httpStatus === 404) return []
+        throw cause
+      })
       if (current !== generation) return false
-      if (added.length) return load(autoCheck)
+      // 更新分派后重新读取，避免复用列表在更新前发出的详情请求。
+      if (added.length) return load(autoCheck, false, true)
     }
     if (autoCheck !== false && !props.productFeeScope && !props.submissionId && needsBomPriceCheck(detail.products[0], state.editableModules)) {
       await checkTechnicalDataBomPrices(detail.products[0].id)
-      return load(false)
+      return load(false, false, fresh)
     }
     let visibleTask = detail
     if (props.submissionId) {
@@ -337,11 +366,11 @@ watch(currentCheck, (checked, previous) => {
 })
 const sourceRefresh = startTechnicalSourceRefresh(refreshSources, () => !!product.value && !props.submissionId && !busy.value)
 async function refresh() {
-  await sourceRefresh.check()
   if (!dirty.value && !busy.value && await load(false, true) !== false) {
     if (formRef.value?.refresh) await formRef.value.refresh()
     else revision.value++
   }
+  await sourceRefresh.check()
 }
 async function save(next) {
   if (!editable.value || loading.value || busy.value) return
@@ -408,7 +437,8 @@ async function afterSave({ next = false, expectedVersion } = {}) {
   } catch (cause) { showErrorOnce(cause, '资料已保存，完整性检查失败，请重试') }
 }
 async function confirmSave() {
-  if (!directEntry.value || !confirmationReady.value || dirty.value || busy.value || confirming.value || !task.value) return
+  if (!directEntry.value || !assignedDirectEntry.value && !confirmationReady.value
+      || loading.value || dirty.value || busy.value || confirming.value || !task.value) return
   confirming.value = true; busy.value = true
   try {
     const fee = props.productFeeScope
@@ -433,25 +463,124 @@ watch(() => [props.taskId, props.submissionId], async () => { clearTimeout(input
 </script>
 
 <style scoped>
-.product-workbench { display:flex; flex-direction:column; height:calc(100vh - 80px); min-height:480px; background:#fff; color:#344256; }
-.workbench-header,.product-heading,.product-actions { display:flex; align-items:center; justify-content:space-between; gap:16px; }
-.workbench-header { padding:18px 24px; border-bottom:1px solid #e6eaf0; } h2,h3 { margin:0; } h2 { font-size:21px; } h3 { font-size:17px; }
-.workbench-header p,.scope { font-size:13px; color:#748196; margin:10px 0 0; }
-.product-editor { flex:1; min-height:0; overflow:auto; padding:24px; }
-.module-heading { display:flex; align-items:center; gap:16px; margin:20px 0; }
-.module-heading > span { color:#748196; font-size:13px; }
-.module-nav { display:flex; flex-wrap:wrap; gap:6px; margin:-6px 0 18px; }
-.module-nav button { font:inherit; font-size:14px; color:#384a60; cursor:pointer; background:white; border:1px solid #cbd5e1; border-radius:4px; padding:6px 12px; }
-.module-nav button { background:#f2f4f7; color:#626b78; }
-.module-nav button.required { background:#1672cc; color:white; border-color:#1672cc; }
-.module-nav button[aria-pressed="true"] { box-shadow:inset 0 -3px 0 currentColor; }
-.module-nav button:focus-visible { outline:2px solid #2764ac; outline-offset:2px; }
-.module-nav button:disabled { opacity:.6; cursor:default; }
-.entry-guide { margin:0 0 16px; color:#344256; line-height:1.55; }
-.product-actions { position:sticky; bottom:-24px; z-index:2; justify-content:flex-end; background:#fff; border-top:1px solid #e6eaf0; margin-top:16px; padding:10px 0; }
-@media(max-width:800px){.product-actions{bottom:-16px}} .product-actions span { margin-right:auto; color:#7c899c; font-size:12px; }
-</style>
-
-<style scoped>
-.product-heading{flex-wrap:wrap}.product-heading h3{flex:1;min-width:200px;overflow-wrap:anywhere}.scope,.current-source{overflow-wrap:anywhere;line-height:1.6}.product-actions{flex-wrap:wrap}.product-actions .el-button{margin-left:0}@media(max-width:800px){.product-editor{padding:16px}.workbench-header{padding:14px 16px}.product-actions span{width:100%}.module-heading{flex-wrap:wrap}}
+.product-workbench {
+  --workbench-ink: #17334b;
+  --workbench-muted: #52677b;
+  --workbench-line: #dbe4ec;
+  --workbench-surface: #f4f7fa;
+  --workbench-accent: #176895;
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - 80px);
+  min-height: 360px;
+  min-width: 0;
+  background: var(--workbench-surface);
+  color: var(--workbench-ink);
+}
+.workbench-header, .product-heading, .module-heading, .product-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+}
+.workbench-header {
+  padding: 16px 24px;
+  background: #fff;
+  box-shadow: inset 0 3px var(--workbench-accent);
+  border-bottom: 1px solid var(--workbench-line);
+}
+.workbench-header h2 { margin: 0; font-size: 22px; line-height: 1.35; }
+.workbench-header p, .product-identity p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin: 4px 0 0;
+  color: var(--workbench-muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.workbench-header > div, .product-identity { min-width: 0; }
+.workbench-header > .el-button { flex-shrink: 0; }
+.product-editor { flex: 1; min-height: 0; min-width: 0; overflow: auto; padding: 16px 24px; }
+.product-heading { flex-wrap: wrap; padding: 2px 0 12px; }
+.product-heading h3, .module-title h3 { margin: 0; font-size: 17px; line-height: 1.5; overflow-wrap: anywhere; }
+.product-tools, .action-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.product-tools .el-button + .el-button, .action-buttons .el-button + .el-button { margin-left: 0; }
+.product-editor > .el-alert { margin-bottom: 10px; }
+.scope, .current-source, .entry-guide {
+  margin: 0 0 12px;
+  color: var(--workbench-muted);
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.module-nav { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
+.module-nav button {
+  border: 1px solid var(--workbench-line);
+  border-radius: 5px;
+  background: #fff;
+  color: var(--workbench-ink);
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  min-height: 34px;
+  padding: 5px 12px;
+}
+.module-nav button.required::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin: 0 6px 2px 0;
+  border-radius: 50%;
+  background: #af6618;
+}
+.module-nav button[aria-pressed='true'] {
+  color: #fff;
+  border-color: var(--workbench-accent);
+  background: var(--workbench-accent);
+}
+.module-nav button[aria-pressed='true'].required::before { background: #ffda9f; }
+.module-nav button:hover:not(:disabled):not([aria-pressed='true']) { border-color: var(--workbench-accent); }
+.module-nav button:focus-visible, .progress-details summary:focus-visible {
+  outline: 2px solid var(--workbench-accent);
+  outline-offset: 2px;
+}
+.module-nav button:disabled:not([aria-pressed='true']) { opacity: .6; cursor: default; }
+.module-sheet { min-width: 0; border: 1px solid var(--workbench-line); border-radius: 6px; background: #fff; }
+.module-heading { padding: 12px 16px; flex-wrap: wrap; border-bottom: 1px solid var(--workbench-line); }
+.module-title { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+.module-status {
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: #eaf1f6;
+  color: #36586e;
+  font-size: 12px;
+  line-height: 1.65;
+}
+.module-status.needs-input { background: #fff2df; color: #87551f; }
+.module-step { color: var(--workbench-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.technical-module-body { padding: 16px; }
+.progress-details { margin: 12px 0 0; }
+.progress-details summary { width: fit-content; cursor: pointer; color: var(--workbench-muted); font-size: 13px; }
+.product-actions {
+  flex-wrap: wrap;
+  border-top: 1px solid var(--workbench-line);
+  background: #fff;
+  padding: 10px 24px;
+}
+.save-status { color: var(--workbench-muted); font-size: 13px; }
+.save-status.unsaved { color: #87551f; }
+.action-buttons { margin-left: auto; }
+.action-buttons .el-button--primary {
+  --el-button-bg-color: var(--workbench-accent);
+  --el-button-border-color: var(--workbench-accent);
+  --el-button-hover-bg-color: #11577f;
+  --el-button-hover-border-color: #11577f;
+}
+@media (max-width: 720px) {
+  .workbench-header, .product-editor, .product-actions { padding-left: 12px; padding-right: 12px; }
+  .module-heading, .technical-module-body { padding: 12px; }
+  .module-nav button { padding-left: 8px; padding-right: 8px; }
+}
 </style>

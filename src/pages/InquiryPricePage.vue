@@ -169,7 +169,7 @@ function rangeText(rule, factors) {
   const factorName = factors?.[range.factorKey]?.factorName
     || (range.factorKey === 'AVG|1#CU' ? '1#电解铜' : range.factorKey)
   return `${factorName}（${range.marketUnit}）：` + range.bands.map(band =>
-    `[${band.lower}, ${band.upper ?? '∞'})：${band.price}元`).join('；')
+    `(${band.lower}, ${band.upper == null ? '∞)' : band.upper + ']'}：${band.price}元`).join('；')
 }
 async function voidImport(row) {
   const owner = scope.value

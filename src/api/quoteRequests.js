@@ -93,6 +93,11 @@ export const fetchQuoteCostingWorkbench = (oaNo, itemId) =>
 export const fetchQuoteEffectiveBom = (oaNo, itemId, options = {}) =>
   request(`/api/v1/quote-requests/${encodePath(oaNo)}/items/${encodePath(itemId)}/effective-bom`, options)
 
+export const removeQuoteDrawingPurchase = (oaNo, itemId, body) =>
+  request(`/api/v1/quote-requests/${encodePath(oaNo)}/items/${encodePath(itemId)}/effective-bom/drawing-purchase-removal`, {
+    method: 'POST', body, suppressErrorToast: true,
+  })
+
 export const rebuildQuoteEffectiveBom = (oaNo, itemId) =>
   request(`/api/v1/quote-requests/${encodePath(oaNo)}/items/${encodePath(itemId)}/effective-bom/rebuild`, {
     method: 'POST',
@@ -144,6 +149,11 @@ export const fetchQuotePriceTypeRecognition = (oaNo, itemId, params) =>
 
 export const fetchQuotePricePrepare = (oaNo, itemId, params) =>
   request(`/api/v1/quote-requests/${encodePath(oaNo)}/items/${encodePath(itemId)}/price-prepare`, { params })
+
+export const confirmQuoteScrapMappings = (oaNo, itemId, periodMonth) =>
+  request(`/api/v1/quote-requests/${encodePath(oaNo)}/items/${encodePath(itemId)}/price-prepare/confirm-scrap-mappings`, {
+    method: 'POST', params: { periodMonth },
+  })
 
 export const fetchQuoteGapMaterials = (oaNo, itemId, params) =>
   request(`/api/v1/quote-requests/${encodePath(oaNo)}/items/${encodePath(itemId)}/price-prepare/gap-materials`, { params })

@@ -2,7 +2,7 @@
   <section class="entry-preview" :aria-label="`${moduleName(moduleType)}填写页预览`">
     <el-alert v-if="moduleType !== 'DRAWING_BOM' || bomAllowsEntry" :title="bomPreviewContext ? '可按技术员的方式查询参考BOM、试填用量或上传检查，使用相同校验；预览不会保存或提交资料。' : moduleType === 'MANUFACTURING' ? '当前账号只读。供货方式及原料关系由负责技术员补录。' : '填写页只读预览，可切换填写方式查看字段；资料由负责技术员填写并提交。'" type="info" :closable="false" />
     <p v-if="reason && moduleType !== 'DRAWING_BOM'" class="gap-reason">{{ reason }}</p>
-    <div v-loading="loading" class="preview-content">
+    <div v-loading="loading" class="preview-content technical-module-body">
       <template v-if="error">
         <el-alert :title="error" type="error" :closable="false" />
         <el-button @click="load">重试</el-button>
@@ -109,6 +109,7 @@ watch(() => [props.row, props.moduleType, props.row.oaNo, props.row.product.oaFo
 onBeforeUnmount(() => { generation++ })
 </script>
 
+<style src="./technicalModule.css"></style>
 <style scoped>
 .gap-reason { color: #94622d; line-height: 1.7; }
 .preview-content { min-height: 100px; margin-top: 20px; }

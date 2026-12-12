@@ -6,7 +6,7 @@ const script = readFileSync(new URL('../src/components/SupplierPriceReviewPanel.
   .match(/<script setup>([\s\S]*?)<\/script>/)[1].replace(/^import .*$/gm, '')
 const workbench = { oaNo: 'OA-024', oaFormItemId: 217, periodMonth: '2026-11', readiness: { status: 'READY' } }
 
-function fixture({ save, reprice, pending = async () => [] } = {}) {
+function fixture({ save, reprice, pending = async () => [], pollResult } = {}) {
   const review = { scopeKey: 'scope', fingerprint: 'fp', status: 'PENDING', scope: { materialCode: '9810000081224', pricingDate: '2026-11-17' } }
   const props = { oaNo: 'OA-024', itemId: 217, periodMonth: '2026-11', reviews: [review], materials: [], readonly: false, canConfirm: true }
   const messages = [], events = [], saves = [], reprices = []
@@ -19,11 +19,11 @@ function fixture({ save, reprice, pending = async () => [] } = {}) {
     return reprice ? reprice(oa, item, ids) : { repriceStatus: 'COMPLETED', workbench }
   }
   const panel = new Function('computed', 'ref', 'watch', 'onUnmounted', 'defineProps', 'defineEmits',
-    'saveSupplierPriceReviews', 'repriceSavedSupplierReviews', 'fetchPendingSupplierReprice', 'ElMessage',
-    `${script};return {openReview,openBatch,checkedRows,confirm,choice,confirmVisible,saving,repricing,tableRows,importVisible,confirmationNotice,retryReprice,restorePendingReprice}`)(
+    'saveSupplierPriceReviews', 'repriceSavedSupplierReviews', 'fetchPendingSupplierReprice', 'fetchQuotePricePrepare', 'ElMessage', 'setTimeout',
+    `${script};return {openReview,openBatch,checkedRows,confirm,choice,confirmVisible,saving,repricing,tableRows,importVisible,confirmationNotice,retryReprice,restorePendingReprice,poll}`)(
     fn => ({ get value() { return fn() } }), value => ({ value }), () => {}, () => {}, () => props,
-    () => (...args) => events.push(args), saveApi, repriceApi, pending,
-    Object.fromEntries(['success', 'warning', 'error'].map(type => [type, message => messages.push({ type, message })])))
+    () => (...args) => events.push(args), saveApi, repriceApi, pending, async () => pollResult,
+    Object.fromEntries(['success', 'warning', 'error'].map(type => [type, message => messages.push({ type, message })])), () => {})
   panel.openReview(review)
   panel.choice.value = false
   return { panel, props, messages, events, saves, reprices }
@@ -119,6 +119,25 @@ test('a replayed completed decision refreshes the page without continuing costin
   const f = fixture({ reprice: async () => ({ repriceStatus: 'CURRENT', workbench }) })
   await f.panel.confirm()
   assert.deepEqual(f.events, [['updated', workbench, false]])
+})
+
+test('polling an unprepared 008 price summary leaves the five live gaps visible', async () => {
+  const f = fixture({ pollResult: {
+    readiness: { status: 'PARTIAL', gapCount: 5, prepareNo: null },
+    gaps: { records: [] },
+    supplierPriceReviews: [],
+  } })
+  f.props.reviews[0].status = 'WAIT_IMPORT'
+  await f.panel.poll()
+  assert.deepEqual(f.events, [], 'the saved summary must not replace the live price check')
+})
+
+test('polling publishes a newly saved price preparation result', async () => {
+  const saved = { ...workbench, readiness: { status: 'PARTIAL', prepareNo: 'PP-008' }, supplierPriceReviews: [] }
+  const f = fixture({ pollResult: saved })
+  f.props.reviews[0].status = 'WAIT_IMPORT'
+  await f.panel.poll()
+  assert.deepEqual(f.events, [['updated', saved]])
 })
 
 test('the workbench continues costing only for a completed ready result', async () => {

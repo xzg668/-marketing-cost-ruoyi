@@ -4,12 +4,12 @@
     <p v-else-if="!source" role="status">正在读取生效期间…</p>
     <template v-else>
       <div class="period-controls">
-        <span>{{ source.materialCode }} · 当前生效期间 <strong>{{ source.currentPeriod || '待指定' }}</strong></span>
-        <label>拟采用期间 <select v-model="period" :disabled="saving" @change="loadPreview">
+        <span>{{ source.technicalReference ? '参考料号 ' : '' }}{{ source.materialCode }} · {{ source.technicalReference ? '财务确认月份' : '当前生效期间' }} <strong>{{ source.currentPeriod || '待指定' }}</strong><template v-if="source.technicalReference && source.currentAmount != null"> · {{ source.currentAmount }} 元</template></span>
+        <label>{{ source.technicalReference ? '财务采用月份' : '拟采用期间' }} <select v-model="period" :disabled="saving" @change="loadPreview">
           <option value="" disabled>请选择期间</option>
           <option v-for="month in months" :key="month" :value="month">{{ month }}</option>
         </select></label>
-        <button type="button" :disabled="!canSave" @click="save">{{ saving ? '正在保存…' : '保存采用期间' }}</button>
+        <button type="button" :disabled="!canSave" @click="save">{{ saving ? '正在保存…' : source.technicalReference ? '保存并重算本单' : '保存采用期间' }}</button>
       </div>
       <p v-if="loading" role="status">正在核对计划成本并试算…</p>
       <p v-if="error" class="period-error" role="alert">{{ error }}</p>
@@ -115,7 +115,7 @@ async function save() {
   try {
     if (selected !== expectedPeriod) {
       await ElMessageBox.confirm(
-        `${name}生效期间将从 ${expectedPeriod || '待指定'} 切换至 ${selected}。后续报价核算和补录参考将使用新期间。`,
+        `${source.value.technicalReference ? '参考料号 ' + source.value.materialCode + ' 的' : ''}${name}生效期间将从 ${expectedPeriod || '待指定'} 切换至 ${selected}。同业务单元、本核算年度使用该工资来源的报价，后续核算均采用新期间。`,
         `确认切换${name}期间`, { confirmButtonText: '确认保存', cancelButtonText: '取消', type: 'warning' },
       )
     }

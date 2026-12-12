@@ -28,6 +28,9 @@
         <el-form-item label="品名">
           <el-input v-model="filters.productName" placeholder="品名" clearable />
         </el-form-item>
+        <el-form-item label="型号">
+          <el-input v-model="filters.productModel" placeholder="型号" clearable />
+        </el-form-item>
         <el-form-item label="产品属性">
           <el-select v-model="filters.productAttr" placeholder="全部" clearable>
             <el-option v-for="item in attributeNames" :key="item" :label="item" :value="item" />
@@ -103,23 +106,15 @@
       </div>
     </el-card>
 
-    <el-dialog v-model="importDialogVisible" title="导入产品属性" width="760px">
+      <el-dialog v-model="importDialogVisible" title="导入产品属性" width="760px">
       <el-alert type="info" :closable="false" show-icon class="import-help">
         <template #title>支持回导系统导出的 Excel，也可使用旧版 A–E / A–F 工作表</template>
+        导入只新增或更新文件中的料号，文件以外的记录会保留。
         文件中的年度须与所选导入年度一致。预计年用量按万只填写，留空表示未填写。生产事业部为空时，按料号从料品档案匹配。
       </el-alert>
       <el-form label-width="100px" class="import-form">
         <el-form-item label="导入年度" required>
           <el-date-picker v-model="importYear" type="year" value-format="YYYY" />
-        </el-form-item>
-        <el-form-item label="导入方式" required>
-          <el-radio-group v-model="importMode">
-            <el-radio value="INCREMENTAL">增量导入</el-radio>
-            <el-radio value="FULL">全量导入</el-radio>
-          </el-radio-group>
-          <div class="mode-tip">
-            {{ importMode === 'FULL' ? '全量会删除该年度未出现在文件中的料号' : '增量只新增或更新文件中的料号' }}
-          </div>
         </el-form-item>
         <el-form-item label="上传文件" required>
           <el-upload
@@ -148,7 +143,6 @@
           <div><span>文件数据</span><strong>{{ importResult.total || 0 }}</strong></div>
           <div><span>新增</span><strong>{{ importResult.inserted || 0 }}</strong></div>
           <div><span>更新</span><strong>{{ importResult.updated || 0 }}</strong></div>
-          <div><span>全量删除</span><strong>{{ importResult.removed || 0 }}</strong></div>
           <div><span>Excel 事业部</span><strong>{{ importResult.excelDivision || 0 }}</strong></div>
           <div><span>档案匹配</span><strong>{{ importResult.resolvedDivision || 0 }}</strong></div>
         </div>
@@ -173,7 +167,7 @@
 <script setup>
 import WorkbookActions from '../components/WorkbookActions.vue'
 import { computed, onMounted, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import {
   fetchProductProperties,
   fetchProductPropertyRules,
@@ -191,7 +185,6 @@ const savingRules = ref(false)
 const importing = ref(false)
 const importDialogVisible = ref(false)
 const importYear = ref(currentYear())
-const importMode = ref('INCREMENTAL')
 const importFile = ref(null)
 const importResult = ref(null)
 const tableRows = ref([])
@@ -205,6 +198,7 @@ const filters = ref({
   businessDivision: '',
   productCode: '',
   productName: '',
+  productModel: '',
   productAttr: '',
 })
 
@@ -218,6 +212,7 @@ const buildParams = () => ({
   businessDivision: filters.value.businessDivision.trim(),
   productCode: filters.value.productCode.trim(),
   productName: filters.value.productName.trim(),
+  productModel: filters.value.productModel.trim(),
   productAttr: filters.value.productAttr,
   page: pagination.value.page,
   pageSize: pagination.value.pageSize,
@@ -276,6 +271,7 @@ const resetFilters = () => {
     businessDivision: '',
     productCode: '',
     productName: '',
+    productModel: '',
     productAttr: '',
   }
   importYear.value = filters.value.propertyYear
@@ -308,7 +304,6 @@ const saveRules = async () => {
 
 const openImportDialog = () => {
   importYear.value = filters.value.propertyYear || currentYear()
-  importMode.value = 'INCREMENTAL'
   importFile.value = null
   importResult.value = null
   importDialogVisible.value = true
@@ -330,23 +325,11 @@ const submitImport = async () => {
     ElMessage.warning('请先选择 Excel 文件')
     return
   }
-  if (importMode.value === 'FULL') {
-    try {
-      await ElMessageBox.confirm(
-        `全量导入会删除 ${importYear.value} 年未出现在文件中的料号，确定继续吗？`,
-        '确认全量导入',
-        { type: 'warning', confirmButtonText: '继续导入' },
-      )
-    } catch {
-      return
-    }
-  }
   importing.value = true
   try {
     const result = await importProductProperties({
       file: importFile.value,
       propertyYear: Number(importYear.value),
-      importMode: importMode.value,
     })
     importResult.value = result
     if (result?.success) {
@@ -380,7 +363,7 @@ onMounted(() => Promise.all([fetchList(), fetchRules()]))
 .filter-header, .card-header { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
 .filter-header { margin-bottom: 16px; }
 .filter-title, .card-title { color: #1f2a37; font-size: 15px; font-weight: 600; }
-.filter-tip, .mode-tip { color: #8a919f; font-size: 12px; line-height: 20px; margin-top: 3px; }
+.filter-tip { color: #8a919f; font-size: 12px; line-height: 20px; margin-top: 3px; }
 .filter-form { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: center; }
 .filter-form :deep(.el-form-item) { margin: 0; }
 .filter-form :deep(.el-input), .filter-form :deep(.el-select), .filter-form :deep(.el-date-editor) { width: 220px; }
@@ -394,7 +377,6 @@ onMounted(() => Promise.all([fetchList(), fetchRules()]))
 .import-form :deep(.el-date-editor) { width: 220px; }
 .upload-field { width: 100%; }
 .upload-text { color: #1f2a37; font-size: 14px; line-height: 88px; }
-.mode-tip { margin-left: 14px; }
 .import-result { margin-top: 16px; }
 .result-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
 .result-grid > div { border: 1px solid #e5e7eb; border-radius: 6px; padding: 10px 12px; }

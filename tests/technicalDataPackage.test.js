@@ -2,6 +2,15 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { emptyPackage, packageRow, packageSourceRow, packagePayload, packageQuantityPerProduct } from '../src/utils/technicalDataPackage.js'
 
+test('direct package fee sends only the single amount and preserves an explicit zero', () => {
+  const form = { ...emptyPackage(), parentBaseQuantity: '150', items: [packageRow({ quantity: '2' })] }
+  for (const [input, amount] of [['', null], ['0', '0'], ['2.375', '2.375']]) {
+    assert.deepEqual(packagePayload('DIRECT_AMOUNT', { ...form, directAmount: input }, 3), {
+      expectedVersion: 3, entryMode: 'DIRECT_AMOUNT', directAmount: amount, items: [],
+    })
+  }
+})
+
 test('new packaging requires a base and never sends the obsolete parent multiplier', () => {
   const form = emptyPackage()
   assert.equal(form.parentQuantity, undefined)

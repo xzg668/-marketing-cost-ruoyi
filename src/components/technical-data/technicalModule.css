@@ -1,0 +1,43 @@
+.technical-module-body {
+  --technical-ink: #17334b;
+  --technical-line: #dbe4ec;
+  --technical-header: #edf3f7;
+  color: var(--technical-ink);
+  min-width: 0;
+}
+
+.technical-module-body :is(.modes, .package-modes, .solder-choice .el-radio-group, .salary-card .el-radio-group) {
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--technical-line);
+  border-radius: 6px;
+  background: #f4f7fa;
+  max-width: 100%;
+}
+
+.technical-module-body :is(.modes, .package-modes, .solder-choice, .salary-card) .el-radio-button__inner {
+  border: 1px solid transparent;
+  border-radius: 4px;
+  box-shadow: none;
+}
+
+.technical-module-body :is(.modes, .package-modes, .solder-choice, .salary-card) .el-radio-button {
+  --el-radio-button-checked-bg-color: #176895;
+  --el-radio-button-checked-border-color: #176895;
+}
+
+.technical-module-body :is(.search-bar, .parent-quantity, .source-select, .row-actions) { flex-wrap: wrap; }
+.technical-module-body :is(.search-bar, .reference-line) .el-input { flex: 1 1 180px; width: auto; min-width: 0; }
+.technical-module-body :is(.source-select .el-select, .parent-quantity input, .manual-amount input) { max-width: 100%; }
+.technical-module-body .el-table {
+  --el-table-header-bg-color: var(--technical-header);
+  --el-table-header-text-color: #36546b;
+  --el-table-border-color: var(--technical-line);
+}
+.technical-module-body :is(.package-items, .auxiliary-items, .salary-card table) th { background: var(--technical-header); }
+.technical-module-body :is(.package-items, .auxiliary-items, .salary-card table) :is(th, td) { padding: 8px 10px; }
+.technical-module-body :is(.table-scroll, .salary-card details) { overscroll-behavior-x: contain; }
+.technical-module-body :is(.source-note, .file-meta, .card-heading, .module-status) { overflow-wrap: anywhere; }
+.technical-module-body :is(.total, .card-heading > strong) { font-variant-numeric: tabular-nums; }
+.technical-module-body .salary-card { min-width: 0; border-color: var(--technical-line); }
+.technical-module-body .el-button:focus-visible { outline: 2px solid #176895; outline-offset: 2px; }

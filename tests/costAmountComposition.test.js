@@ -99,3 +99,37 @@ test('saved labor download reconciles full and partial exclusions, retaining gol
   assert.doesNotMatch(paths[2].treatment, /已剔除/)
   assert.equal(JSON.stringify(data), original)
 })
+
+test('technical reference export retains the reference SKU, CMS period and distinct adopted amount', () => {
+  const data = view()
+  data.technicalReferences = [{source:'CMS 同期核对', model:'M-1', materialNo:'00123', name:'参考成品',
+    period:'2025-12', referenceAmount:'0.240000', adoptedAmount:data.amount, note:'同一来源记录',
+    rows:[{workshopName:'装配', amountYuan:'0.240000', sourceId:'012'}]}]
+  const sheet = compositionWorkbook(data).Sheets['技术补录依据']
+  const rows = XLSX.utils.sheet_to_json(sheet, {header:1})
+  assert.ok(rows.some(row => row[0] === '参考料号' && row[1] === '00123'))
+  assert.ok(rows.some(row => row[0] === '来源期间' && row[1] === '2025-12'))
+  assert.ok(rows.some(row => row[0] === '补录行采用金额（元）' && row[1] === 0.232151))
+  assert.ok(rows.some(row => row.includes('装配') && row.includes(0.24) && row.includes('012')))
+})
+
+test('包装技术底稿导出原始填写量和单件计价量，焊料保留单件用量', () => {
+  const data = view()
+  data.technicalReferences = [{
+    source:'技术补录包装', rows:[
+      {materialName:'包装箱', technicalOriginalQuantity:'1', technicalOriginalUnit:'只', technicalQuantity:'0.04166667', quantity:'0.04166667'},
+      {materialName:'隔档', technicalOriginalQuantity:'2', technicalOriginalUnit:'付', technicalQuantity:'0.08333333', quantity:'0.08333333'},
+      {materialName:'垫板', technicalOriginalQuantity:'6', technicalOriginalUnit:'块', technicalQuantity:'0.25', quantity:'0.25'},
+      {materialName:'薄膜', technicalOriginalQuantity:'1.25', technicalOriginalUnit:'米', quantity:'0.05'},
+      {materialName:'缺少原始记录', technicalOriginalQuantity:'', technicalOriginalUnit:'', technicalQuantity:'0.125', quantity:'0.125'},
+    ],
+  }, {source:'U9 焊料 BOM', rows:[{materialName:'锡丝', technicalQuantity:'0.000037', technicalUnit:'kg', quantity:'0.000037'}]}]
+  const rows = XLSX.utils.sheet_to_json(compositionWorkbook(data).Sheets['技术补录依据'], {header:1})
+  const start = rows.findIndex(row => row.includes('补录原始用量'))
+  assert.deepEqual(rows.slice(start, start + 6), [
+    ['物料名称','补录原始用量','补录单位','本次计价用量'],
+    ['包装箱',1,'只',0.04166667], ['隔档',2,'付',0.08333333], ['垫板',6,'块',0.25],
+    ['薄膜',1.25,'米',0.05], ['缺少原始记录','','',0.125],
+  ])
+  assert.deepEqual(rows.at(-2), ['物料名称','补录单件用量','补录单位','本次计价用量'])
+})

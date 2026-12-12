@@ -1,9 +1,10 @@
 <template>
   <div class="material-upload">
-    <el-button :disabled="disabled" @click="download">下载{{ label }}模板</el-button>
-    <el-button :disabled="disabled" @click="fileInput.click()">上传{{ label }}模板</el-button>
+    <TechnicalWorkbookActions :download-disabled="disabled" :upload-disabled="disabled" @download="download" @choose="fileInput.click()">
+      <template v-if="$slots.instructions" #instructions><slot name="instructions" /></template>
+    </TechnicalWorkbookActions>
     <input ref="fileInput" type="file" accept=".xlsx" hidden @change="upload" />
-    <span v-if="message" role="alert">{{ message }}</span>
+    <el-alert v-if="message" type="error" :title="message" :closable="false" show-icon />
   </div>
 </template>
 
@@ -11,11 +12,13 @@
 import { computed, ref } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { downloadMaterialWorkbook } from '../../utils/technicalMaterialWorkbook.js'
+import TechnicalWorkbookActions from './TechnicalWorkbookActions.vue'
 
 const props = defineProps({ type: String, disabled: Boolean, hasEntries: Boolean, importFile: Function })
 const label = computed(() => props.type === 'PACKAGE' ? '包装' : '焊料')
 const fileInput = ref(null), message = ref('')
 async function download() {
+  message.value = ''
   try { await downloadMaterialWorkbook(props.type) } catch (error) { message.value = error.message }
 }
 async function upload(event) {
@@ -30,8 +33,3 @@ async function upload(event) {
   try { await props.importFile(file) } catch (error) { message.value = error.message || '上传失败，请重试' }
 }
 </script>
-
-<style scoped>
-.material-upload { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:10px 0; }
-.material-upload span { color:#a62f2b; }
-</style>

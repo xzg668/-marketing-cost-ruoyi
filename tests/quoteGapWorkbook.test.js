@@ -45,3 +45,22 @@ test('其他待处理文件只保留实际原因，多种原因分别列明', ()
     ['003', 'M01', '测试件', '铜', '请确认来源'], ['003', 'M01', '测试件', '铜', '请确认委外加工费'],
   ])
 })
+
+test('废料映射的空白模板和缺项文件均将两个必填表头写成红色星号', async () => {
+  const { createWorkbook, writeWorkbook } = await import('../src/utils/workbookTransfer.js')
+  const definition = workbookDefinitions.cmsScrap
+  const simple = { ...definition, leadingRows: [], templateExamples: [],
+    templateColumns: definition.templateColumns.filter(column => definition.templateRequiredFields.includes(column.field)) }
+  for (const [book, addresses] of [
+    [createWorkbook(XLSX, simple, [], true), ['A1', 'B1']],
+    [buildScrapGapWorkbook(XLSX, [data[4]], 'http://localhost/import'), ['A3', 'F3']],
+  ]) {
+    const bytes = writeWorkbook(XLSX, book)
+    const sheet = XLSX.read(bytes, {type: 'array'}).Sheets['废料映射']
+    const zip = XLSX.CFB ?? XLSX.default.CFB
+    const xml = new TextDecoder().decode(zip.find(zip.read(new Uint8Array(bytes), {type: 'array'}),
+      '/xl/worksheets/sheet1.xml').content)
+    assert.deepEqual(addresses.map(address => sheet[address].v), ['* 物料料号', '* 回收料号'])
+    assert.equal(xml.match(/<color rgb="FFCC0000"/g).length, 2)
+  }
+})

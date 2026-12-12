@@ -1,4 +1,4 @@
-import { drawingDetailGroups } from './drawingVerification.js'
+import { drawingColumns, drawingDetailGroups } from './drawingVerification.js'
 
 // 接收证据、当前资料缺项和上次处理结果分别投影；不改变核算工作区或BOM就绪条件。
 export function drawingReceipt(workspace, detail) {
@@ -19,6 +19,67 @@ export function resolvedDrawingMismatch(task) {
     && task.productGroupResolved === true && Number.isInteger(task.receivedDetailCount)
     && task.receivedDetailCount > 0
     && /^已接收明细中没有本产品图号的有效行：/.test(task.errorMessage || '')
+}
+
+const drawingFormatError = '电子图库协议错误：'
+
+export function drawingFormatNotice(message) {
+  return message?.startsWith(drawingFormatError) ? '接入的图库格式与标准格式不一致' : ''
+}
+
+export function drawingDataIssue(drawing) {
+  const task = drawing?.current
+  const receipt = drawing?.sourceReceipt
+  if (!task?.drawingNo || !task.errorMessage) return null
+  const formatNotice = task.taskState === 'FAILED' ? drawingFormatNotice(task.errorMessage) : ''
+  if (formatNotice) {
+    const detail = task.errorMessage.slice(drawingFormatError.length)
+    const missingField = /^明细缺少字段 (\w+)$/.exec(detail)?.[1]
+    const column = drawingColumns.find(([field]) => field === missingField)
+    const reason = column ? `明细缺少「${column[1]}」字段`
+      : detail === '明细必须包含固定九字段' ? '明细字段数量不符，标准格式应有 9 个字段' : detail
+    return {
+      code: 'DRAWING_FORMAT_MISMATCH', kind: 'DRAWING_DETAIL',
+      noticeTitle: formatNotice,
+      message: `图号 ${task.drawingNo} · ${reason}`,
+      guidance: '请联系电子图库维护人员核对接入格式，修正后重新获取。',
+    }
+  }
+  if (task.taskState !== 'RECEIVED' || task.consumptionState !== 'FAILED'
+      || !task.productGroupResolved || !receipt?.rows?.length || receipt.drawingNo !== task.drawingNo
+      || hasCurrentDrawingSource(drawing)) return null
+  const prefix = `图号 ${task.drawingNo} `
+  if (!task.errorMessage.startsWith(prefix)) return null
+  const detail = task.errorMessage.slice(prefix.length)
+  const duplicate = /^的层级序号重复：([0-9]+(?:\.[0-9]+)*)$/.exec(detail)
+  const guidance = '请联系技术人员核对原图，图库明细更新后再核算。'
+  if (duplicate) {
+    const number = duplicate[1]
+    const matchingRows = receipt.rows.flatMap((row, index) => {
+      if (row.no?.replace(/\\[rn]|\s/g, '') !== number) return []
+      const part = [row.name?.trim(), row.code?.trim()].filter(Boolean).join(' ')
+      return [`第 ${index + 1} 行${part ? `（${part}）` : ''}`]
+    })
+    if (matchingRows.length < 2) return null
+    return {
+      code: 'DRAWING_HIERARCHY_DUPLICATE', kind: 'DRAWING_DETAIL',
+      noticeTitle: '电子图库层级序号重复',
+      message: `图号 ${task.drawingNo} 的层级序号 ${number} 重复，涉及${matchingRows.join('、')}。`,
+      guidance,
+    }
+  }
+  const match = /^第 ([1-9][0-9]*) 行图号未填写$/.exec(detail)
+  if (!match) return null
+  const row = receipt.rows[Number(match[1]) - 1]
+  if (!row || row.code?.trim()) return null
+  const name = row.name?.replace(/\s+/g, ' ').trim()
+  return {
+    code: 'DRAWING_CODE_MISSING',
+    kind: 'DRAWING_DETAIL',
+    noticeTitle: '电子图库明细格式待检查',
+    message: `第 ${match[1]} 行${name ? `「${name}」` : ''}缺少图号。`,
+    guidance: '请检查该行图号，并联系技术人员核对原图。图库明细更新后再核算。',
+  }
 }
 
 export function drawingIssueKind(code = '', message = '') {
@@ -117,12 +178,17 @@ export function drawingPreparationIssues({ drawing, effectiveBom = {}, resolutio
         : kind === 'MATERIAL_SHAPE' ? 'SHAPE' : 'TECHNICAL' })
   }
   if (readError) add({ code: 'READ_FAILED', message: readError, kind: 'SYSTEM' })
+  const dataIssue = !readError && effectiveBom.state !== 'ERROR' && !effectiveBom.nodes?.length
+    ? drawingDataIssue(drawing) : null
+  if (dataIssue) add(dataIssue)
   const phase = supplyPhase(drawing, resolution)
   const calculate = needsCalculation(drawing, resolution, effectiveBom)
   const restored = restoredRelations(drawing, resolution)
   const currentDetailedGaps = currentResolution(drawing, resolution)
     && resolution?.items?.some(row => row.pricingUsage?.issue || row.requiresAction || pendingRowStates.includes(row.processingState))
   for (const issue of effectiveBom.blockIssues || []) {
+    if (dataIssue && (issue.message === drawing.current.errorMessage
+        || effectiveBom.state === 'BLOCKED' && isMissingMonthlySnapshot(issue))) continue
     if (!readError && resolvedDrawingMismatch(drawing?.current)
         && issue.message === drawing.current.errorMessage) continue
     // 本次待消费或同版明细已给出具体缺项时，通用“未生成”不再充当异常原因。
@@ -174,6 +240,8 @@ export function drawingPreparationView({ drawing, effectiveBom = {}, resolution,
   const received = !historyView && task?.taskState === 'RECEIVED'
     && task.productGroupResolved === true && task.receivedDetailCount > 0
   const issues = drawingPreparationIssues({ drawing, effectiveBom, resolution, supplement, readError, historyView })
+  const dataIssue = issues.find(issue => issue.noticeTitle)
+  const hasError = issues.some(issue => issue.type === 'error')
   const pendingImport = received && !hasCurrentDrawingSource(drawing) && !effectiveBom.nodes?.length
   const bomReady = effectiveBom.state === 'DRAFT' && effectiveBom.nodes?.length > 0 && !effectiveBom.blockIssues?.length
   const published = !historyView && currentDrawingPublished(drawing)
@@ -185,13 +253,14 @@ export function drawingPreparationView({ drawing, effectiveBom = {}, resolution,
   const phaseMessage = phase === 'WAIT_SUBMISSION' ? '已按还原料号取得用量。请在原技术任务核实并提交已选的供货方式，无需重新填写 BOM。'
     : phase === 'WAIT_APPROVAL' ? '技术补录已提交，待领导审批。' : phase === 'ACCEPTED'
     ? '图库 BOM 已组好，补录资料已确认，待生成本次计价 BOM。' : recalculate ? '请核算本产品，系统会按已确认的料号检查剩余缺项。' : ''
-  return { received, pendingImport, issues, phase, phaseLabel, published,
-    applies: !historyView && !bomReady && (received || hasCurrentDrawingSource(drawing))
+  return { received, pendingImport, issues, phase, phaseLabel, published, dataIssue,
+    applies: !historyView && !bomReady && (dataIssue || received || hasCurrentDrawingSource(drawing))
       && (!published || Boolean(phase) || issues.length > 0 || effectiveBom.state === 'ERROR'),
-    type: issues.some(issue => issue.type === 'error') ? 'error' : 'warning',
-    title: phaseLabel || (issues.some(issue => issue.type === 'error') ? '资料读取或处理异常'
+    type: hasError ? 'error' : 'warning',
+    title: phaseLabel || (hasError ? '资料读取或处理异常' : dataIssue ? dataIssue.noticeTitle
       : issues.length ? `BOM资料待处理（${issues.length}项）` : pendingImport ? '图库明细已接收，待继续准备BOM' : 'BOM资料待检查'),
-    message: phaseMessage || (issues.length ? '请按下列具体缺项处理，已有明细和结构已保留；资料齐全后才能核算成本。'
+    message: phaseMessage || (dataIssue && !hasError ? dataIssue.guidance
+      : issues.length ? '请按下列具体缺项处理，已有明细和结构已保留；资料齐全后才能核算成本。'
       : pendingImport ? '尚未完成本次BOM资料检查，请点击电子图库栏的“继续处理”，检查料号、子件关系及制造件明细。'
       : '已有图库明细已保留，请继续核对BOM资料。'),
   }

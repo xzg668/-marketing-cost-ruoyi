@@ -27,3 +27,6 @@ export const importCmsMaterialScrapRefExcel = (payload) =>
 
 export const fetchCmsMaterialScrapRefsCurrent = (params) =>
   request(`${BASE_URL}/current`, { params })
+
+export const addCmsMaterialScrapRef = ({ materialCode, scrapCode }) =>
+  request(BASE_URL, { method: 'POST', body: { materialCode, scrapCode } })

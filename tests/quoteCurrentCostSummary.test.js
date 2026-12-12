@@ -37,6 +37,29 @@ test('current missing data, failure, running and changed inputs are never concea
     { success: 1, waiting: 1, failed: 1, running: 2, stale: 2, pending: 1 })
   assert.equal(value.type, 'info')
 })
+
+test('a new model-only quote shows BOM gaps only after a check records a gap', () => {
+  const item = {
+    id: 913, calcStatus: '未核算', sunlModel: 'YCVS5H16',
+    bomStatus: { bomStatus: 'NO_BOM', checkedAt: null, errorMessage: null },
+  }
+  const current = workflow.withQuoteItemWorkflow({ items: [item] }).items[0]
+  assert.equal(current.workflow.bomStatusLabel, 'BOM待检查')
+  assert.equal(current.workflow.priceStatusLabel, '尚未核算')
+  assert.equal(current.workflow.nextAction, 'START_COSTING')
+  assert.equal(workflow.quoteCurrentCostSummary([current]).waiting, 0)
+  assert.equal(workflow.quoteCurrentCostSummary([current]).pending, 1)
+
+  const queued = workflow.quoteItemWorkflow({ ...item, costingWorkspace: { workspaceStatus: 'QUEUED' } })
+  assert.equal(queued.currentStatusLabel, '核算中')
+  assert.equal(queued.bomStatusLabel, 'BOM待检查')
+
+  const checked = workflow.withQuoteItemWorkflow({ items: [{ ...item,
+    bomStatus: { ...item.bomStatus, checkedAt: '2026-12-10T18:50:00' },
+  }] }).items[0]
+  assert.equal(checked.workflow.nextAction, 'VIEW_COSTING_GAP')
+  assert.equal(workflow.quoteCurrentCostSummary([checked]).waiting, 1)
+})
 test('zero products, missing current versions and unresolved drawing reviews cannot claim all success', () => {
   const missing = completed(1); missing.costingWorkspace.currentCostVersionId = null
   const drawing = completed(2); drawing.workflow = { currentStatus: 'E_DRAWING_WAIT_REVIEW' }

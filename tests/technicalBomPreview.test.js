@@ -63,7 +63,7 @@ const script = compileScript(descriptor, { id: 'complete-bom-preview' }).content
 const renderer = Vue.createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode: () => null, nextSibling: () => null })
 function mount(props, responses = {}) {
   const calls = []
-  const deps = { ...Vue, technicalBomQuantity, ElMessage: { success() {} }, ElMessageBox: { confirm: async () => {} } }
+  const deps = { ...Vue, technicalBomQuantity, TechnicalWorkbookActions: {}, ElMessage: { success() {} }, ElMessageBox: { confirm: async () => {} } }
   for (const name of ['discardTemporaryTechnicalAttachment', 'searchTechnicalBomReferences', 'fetchTechnicalBomReference', 'checkTechnicalBomReference', 'searchTechnicalBomReplacements', 'searchQuoteBomPreviewReplacements', 'searchQuoteBomPreviewReferences', 'fetchQuoteBomPreviewReference', 'checkQuoteBomPreviewReference', 'uploadQuoteBomPreview', 'downloadQuoteBomPreviewTemplate', 'previewTechnicalBomUpload', 'saveTechnicalBom', 'downloadTechnicalBom']) {
     deps[name] = async (...args) => { calls.push({ name, args }); return typeof responses[name] === 'function' ? responses[name](...args) : responses[name] ?? { ...props.state, rowVersion: 2 } }
   }
@@ -138,7 +138,7 @@ test('ordinary read-only preview cannot call either reference API even through c
   try {
     await h.state.search()
     await h.state.selectReference({ code: 'REF-001' })
-    await h.state.upload({ raw: 'file' })
+    await h.state.upload({ target: { files: ['file'], value: 'file.xlsx' } })
     await h.state.searchExamples()
     await h.state.downloadTemplate({ code: 'REF-001' })
     assert.deepEqual(h.calls, [])
@@ -152,7 +152,7 @@ test('admin upload checks use the preview endpoint and never retain or save a te
     await h.state.choose('UPLOAD')
     h.state.exampleKeyword = 'REF'
     await h.state.searchExamples(); await h.state.downloadTemplate({ code: 'REF' })
-    await h.state.upload({ raw: 'test-file' })
+    await h.state.upload({ target: { files: ['test-file'], value: 'test-file.xlsx' } })
     assert.deepEqual(h.state.rows, response.rows)
     assert.equal(h.state.previewChecked, true)
     assert.equal(h.state.saved, false)
@@ -218,7 +218,7 @@ test('failed replacement upload preserves the current BOM and does not discard i
   })
   try {
     h.state.mode = 'UPLOAD'; h.state.file = { sha256: hash }; h.state.rows = [{ hierarchy: '1', quantity: '3' }]
-    await h.state.upload({ raw: 'invalid-file' })
+    await h.state.upload({ target: { files: ['invalid-file'], value: 'invalid-file.xlsx' } })
     assert.equal(h.state.file.sha256, hash)
     assert.equal(h.state.rows[0].quantity, '3')
     assert.equal(h.state.canSave, false)
@@ -232,7 +232,7 @@ test('successful replacement cleans only the old temporary file and explicit can
   })
   try {
     h.state.mode = 'UPLOAD'; h.state.file = { sha256: old }; h.state.rows = [{ hierarchy: '1', quantity: '3' }]
-    await h.state.upload({ raw: 'valid-file' })
+    await h.state.upload({ target: { files: ['valid-file'], value: 'valid-file.xlsx' } })
     assert.equal(h.state.file.sha256, next)
     assert.deepEqual(h.calls.filter(call => call.name === 'discardTemporaryTechnicalAttachment').map(call => call.args), [[34, old]])
     await h.state.choose('REFERENCE')

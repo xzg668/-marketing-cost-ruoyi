@@ -1,4 +1,4 @@
-// 两种填写方式各自保存页面输入；只把当前方式交给后端。
+// 各填写方式分别保留页面输入，只提交当前方式。
 export const emptyPackage = () => ({ parentBaseQuantity: '', source: null, items: [] })
 
 export function packageQuantityPerProduct(form, row) {
@@ -31,6 +31,9 @@ export function packageSourceRow(source, child) {
 }
 
 export function packagePayload(mode, form, expectedVersion) {
+  if (mode === 'DIRECT_AMOUNT') {
+    return { expectedVersion, entryMode: mode, directAmount: form.directAmount === '' ? null : form.directAmount, items: [] }
+  }
   return {
     expectedVersion, entryMode: mode,
     parentBaseQuantity: form.parentBaseQuantity === '' ? null : form.parentBaseQuantity,

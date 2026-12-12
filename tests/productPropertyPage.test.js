@@ -14,18 +14,19 @@ test('产品属性页面以年度业务清单和独立上浮规则为准', () =>
   assert.doesNotMatch(page, /OA报价|新增产品属性|编辑产品属性/)
 })
 
-test('导入支持 A-E A-F、增量和全量，并直接上传原始 Excel', () => {
+test('直接上传 A-E A-F 和系统导出的 Excel，导入只新增或更新', () => {
   assert.match(page, /A–E \/ A–F/)
   assert.match(page, /文件中的年度须与所选导入年度一致/)
-  assert.match(page, /INCREMENTAL/)
-  assert.match(page, /FULL/)
+  assert.match(page, /只新增或更新文件中的料号/)
+  assert.doesNotMatch(page, /全量|importMode/)
   assert.match(api, /new FormData\(\)/)
   assert.match(api, /body\.append\('file', file\)/)
-  assert.match(api, /body\.append\('importMode', importMode\)/)
+  assert.doesNotMatch(api, /importMode/)
 })
 
 test('产品列表使用服务端分页，规则与清单同页维护', () => {
   assert.match(page, /el-pagination/)
+  assert.match(page, /productModel: filters\.value\.productModel\.trim\(\)/)
   assert.match(api, /product-properties\/rules/)
   assert.match(api, /method: 'PUT'/)
 })

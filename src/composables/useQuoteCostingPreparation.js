@@ -1,7 +1,7 @@
 import { computed, onScopeDispose, ref, watch } from 'vue'
 
 /** 详情与单产品工作台共用资料检查与核算；查询只读，提交由核算或补齐资料的动作触发。 */
-export function useQuoteCostingPreparation(oaNo, api, scope = oaNo) {
+export function useQuoteCostingPreparation(oaNo, api, scope = oaNo, { refreshOnScopeChange = true } = {}) {
   const state = ref(null)
   const checks = ref([])
   const busy = ref(false)
@@ -48,7 +48,7 @@ export function useQuoteCostingPreparation(oaNo, api, scope = oaNo) {
   watch(scope, () => {
     generation++; readId++
     state.value = null; checks.value = []; error.value = ''; busy.value = false
-    refresh()
+    if (refreshOnScopeChange) refresh()
   }, { immediate: true, flush: 'sync' })
   onScopeDispose(() => { generation++; readId++ })
   return { state, checks, busy, error, disabled, wholeLabel, refresh, submit }

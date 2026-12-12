@@ -56,7 +56,7 @@
           </el-table-column>
         </el-table>
       </div>
-      <template v-if="selected.length">
+      <template v-if="selected.length && !selected.some(requiresRatioImport)">
         <p>{{ selected.length > 1 ? '对所选物料应用同一选择。是否有新增审核？' : '现有供货比率无法确定取价，是否有新增审核？' }}</p>
         <el-radio-group v-model="choice" class="supplier-review__choices">
           <el-radio :value="true">有，导入供货比率后自动取价</el-radio>
@@ -65,7 +65,8 @@
       </template>
       <template #footer>
         <el-button :disabled="saving" @click="confirmVisible = false">取消</el-button>
-        <el-button type="primary" :disabled="choice === null || !canConfirm" :loading="saving" @click="confirm">确认</el-button>
+        <el-button v-if="!selected.some(requiresRatioImport)" type="primary"
+          :disabled="choice === null || !canConfirm" :loading="saving" @click="confirm">确认</el-button>
       </template>
     </el-dialog>
     <SupplierSupplyRatioImportDialog v-model="importVisible" close-on-success @imported="onImported" />
@@ -143,8 +144,12 @@ async function exportRatios() {
   }
 }
 
+function requiresRatioImport(row) {
+  return row.scope?.priceType === 'SRM_PURCHASE'
+}
+
 function canSelect(row) {
-  return row.status !== 'FALLBACK_HIGH' && !saving.value && !repricing.value
+  return !requiresRatioImport(row) && row.status !== 'FALLBACK_HIGH' && !saving.value && !repricing.value
 }
 
 function openReview(row) {
@@ -275,10 +280,14 @@ function schedulePoll(delay = 3000) {
 }
 
 async function poll() {
+  const context = confirmationContext()
   try {
-    const result = await fetchQuotePricePrepare(props.oaNo, props.itemId, { periodMonth: props.periodMonth })
-    if (disposed) return
-    const changed = (result.oaScenario?.batch?.prepareNo || '') !== props.prepareNo
+    const result = await fetchQuotePricePrepare(context.oaNo, context.itemId, { periodMonth: context.periodMonth })
+    if (!context.isCurrent() || props.readonly) return
+    const scenarioPrepareNo = result.oaScenario?.batch?.prepareNo || ''
+    // 无保存批次时，轮询只读到了工作台摘要，不能替换本次实时查价明细。
+    if (!scenarioPrepareNo && !result.readiness?.prepareNo) return
+    const changed = scenarioPrepareNo !== props.prepareNo
       || JSON.stringify(result.supplierPriceReviews || []) !== JSON.stringify(props.reviews)
     if (changed) {
       emit('updated', result)
@@ -290,16 +299,18 @@ async function poll() {
       }
     }
   } catch (error) {
-    if (refreshing.value) {
+    if (context.isCurrent() && refreshing.value) {
       refreshing.value = false
       ElMessage.error(error.message || '自动取价结果暂未获取，请稍后查看')
     }
   } finally {
-    if (refreshing.value && Date.now() - importStartedAt > 60000) {
-      refreshing.value = false
-      ElMessage.warning('导入已成功，自动取价尚未完成，请稍后查看工作台')
+    if (context.isCurrent()) {
+      if (refreshing.value && Date.now() - importStartedAt > 60000) {
+        refreshing.value = false
+        ElMessage.warning('导入已成功，自动取价尚未完成，请稍后查看工作台')
+      }
+      schedulePoll()
     }
-    schedulePoll()
   }
 }
 

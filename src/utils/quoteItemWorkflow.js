@@ -96,9 +96,13 @@ export function quoteCurrentCostSummary(items = []) {
 export function quoteItemWorkflow(item, drawingWorkspace) {
   const workspace = item?.costingWorkspace || null
   const workspaceStatus = String(workspace?.workspaceStatus || '').toUpperCase()
-  const bomStatus = String(item?.bomStatus?.bomStatus || 'NOT_CHECKED').toUpperCase()
-  const bomReady = READY_BOM_STATUSES.has(bomStatus)
   const calculated = item?.calcStatus === '已核算' || Boolean(item?.confirmedCostVersionId)
+  const bom = item?.bomStatus
+  const storedBomStatus = String(bom?.bomStatus || 'NOT_CHECKED').toUpperCase()
+  // 旧报价接收时会为无料号产品保存 NO_BOM，首次核算检查前没有实际缺口结论。
+  const bomStatus = storedBomStatus === 'NO_BOM' && !bom.checkedAt && !bom.errorMessage
+    && workspaceStatus !== 'WAIT_BOM' && !calculated ? 'NOT_CHECKED' : storedBomStatus
+  const bomReady = READY_BOM_STATUSES.has(bomStatus)
   const historyPriceCount = carriedForwardPriceCount(workspace?.carriedForwardPriceCount)
   const drawing = drawingBomProgress(item, drawingWorkspace)
   const base = {

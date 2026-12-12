@@ -58,3 +58,22 @@ test('同一报价单切换产品时读取当前产品状态并丢弃旧请求',
   assert.equal(state.disabled.value, false)
   scope.stop()
 })
+
+test('工作台自己读取资料时，挂载和切产品只重置状态，用户刷新仍会重新查询', async () => {
+  const view = effectScope(), oaNo = ref('A'), product = ref('1'), calls = []
+  const first = pending()
+  const preparation = view.run(() => useQuoteCostingPreparation(oaNo, {
+    fetch: () => { calls.push(product.value); return product.value === '1' ? first.promise : ready },
+  }, product, { refreshOnScopeChange: false }))
+  try {
+    const oldRead = preparation.refresh()
+    product.value = '2'
+    assert.equal(preparation.state.value, null)
+    await preparation.refresh()
+    first.resolve({ canCost: false })
+    await oldRead
+    await preparation.refresh()
+    assert.equal(preparation.state.value.canCost, true)
+    assert.deepEqual(calls, ['1', '2', '2'])
+  } finally { view.stop() }
+})

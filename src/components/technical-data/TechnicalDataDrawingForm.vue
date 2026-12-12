@@ -1,5 +1,6 @@
 <template>
-  <div v-loading="loading" class="drawing-form">
+  <div v-loading="loading && !!state" class="drawing-form" :aria-busy="loading">
+    <el-skeleton v-if="loading && !state" :rows="4" animated aria-label="正在读取图库明细" />
     <el-alert v-if="loadError" :title="loadError" type="warning" :closable="false"><el-button link type="primary" :disabled="loading || busy" @click="load(true)">重新读取图库明细</el-button></el-alert>
     <template v-if="state">
       <template v-if="!compact || !state.acquired || state.sourceChanged || canEdit">
