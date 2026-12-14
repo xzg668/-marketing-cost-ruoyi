@@ -58,3 +58,53 @@ test('焊料上传采用核实的档案和单件公斤数，拒绝重复料号�
   await assert.rejects(readMaterialWorkbook('SOLDER', await filled('SOLDER', [first, first]), lookup), /第 3 行「焊料料号」/)
   await assert.rejects(readMaterialWorkbook('SOLDER', await filled('SOLDER', [['00131', 5, 'g']]), lookup), /第 2 行「单位」/)
 })
+
+test('包装只读模板列，按表头识别换列及带格式的空列，空料号保留型号、图号和单位', async () => {
+  const file = await filled('PACKAGE', [
+    [10, '', 1, '只', '瓦楞纸箱', 'BOX-A', '大号'],
+    ['', '', 2, '只', '垫板', 'BOARD-A'],
+    ['', '', 1, '只', '垫板', 'BOARD-B'],
+    ['', '', 2, '只', '蜂窝板', 'CORE-A'],
+    ['', '00121', 0.0166760162601626, '块'],
+  ], sheet => {
+    for (let i = 1; i <= 6; i++) [sheet['A'+i],sheet['C'+i]] = [sheet['C'+i],sheet['A'+i]]
+    sheet.F1.v = ' 型号 / 图号 † '
+    sheet['!ref'] = 'A1:I22'
+    sheet.I1 = { t:'s', v:'备注' }
+    sheet.I13 = { t:'s', v:'不属于模板的内容' }
+  })
+  const data = await readMaterialWorkbook('PACKAGE', file, find)
+  assert.equal(data.parentBaseQuantity, '10')
+  assert.deepEqual(data.items.map(row => row.componentMaterialNo || row.componentModel), ['BOX-A','BOARD-A','BOARD-B','CORE-A','00121'])
+  assert.deepEqual(data.items.map(row => row.quantity), ['1','2','1','2','0.01667602'])
+  assert.equal(data.items[0].componentSpec, '大号')
+  assert.equal(data.items[0].componentMaterialNo, '')
+})
+test('包装十进制四舍五入至八位，不受显示精度或二进制舍入影响，不接受舍为零或进位超限', async () => {
+  for (const [qty,expected] of [[0.0725665,'0.0725665'], [0.004884248,'0.00488425'], ['0.123456785','0.12345679'],[5e-9,'0.00000001'],[1.999999995,'2'],['999999999999.123456789','999999999999.12345679']]) {
+    const data = await readMaterialWorkbook('PACKAGE',await filled('PACKAGE', [['2.111111115','00121',qty]]),find)
+    assert.equal(data.items[0].quantity,expected)
+    assert.equal(data.parentBaseQuantity,'2.11111112')
+  }
+  for (const bad of [1e-9,0,-1,'999999999999.999999995']) {
+    await assert.rejects(readMaterialWorkbook('PACKAGE',await filled('PACKAGE',[[1,'00121',bad]]),find), /第 2 行「子件原始用量」/)
+  }
+})
+test('包装缺列或重复模板列不静默错读，焊料保留原精度规则', async () => {
+  for (const [value, error] of [['旧列',/缺少.*子件料号/],['单位',/重复.*单位/]]) {
+    const file = await filled('PACKAGE',[[1,'00121',1]],s=>{s.B1.v=value})
+    await assert.rejects(readMaterialWorkbook('PACKAGE',file,find),error)
+  }
+  await assert.rejects(readMaterialWorkbook('SOLDER',await filled('SOLDER',[['00121','1.234567891234','kg']]),find),/11 位小数/)
+})
+
+test('包装表有单位和名称时直接按料号或型号计价，整表无需查询料品档案', async () => {
+  const file = await filled('PACKAGE', [[10, '00121', 2, '只', '垫板', '不同的型号'], ['', '', 1, '只', '瓦楞纸箱', 'BZ-S6B-02-003']])
+  const form = await readMaterialWorkbook('PACKAGE', file, () => assert.fail('完整上传行无需查询档案'))
+  const saved = packagePayload('UPLOAD', form, 3)
+  assert.equal(saved.items[0].componentMaterialNo, '00121')
+  assert.equal(saved.items[0].componentModel, '不同的型号')
+  assert.equal(saved.items[0].unit, '只')
+  assert.equal(saved.items[1].componentMaterialNo, undefined)
+  assert.equal(saved.items[1].componentModel, 'BZ-S6B-02-003')
+})

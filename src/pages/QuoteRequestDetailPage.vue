@@ -128,21 +128,36 @@
           max-height="max(440px, calc(100vh - 280px))"
           scrollbar-always-on
         >
-          <el-table-column label="序号" width="54" fixed="left">
+          <el-table-column label="序号" width="48" fixed="left">
             <template #default="{ row }">
               <span class="product-seq">{{ row.seq || '-' }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="产品料号" prop="materialNo" min-width="132" fixed="left">
+          <el-table-column label="产品料号" prop="materialNo" min-width="126" fixed="left">
             <template #default="{ row }">{{ row.materialNo || '新品暂无料号' }}</template>
           </el-table-column>
-          <el-table-column label="产品名称" prop="productName" min-width="78">
+          <el-table-column label="产品名称" prop="productName" min-width="74">
             <template #default="{ row }">{{ row.productName || '未填写' }}</template>
           </el-table-column>
-          <el-table-column label="三花型号" min-width="122">
+          <el-table-column label="三花型号" min-width="114">
             <template #default="{ row }">{{ row.sunlModel || row.spec || '未填写' }}</template>
           </el-table-column>
-          <el-table-column label="当前状态" width="118">
+          <el-table-column label="是否 OEM" width="94" align="center">
+            <template #default="{ row }">
+              <div class="oem-cell">
+                <el-select v-if="canEditOem" :model-value="Boolean(row.oem)" aria-label="是否 OEM" size="small"
+                  :disabled="batchRun?.active || oemSavingId !== '' || Boolean(actionLoadingId)"
+                  @change="saveOemSelection(row, $event)">
+                  <el-option label="否" :value="false" />
+                  <el-option label="是" :value="true" />
+                </el-select>
+                <span v-else>{{ row.oem ? '是' : '否' }}</span>
+                <el-button v-if="row.oem && canUseOemConfig && row.materialNo" link type="primary" size="small"
+                  @click="openOemConfig(row)">去配置 OEM</el-button>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column label="当前状态" min-width="96">
             <template #default="{ row }">
               <el-tag class="product-status-tag" v-if="closedVersion(row)" type="success" effect="plain">已结账</el-tag>
               <el-tag class="product-status-tag" v-else :type="workflowStatusTagType(displayCostStatus(row).code)" effect="plain">
@@ -150,7 +165,7 @@
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="BOM状态" width="116">
+          <el-table-column label="BOM状态" min-width="102">
             <template #default="{ row }">
               <el-tag class="product-status-tag" :type="workflowStatusTagType(row.workflow?.bomStatus)" effect="plain">
                 {{ row.workflow?.bomStatusLabel || '待检查' }}
@@ -160,7 +175,7 @@
                 :readonly="detail.oaWorkflow?.canCost === false" @state-change="onDrawingState" />
             </template>
           </el-table-column>
-          <el-table-column label="价格状态" width="90">
+          <el-table-column label="价格状态" min-width="82">
             <template #default="{ row }">
               <el-tag class="product-status-tag" :type="workflowStatusTagType(row.workflow?.priceStatus === 'READY' ? 'AVAILABLE' : row.workflow?.currentStatus)" effect="plain">
                 {{ row.workflow?.priceStatusLabel || '待检查' }}
@@ -170,21 +185,6 @@
           <template v-if="showProductFields">
             <el-table-column label="客户图号" min-width="160">
               <template #default="{ row }">{{ row.customerDrawing || '未填写' }}</template>
-            </el-table-column>
-            <el-table-column label="是否 OEM" width="190">
-              <template #default="{ row }">
-                <div class="oem-cell">
-                  <el-select v-if="canEditOem" :model-value="Boolean(row.oem)" aria-label="是否 OEM" size="small"
-                    :disabled="batchRun?.active || oemSavingId !== '' || Boolean(actionLoadingId)"
-                    @change="saveOemSelection(row, $event)">
-                    <el-option label="否" :value="false" />
-                    <el-option label="是" :value="true" />
-                  </el-select>
-                  <span v-else>{{ row.oem ? '是' : '否' }}</span>
-                  <el-button v-if="row.oem && canUseOemConfig && row.materialNo" link type="primary"
-                    @click="openOemConfig(row)">去配置 OEM</el-button>
-                </div>
-              </template>
             </el-table-column>
             <el-table-column label="业务类型" prop="businessType" min-width="110">
               <template #default="{ row }">{{ row.businessType || '未填写' }}</template>
@@ -215,7 +215,7 @@
               <template #default="{ row }">{{ row.quoterName || '-' }}</template>
             </el-table-column>
           </template>
-          <el-table-column label="核算成本（元/只）" width="138" align="right" fixed="right">
+          <el-table-column label="核算成本（元/只）" width="128" align="right" fixed="right">
             <template #header>
               <span>核算成本（元/只）</span>
               <div class="cost-unit-note">不含税、不含运费</div>
@@ -224,7 +224,7 @@
               <span class="product-cost">{{ quoteItemCostAmount(finalCosts.get(String(row.id))) ?? '—' }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="140" fixed="right">
+          <el-table-column label="操作" width="120" fixed="right">
             <template #default="{ row }">
               <div class="row-actions">
                 <el-button v-if="closedVersion(row)" link type="primary"
@@ -1001,7 +1001,7 @@ onMounted(loadDetail)
 </script>
 
 <style scoped>
-.oem-cell { display: flex; align-items: center; gap: 8px; }
+.oem-cell { display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .oem-cell .el-select { width: 64px; }
 .current-cost-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 24px; padding: 12px 16px; border: 1px solid #e4e9f1; border-radius: 6px; background: #fff; font-size: 13px; }
 .current-cost-summary__title { font-size: 14px; font-weight: 600; color: #344054; }
@@ -1197,7 +1197,7 @@ onMounted(loadDetail)
   padding: 8px 0;
 }
 
-.items-table :deep(.cell) { padding-left: 10px; padding-right: 10px; overflow-wrap: anywhere; }
+.items-table :deep(.cell) { padding-left: 6px; padding-right: 6px; overflow-wrap: anywhere; }
 .product-status-tag { height: auto; min-height: 23px; max-width: 100%; padding: 2px 6px; white-space: normal; }
 .product-status-tag :deep(.el-tag__content) { line-height: 1.45; }
 .product-drawing { margin-top: 5px; }

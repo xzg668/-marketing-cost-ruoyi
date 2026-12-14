@@ -18,6 +18,7 @@ export function packageRow(source = {}) {
     quantity: source.quantity == null ? '' : String(source.quantity),
     unit: source.unit || '', remark: source.remark || '',
     fromMaterialMaster: evidence?.kind === 'MATERIAL_MASTER',
+    uploadedCode: evidence?.kind === 'UPLOAD_CODE',
     sourceParentNodeId: evidence?.parentNodeId ?? null,
     sourceNodeId: evidence?.sourceNodeId ?? null,
     sourceFingerprint: evidence?.sourceFingerprint ?? null,
@@ -40,7 +41,7 @@ export function packagePayload(mode, form, expectedVersion) {
     referenceParentNodeId: mode === 'REFERENCE' ? form.source?.parentNodeId ?? null : null,
     referenceFingerprint: mode === 'REFERENCE' ? form.source?.fingerprint ?? null : null,
     items: form.items.map(row => ({
-      ...(row.fromMaterialMaster ? { componentMaterialNo: row.componentMaterialNo } : {}),
+      ...(row.fromMaterialMaster || row.uploadedCode ? { componentMaterialNo: row.componentMaterialNo } : {}),
       sourceParentNodeId: row.sourceParentNodeId, sourceNodeId: row.sourceNodeId, sourceFingerprint: row.sourceFingerprint,
       componentModel: row.componentModel, componentName: row.componentName, componentSpec: row.componentSpec,
       quantity: row.quantity === '' ? null : row.quantity, unit: row.unit, remark: row.remark,

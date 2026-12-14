@@ -181,6 +181,11 @@ export const saveSupplierPriceReviews = (oaNo, itemId, body) =>
     method: 'POST', body, suppressErrorToast: true,
   })
 
+export const selectQuoteSupplier = (oaNo, itemId, body) =>
+  request(`/api/v1/quote-requests/${encodePath(oaNo)}/items/${encodePath(itemId)}/supplier-price-reviews/select-supplier`, {
+    method: 'POST', body, suppressErrorToast: true,
+  })
+
 export const repriceSavedSupplierReviews = (oaNo, itemId, body) =>
   request(`/api/v1/quote-requests/${encodePath(oaNo)}/items/${encodePath(itemId)}/supplier-price-reviews/reprice-saved`, {
     method: 'POST', body, suppressErrorToast: true,

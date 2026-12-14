@@ -70,7 +70,7 @@
             <small>{{ row.oaNo }} · {{ row.accountingMonth }}</small>
             <el-button v-if="row.taskNo && !isUnassigned(row)" link type="primary" @click="open(row)">{{ row.taskNo }}</el-button>
             <small v-else-if="row.taskNo">{{ row.taskNo }}</small>
-            <small v-if="!compactTasks" class="scope">{{ isUnassigned(row) ? (row.product.modules.some(module => module.required) ? (canManage ? (scopedDispatchRow ? '可在上方分派当前产品' : '勾选产品后，在上方统一分派') : '等待分派') : '已有资料，无需重复补录') : scopeLabel(row) }}</small>
+            <small v-if="!compactTasks" class="scope">{{ isUnassigned(row) ? (row.product.modules.some(module => module.required) ? (canManage ? (scopedDispatchRow ? '可在上方分派当前产品' : '勾选产品后，在上方统一分派') : '等待分派') : '部分资料已采用生效补录') : scopeLabel(row) }}</small>
             <el-button v-if="adminEntryAvailable(row)" type="primary" plain size="small"
               :loading="adminStarting === adminEntryKey(row)" :disabled="!!adminStarting" @click="startAdmin(row)">补录</el-button>
             <el-button v-if="!isUnassigned(row)" :type="row.editableModules.length ? 'primary' : ''" size="small"
@@ -134,7 +134,11 @@
           <el-tag v-if="isUnassigned(row) && !row.product.modules.some(module => module.required)" type="success">已有资料</el-tag>
           <el-tag v-else-if="isUnassigned(row)" :type="taskStatusType(row.taskStatus)">{{ taskStatusLabel(row.taskStatus) }}</el-tag>
           <el-button v-else link @click="open(row)"><el-tag :type="taskStatusType(row.taskStatus)">{{ taskStatusLabel(row.taskStatus) }}</el-tag></el-button>
-          <small v-if="row.sourceCheck?.sharedModules?.some(source => ['SAVED', 'SUBMITTED'].includes(source.status))">已有资料，无需重复补录</small>
+          <small v-if="row.sourceCheck?.sharedModules?.some(source => source.status === 'SUBMITTED')">部分资料已采用生效补录</small>
+          <template v-if="canManage">
+            <small v-for="m in row.product.modules.filter(item => item.requirementReasonCode === 'EARLIER_EFFECTIVE_SOURCE')"
+              :key="m.moduleType" class="source-warning">{{ m.requirementReason }}</small>
+          </template>
           <el-button v-if="canManage && canReturnRow(row)" link type="danger" @click="startReturn([row])">退回资料</el-button>
         </template>
       </el-table-column>
@@ -181,7 +185,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 import { useTechnicalDataIdentity } from '../../../composables/useTechnicalDataIdentity'
-import { fetchTechnicalDataProducts, checkTechnicalDataSources, fetchTechnicalDataTask, fetchTechnicalDataWorkflow, fetchTechnicalDataDocument, startAdminTechnicalDataEntry, checkTechnicalDataBomPrices, previewTechnicalData } from '../../../api/technicalDataTasks'
+import { fetchTechnicalDataProducts, openTechnicalMaterialGaps, checkTechnicalDataSources, fetchTechnicalDataTask, fetchTechnicalDataWorkflow, fetchTechnicalDataDocument, startAdminTechnicalDataEntry, checkTechnicalDataBomPrices, previewTechnicalData } from '../../../api/technicalDataTasks'
 import TechnicalDataProductEditor from '../../../components/technical-data/TechnicalDataProductEditor.vue'
 import TechnicalDataDocumentSubmit from '../../../components/technical-data/TechnicalDataDocumentSubmit.vue'
 import { submittedDocumentRows } from '../../../utils/technicalDataDocument'
@@ -315,6 +319,21 @@ async function load(autoCheck = true) {
       }))
       if (request !== generation) return
       if (autoCheck !== false && !document.readOnly) {
+        // 旧待办可能漏掉由其他单据草稿占用的资料。先在原任务内补齐范围，再显示本人进度。
+        let changed = false
+        for (const row of rows) {
+          if (row.externalTaskStatus !== 'PUBLISHED' || !row.editableModules?.length
+              || !row.product.modules.some(m => m.required && !m.currentVersionId && !m.assigneeUserId
+                && m.moduleStatus === 'PENDING' && m.sourceAvailability === 'MISSING'
+                && m.requirementReasonCode !== 'JJB_PRODUCT_FEES_REQUESTED')) continue
+          const added = await openTechnicalMaterialGaps(row.id).catch(cause => {
+            if (cause?.httpStatus === 404) return []
+            throw cause
+          })
+          if (request !== generation) return
+          if (added.length) changed = true
+        }
+        if (changed) return load(false)
         const pending = rows.filter(row => needsBomPriceCheck(row.product, row.editableModules))
         for (const row of pending) await checkTechnicalDataBomPrices(row.product.id)
         if (pending.length) return load(false)
@@ -529,6 +548,7 @@ onBeforeUnmount(() => { sourceRefresh.stop(); generation++; persistState() })
 </script>
 
 <style scoped>
+.source-warning { display: block; color: var(--el-color-warning-dark-2); line-height: 1.5; }
 .task-display { display:flex; align-items:center; justify-content:space-between; margin:12px 0 6px; }
 .price-gap-count { color:#8d5518; font-weight:600; }
 .price-gap-status { color:#536579; font-size:13px; }

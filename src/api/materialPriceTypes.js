@@ -16,3 +16,8 @@ export const saveSpecialPriceRule = (id, body) =>
   request(`/api/v1/material-price-types/special${id ? `/${id}` : ''}`, {
     method: id ? 'PUT' : 'POST', body, suppressErrorToast: true,
   })
+
+export const chooseFixedInquiryFee = (oaNo, itemId, body) =>
+  request(`/api/v1/quote-requests/${encodeURIComponent(oaNo)}/items/${itemId}/processing-fees/fixed-inquiry`, {
+    method: 'PUT', body, suppressErrorToast: true,
+  })

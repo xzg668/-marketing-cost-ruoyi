@@ -48,7 +48,7 @@
         <div class="card-header">
           <div>
             <div class="card-title">{{ filters.propertyYear }} 年产品属性上浮规则</div>
-            <div class="filter-tip">非标品预计年用量达到 10 万只时按标准品核算，系数为 1。其余系数 = 1 + 年度上浮比例。</div>
+            <div class="filter-tip">板换产品保留原属性，系数统一为 1.0。其他产品中，非标品预计年用量达到 10 万只时按标准品核算，系数为 1。其余系数 = 1 + 年度上浮比例。</div>
           </div>
           <el-button type="primary" :loading="savingRules" @click="saveRules">保存规则</el-button>
         </div>

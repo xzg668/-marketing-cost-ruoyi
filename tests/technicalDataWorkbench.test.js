@@ -22,7 +22,7 @@ test('costing gaps can be dispatched before a task exists without confusing quot
   assert.equal(workbenchDispatchRow(row).oaNo, 'QUOTE-1')
   assert.equal(canDispatchWorkbenchRow({ ...row, taskId: 123 }), true)
   assert.equal(canDispatchWorkbenchRow({ ...row, taskId: 123, taskStatus: 'PENDING' }), false)
-  assert.equal(canDispatchWorkbenchRow({ ...row, sourceCheck: { sharedModules: [{ status: 'IN_PROGRESS' }] } }), false)
+  assert.equal(canDispatchWorkbenchRow({ ...row, sourceCheck: { sharedModules: [{ status: 'IN_PROGRESS' }] } }), true)
   assert.equal(canDispatchWorkbenchRow({ ...row, product: { modules: [{ required: false }] } }), false)
   assert.equal(canDispatchWorkbenchRow(null), false)
   assert.notEqual(workbenchRowKey(row), workbenchRowKey({ ...row, taskId: 123 }))
@@ -40,12 +40,13 @@ test('unassigned products identify missing modules without creating a task on en
   assert.doesNotMatch(taskList, /const check = await checkTechnicalDataSources[\s\S]*prepareTechnicalDataTask/)
 })
 
-test('a submitted product can dispatch a newly confirmed, unowned gap without dispatching old modules again', () => {
+test('an existing split assignment keeps the independent handling of a new gap', () => {
   const old = { moduleType: 'SALARY', required: true, moduleStatus: 'SUBMITTED', currentVersionId: 10,
     assigneeUserId: 101, sourceAvailability: 'MISSING' }
   const added = { moduleType: 'PRICE', required: true, moduleStatus: 'PENDING', currentVersionId: null,
     assigneeUserId: null, sourceAvailability: 'MISSING' }
-  const row = { taskId: 1, taskStatus: 'PENDING', product: { modules: [old, added] } }
+  const second = { ...old, moduleType: 'PROFILE', assigneeUserId: 102 }
+  const row = { taskId: 1, taskStatus: 'PENDING', product: { modules: [old, second, added] } }
   assert.equal(canDispatchWorkbenchRow(row), true)
   const preview = { ...workbenchDispatchRow(row), check: { modules: [old, added] } }
   assert.deepEqual(dispatchPreviewModules(preview).map(module => module.moduleType), ['PRICE'])
@@ -53,7 +54,7 @@ test('a submitted product can dispatch a newly confirmed, unowned gap without di
   assert.equal(canDispatchWorkbenchRow({ ...row, taskStatus: 'PREPARED' }), false)
   for (const patch of [{ assigneeUserId: 101 }, { currentVersionId: 11 }, { sourceAvailability: 'UNCONFIRMED' },
     { sourceAvailability: 'ERROR' }, { moduleStatus: 'SUBMITTED' }, { required: false }]) {
-    assert.equal(canDispatchWorkbenchRow({ ...row, product: { modules: [old, { ...added, ...patch }] } }), false)
+    assert.equal(canDispatchWorkbenchRow({ ...row, product: { modules: [old, second, { ...added, ...patch }] } }), false)
   }
 })
 
@@ -194,4 +195,34 @@ test('completed manufacturing checks legacy price scope once and preserves submi
   product.modules[1].requirementReasonCode = 'TECHNICAL_BOM_PRICE_SHARED'
   assert.equal(needsBomPriceCheck(product, ['MANUFACTURING']), false)
   assert.equal(modulePresentation(product, 'PRICE').label, '已有资料')
+})
+
+test('a single technician keeps their submitted product when packaging was previously hidden', () => {
+  const row = { taskId: 42, taskStatus: 'PENDING', product: { modules: [
+    { moduleType: 'PROFILE', required: true, moduleStatus: 'SUBMITTED', currentVersionId: 12, assigneeUserId: 101 },
+    { moduleType: 'PACKAGE', required: true, moduleStatus: 'PENDING', sourceAvailability: 'MISSING' },
+  ] } }
+  assert.equal(canDispatchWorkbenchRow(row), false)
+  assert.equal(canDispatchWorkbenchRow({ ...row, taskStatus: 'SUBMITTED' }), false)
+})
+
+test('原待办已保存包装时重新检查失败的子件取价，已提交或无权限时不检查', () => {
+  const product = { modules: [{ moduleType: 'PACKAGE', moduleStatus: 'READY' },
+    { moduleType: 'PRICE', moduleStatus: 'PENDING', requirementReasonCode: 'TECHNICAL_BOM_PRICE_FAILED' }] }
+  assert.equal(needsBomPriceCheck(product, ['PACKAGE']), true)
+  assert.equal(needsBomPriceCheck(product, []), false)
+  product.modules[1].moduleStatus = 'SUBMITTED'
+  assert.equal(needsBomPriceCheck(product, ['PACKAGE']), false)
+})
+
+test('填写包装费总额后，已保存或已提交的摘要不再提示子件用量', () => {
+  const packaging = { entryMode: 'DIRECT_AMOUNT', directAmount: 0 }
+  const product = { modules: [{ moduleType: 'PACKAGE', moduleStatus: 'READY', required: true }], supplementContent: { packaging } }
+  assert.equal(technicalModuleSummary(product, 'PACKAGE'), '包装费 · 直接填写单件总额')
+  product.modules[0].moduleStatus = 'SUBMITTED'
+  packaging.directAmount = 2.4
+  assert.equal(technicalModuleSummary(product, 'PACKAGE'), '包装费 · 直接填写单件总额')
+  product.supplementContent.packaging = { entryMode: 'MANUAL' }
+  product.modules[0].itemCount = 2
+  assert.equal(technicalModuleSummary(product, 'PACKAGE'), '包装子件 2 项 · 按用量和单价汇总')
 })

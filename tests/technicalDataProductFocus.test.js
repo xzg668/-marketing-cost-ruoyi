@@ -153,3 +153,23 @@ test('从新品费用链接打开技术台时只读进度，不因旧 U9 缺口�
   assert.equal(checks, 0)
   assert.deepEqual(h.deps.records.value, [row])
 })
+
+test('reopening an existing link picks up packaging even if all other modules already have content', async () => {
+  for (const gap of [
+    { required: false, requirementReasonCode: 'SHARED_MODULE_SAVED' },
+    { required: true, sourceAvailability: 'MISSING', moduleStatus: 'PENDING' },
+  ]) {
+    const loads = []
+    const h = openAssignedEditor({
+      lookup: async (_id, options) => { loads.push(options.fresh); return h.detail },
+      reconcile: async () => ['PACKAGE'],
+    })
+    h.detail.products[0].modules = [
+      { moduleType: 'AUXILIARY', required: true, currentVersionId: 122 },
+      { moduleType: 'PACKAGE', ...gap },
+    ]
+    await h.load(false, true)
+    assert.deepEqual(loads, [false, true])
+    assert.deepEqual(h.errors, [])
+  }
+})

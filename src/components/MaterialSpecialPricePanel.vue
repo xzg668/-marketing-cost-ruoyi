@@ -27,15 +27,16 @@
   </el-card>
   <el-dialog v-model="opened" :title="form.priceUsage === feeUsage ? '确认委外加工费取价来源' : form.id ? '编辑特殊物料取价' : '新增特殊物料取价'" width="660px" :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving" @closed="emit('closed')">
     <el-alert v-if="editError" :title="editError" type="error" :closable="false" show-icon />
-    <el-form label-width="120px" :disabled="saving">
+    <el-form label-width="120px" :disabled="saving || loading">
       <el-form-item label="料号" required><el-input v-model="form.materialCode" :disabled="!!processingFee || form.priceUsage === feeUsage && !!form.id"><template #append><el-button v-if="!processingFee" :loading="lookingUp" @click="lookup">查询料品档案</el-button></template></el-input></el-form-item>
       <el-form-item v-if="matches.length > 1" label="档案记录"><el-select v-model="selectedMaster" @change="useMaster" style="width: 100%"><el-option v-for="(item, i) in matches" :key="i" :value="i" :label="[item.materialName, item.materialSpec, item.materialModel].filter(Boolean).join(' / ')" /></el-select></el-form-item>
-      <el-form-item label="名称"><el-input v-model="form.materialName" maxlength="128" /></el-form-item>
-      <el-form-item label="规格"><el-input v-model="form.materialSpec" maxlength="128" /></el-form-item>
-      <el-form-item label="型号"><el-input v-model="form.materialModel" maxlength="128" /></el-form-item>
+      <el-form-item label="名称"><el-input v-model="form.materialName" :disabled="quoteOnly" maxlength="128" /></el-form-item>
+      <el-form-item v-if="!quoteOnly" label="规格"><el-input v-model="form.materialSpec" maxlength="128" /></el-form-item>
+      <el-form-item v-if="!quoteOnly" label="型号"><el-input v-model="form.materialModel" maxlength="128" /></el-form-item>
       <el-form-item label="取价组织" required><el-select v-model="form.priceOrgCode" :disabled="!!processingFee || form.priceUsage === feeUsage && !!form.id"><el-option v-if="form.priceUsage !== feeUsage" value="ALL" label="全部组织" /><el-option value="210" label="210" /><el-option value="220" label="220" /></el-select></el-form-item>
       <el-form-item v-if="!processingFee" label="计价用途"><el-select v-model="form.priceUsage" :disabled="!!form.id" @change="resetPriceType"><el-option value="MATERIAL" label="物料通用" /><el-option :value="feeUsage" label="委外加工费" /></el-select></el-form-item>
-      <el-form-item :label="form.priceUsage === feeUsage ? '加工费来源' : '限定价格类型'" required><el-select v-model="form.priceType"><el-option v-for="(label, value) in form.priceUsage === feeUsage ? feeLabels : labels" :key="value" :value="value" :label="label" /></el-select></el-form-item>
+      <el-form-item :label="form.priceUsage === feeUsage ? '加工费来源' : '限定价格类型'" required><el-select v-model="form.priceType" placeholder="请选择"><el-option v-for="(label, value) in form.priceUsage === feeUsage ? feeLabels : labels" :key="value" :value="value" :label="label"
+        :disabled="quoteOnly && value !== 'INQUIRY_FIXED' || !!processingFee && value === 'INQUIRY_FIXED' && !fixedInquiry" /></el-select></el-form-item>
       <el-form-item v-if="processingFee?.processingFeeReview?.options?.length" label="当前候选">
         <div>
           <div v-for="option in processingFee.processingFeeReview.options" :key="`${option.type}:${option.taxBasis}`">
@@ -44,11 +45,11 @@
         </div>
       </el-form-item>
       <el-form-item v-if="form.priceUsage !== feeUsage" label="更新方式" required><el-select v-model="form.refreshMode" style="width: 100%"><el-option value="CURRENT_MONTH" label="每月重新导入：仅接受当月数据" /><el-option value="LATEST_VALID" label="允许沿用：当月优先，没有则取最近有效历史数据" /></el-select></el-form-item>
-      <p v-else class="policy-note">各核算月沿用已确认的来源。停用后，如仍有多个可用来源，须重新确认后才能核算。</p>
-      <el-form-item label="启用"><el-switch v-model="form.enabled" /></el-form-item>
-      <el-form-item label="提醒说明"><el-input v-model="form.reminderText" type="textarea" maxlength="500" show-word-limit /></el-form-item>
+      <p v-else class="policy-note">同一业务单元、取价组织和料号的委外加工费，跨报价单、跨月沿用所选来源。</p>
+      <el-form-item v-if="!quoteOnly" label="启用"><el-switch v-model="form.enabled" /></el-form-item>
+      <el-form-item v-if="!quoteOnly" label="提醒说明"><el-input v-model="form.reminderText" type="textarea" maxlength="500" show-word-limit /></el-form-item>
     </el-form>
-    <template #footer><el-button :disabled="saving" @click="opened = false">取消</el-button><el-button type="primary" :loading="saving" :disabled="loading || !!processingFee && !!error" @click="save">{{ form.priceUsage === feeUsage ? '保存确认' : '保存' }}</el-button></template>
+    <template #footer><el-button :disabled="saving" @click="opened = false">取消</el-button><el-button type="primary" :loading="saving" :disabled="loading || !!processingFee && !!error || quoteOnly && (!canChooseInquiry || form.priceType !== 'INQUIRY_FIXED')" @click="save">{{ form.priceUsage === feeUsage ? '保存确认' : '保存' }}</el-button></template>
   </el-dialog>
 </template>
 
@@ -56,15 +57,23 @@
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useUserStore } from '../store/modules/user'
-import { fetchSpecialPriceRules, findSpecialPriceMaterial, saveSpecialPriceRule } from '../api/materialPriceTypes'
+import { chooseFixedInquiryFee, fetchSpecialPriceRules, findSpecialPriceMaterial, saveSpecialPriceRule } from '../api/materialPriceTypes'
 
 const user = useUserStore()
-const props = defineProps({ processingFee: { type: Object, default: null } })
+const props = defineProps({
+  processingFee: { type: Object, default: null },
+  quote: { type: Object, default: null },
+})
 const emit = defineEmits(['saved', 'closed'])
 const canEdit = computed(() => user.permissions.includes('*:*:*') || user.permissions.includes('base:material-price-type:edit'))
 const labels = { INQUIRY: '询价', FIXED: '固定价', LINKED: '联动价', RANGE: '区间价', SETTLE_FIXED: '结算固定价', SETTLE_LINKED: '结算联动价' }
 const feeUsage = 'OUTSOURCE_PROCESS_FEE'
-const feeLabels = { FIXED: 'SRM 固定价', ORDER: '订单价' }
+const feeLabels = { FIXED: 'SRM 固定价', ORDER: '订单价', INQUIRY_FIXED: '询价-固定价' }
+const quoteOnly = computed(() => !!props.processingFee && !canEdit.value)
+const fixedInquiry = computed(() => props.processingFee?.processingFeeReview?.options?.find(
+  option => option.type === 'INQUIRY_FIXED' && option.inquiryRuleId))
+const canChooseInquiry = computed(() => !!props.quote?.bomBuildBatchId && !!fixedInquiry.value
+  && user.permissions.includes('ingest:quote:cost-run:execute'))
 const search = ref(''), rows = ref([]), loading = ref(false), error = ref(''), opened = ref(false), saving = ref(false), editError = ref('')
 const form = ref({}), matches = ref([]), selectedMaster = ref(null), lookingUp = ref(false)
 let readGeneration = 0, editGeneration = 0, active = true
@@ -111,17 +120,31 @@ async function lookup() {
   finally { if (active && generation === editGeneration) lookingUp.value = false }
 }
 async function save() {
-  if (saving.value || loading.value || !canEdit.value || props.processingFee && error.value) return
+  if (saving.value || loading.value || props.processingFee && error.value) return
+  if (!canEdit.value && !(quoteOnly.value && canChooseInquiry.value && form.value.priceType === 'INQUIRY_FIXED')) return
+  if (props.processingFee && form.value.priceType === 'INQUIRY_FIXED' && !fixedInquiry.value) {
+    editError.value = '当前没有可用的固定询价，请刷新后重试'
+    return
+  }
   if (!form.value.materialCode?.trim()) { editError.value = '请输入料号'; return }
   if (!form.value.priceOrgCode) { editError.value = '请选择取价组织'; return }
   if (!form.value.priceType) { editError.value = '请选择委外加工费来源'; return }
   const generation = editGeneration
   saving.value = true; editError.value = ''
   try {
-    await saveSpecialPriceRule(form.value.id, { ...form.value })
+    if (quoteOnly.value) {
+      const { oaNo, itemId, periodMonth, bomBuildBatchId } = props.quote
+      const { materialCode, priceOrgCode, processingFeeReview } = props.processingFee
+      await chooseFixedInquiryFee(oaNo, itemId, {
+        materialCode, priceOrgCode, periodMonth, bomBuildBatchId,
+        expectedVersion: processingFeeReview.policyVersion, inquiryRuleId: fixedInquiry.value.inquiryRuleId,
+      })
+    } else {
+      await saveSpecialPriceRule(form.value.id, { ...form.value })
+    }
     if (active && generation === editGeneration) {
       opened.value = false
-      ElMessage.success('配置已保存，相关产品下次核算重新检查取价')
+      ElMessage.success(props.processingFee ? '加工费来源已保存，请点击「核算本产品」' : '配置已保存，相关产品下次核算重新检查取价')
       if (props.processingFee) emit('saved')
       else await load()
     }
@@ -129,11 +152,15 @@ async function save() {
   catch (failure) { if (active && generation === editGeneration) editError.value = message(failure) }
   finally { saving.value = false }
 }
-watch(() => user.businessUnitType, () => { ++editGeneration; opened.value = false; rows.value = []; load() })
+watch(() => user.businessUnitType, () => { ++editGeneration; opened.value = false; rows.value = []; if (!props.processingFee) load() })
 onMounted(async () => {
   const fee = props.processingFee
   if (!fee) return load()
   edit()
+  if (quoteOnly.value) {
+    form.value.priceType = fee.processingFeeReview?.confirmedType || ''
+    return
+  }
   const generation = editGeneration
   await load()
   if (!active || generation !== editGeneration || !opened.value) return

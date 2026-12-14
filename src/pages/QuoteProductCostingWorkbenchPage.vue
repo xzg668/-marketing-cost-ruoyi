@@ -640,9 +640,9 @@
                       {{ processingFeeSourceLabel(option.type) }} {{ option.unitPrice }} 元/{{ option.unit }}（{{ option.taxBasis === 'INCLUDED' ? '含税' : '未税' }}）
                     </div>
                     <div v-if="row.processingFeeReview?.confirmedType">已确认：{{ processingFeeSourceLabel(row.processingFeeReview.confirmedType) }}，跨月沿用</div>
-                    <el-tag v-if="row.processingFeeReview?.requiresConfirmation" type="warning" effect="plain">待财务确认，暂不能核算</el-tag>
+                    <el-tag v-if="row.processingFeeReview?.requiresConfirmation" type="warning" effect="plain">{{ hasInquiryFee(row) ? '待确认加工费来源' : '待财务确认，暂不能核算' }}</el-tag>
                     <div v-if="!row.processingFeeReview?.confirmedType && row.nestedOutsourceProcessingFee && hasProcessingFeePriceDifference(row)">多层委外，请核对候选价格是否仅含本工序加工费</div>
-                    <el-button v-if="canConfirmProcessingFee && row.materialCode && row.priceOrgCode && row.processingFeeReview" type="primary" link
+                    <el-button v-if="canConfirmProcessingFee(row)" type="primary" link
                       @click="processingFeeEdit = row">{{ row.processingFeeReview.confirmedType ? '修改加工费来源' : '确认加工费来源' }}</el-button>
                   </div>
                 </template>
@@ -1351,7 +1351,8 @@
 
     <BomNodeDetailDrawer v-model="bomNodeDrawerVisible" :node="selectedBomNode" />
     <MaterialSpecialPricePanel v-if="processingFeeEdit" :processing-fee="processingFeeEdit"
-      @saved="loadPriceType()" @closed="processingFeeEdit = null" />
+      :quote="{ oaNo, itemId, periodMonth: workbench.periodMonth, bomBuildBatchId: priceType.bomBuildBatchId }"
+      @saved="onProcessingFeeSaved" @closed="processingFeeEdit = null" />
   </section>
 </template>
 
@@ -1542,8 +1543,17 @@ const alternativeSummary = ref(emptyAlternativeSummary())
 const priceTypeLoading = ref(false)
 const priceType = ref(emptyPriceTypeResponse())
 const processingFeeEdit = ref(null)
-const canConfirmProcessingFee = computed(() => userStore.permissions.includes('*:*:*')
-  || userStore.permissions.includes('base:material-price-type:edit'))
+function hasInquiryFee(row) {
+  return row.processingFeeReview?.options?.some(option => option.type === 'INQUIRY_FIXED' && option.inquiryRuleId)
+}
+function canConfirmProcessingFee(row) {
+  if (!quotationWritesAllowed.value || !row.materialCode || !row.priceOrgCode || !row.processingFeeReview) return false
+  return userStore.permissions.includes('*:*:*') || userStore.permissions.includes('base:material-price-type:edit')
+    || (hasCostRunPermission.value && header.value?.oaWorkflow?.canCost !== false && hasInquiryFee(row))
+}
+async function onProcessingFeeSaved() {
+  await Promise.all([loadPriceType(), loadPricePrepare(false)])
+}
 const priceTypeFilter = ref('ALL')
 const priceTypeKeyword = ref('')
 const pricePrepareLoading = ref(false)
@@ -2718,9 +2728,9 @@ async function loadPriceType(showError = true) {
     // 待重算时仍可处理同批 BOM 中待确认的加工费。
     const rows = response.bomBuildBatchId === buildBatchId
       ? flattenRows(response.rows || []).filter(row => row.outsourceProcessingFee
-        && (row.processingFeeReview?.confirmedType || row.processingFeeReview?.requiresConfirmation))
+        && (row.processingFeeReview?.confirmedType || row.processingFeeReview?.requiresConfirmation || hasInquiryFee(row)))
       : []
-    priceType.value = { summary: {}, rows: rows.map(row => ({ ...row, children: [] })) }
+    priceType.value = { bomBuildBatchId: buildBatchId, summary: {}, rows: rows.map(row => ({ ...row, children: [] })) }
   } catch (error) {
     priceType.value = emptyPriceTypeResponse()
     if (showError) ElMessage.error(error?.message || '获取取价来源结果失败')
@@ -3337,7 +3347,9 @@ function priceSourceSupplementText(tab) {
     return tab.blockedReason || '请先生成报价物料，再检查取价来源'
   }
   if (pricePrepare.value.supplierPriceReviews?.some(row => row.scope?.priceType === 'SRM_PURCHASE')) {
-    return '请财务补齐供货比率后重新核算'
+    return pricePrepare.value.supplierPriceReviewMaterials?.some(row => row.quickRatios)
+      ? '可直接选择供应商，也可导入供货比率。价格补齐后自动继续核算'
+      : '请财务补齐供货比率后重新核算'
   }
   if (pricePrepare.value.supplierPriceReviews?.some(row => row.status !== 'FALLBACK_HIGH')) {
     return '请确认是否有供货比率新增审核，价格补齐后自动继续核算'
@@ -4042,13 +4054,13 @@ function priceTypeObjectLabel(objectType) {
 }
 
 function processingFeeSourceLabel(type) {
-  return type === 'FIXED' ? 'SRM 固定价' : type === 'ORDER' ? '订单价' : type
+  return ({ FIXED: 'SRM 固定价', ORDER: '订单价', INQUIRY_FIXED: '询价-固定价' })[type] || type
 }
 
 function hasProcessingFeePriceDifference(row) {
   const options = row.processingFeeReview?.options || []
-  return options.length === 2 && options[0].taxBasis === options[1].taxBasis
-    && Number(options[0].unitPrice) !== Number(options[1].unitPrice)
+  return options.some((option, index) => options.slice(index + 1).some(other =>
+    option.taxBasis === other.taxBasis && Number(option.unitPrice) !== Number(other.unitPrice)))
 }
 
 function priceTypeSourceLabel(row) {

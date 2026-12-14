@@ -17,8 +17,14 @@
       <template v-else>
         <TechnicalMaterialUpload v-if="canEdit && mode === 'UPLOAD'" type="PACKAGE" :disabled="busy"
           :has-entries="Boolean(form.items.length)" :import-file="importFile">
-          <template #instructions>在首条明细填写母件底数，每产品子件用量＝子件原始用量 ÷ 母件底数。</template>
+          <template #instructions>在首条明细填写母件底数，用量最多保留 8 位小数。未填料号时按型号／图号查价，保存后在「价格」中补齐缺价。</template>
         </TechnicalMaterialUpload>
+        <details v-if="mode === 'UPLOAD' && form.adjustments?.length" class="quantity-adjustments">
+          <summary>{{ form.adjustments.length }} 处数值已四舍五入至 8 位小数，点击核对</summary>
+          <div v-for="entry in form.adjustments" :key="entry.line + entry.column">
+            第 {{ entry.line }} 行「{{ entry.column }}」{{ entry.value }} → {{ entry.rounded }}
+          </div>
+        </details>
         <template v-if="mode === 'REFERENCE' && (canEdit || previewData)">
           <div class="search-bar">
             <el-input v-model="keyword" :disabled="!canEdit || busy" placeholder="成品料号 / 型号 / 规格 / 包装组件码" clearable @keyup.enter="searchReferences" />
@@ -142,7 +148,7 @@ watch(busy, value => emit('busy', value))
 watch(inputKey, value => emit('dirty', value !== savedInput.value))
 
 const priceRows = ref(new Map()), priceIssues = ref([]), checkingPrices = ref(false)
-const hasSource = row => row.fromMaterialMaster || row.sourceNodeId != null
+const hasSource = row => row.fromMaterialMaster || row.uploadedCode || row.sourceNodeId != null
 const packageCode = row => String((hasSource(row) ? row.componentMaterialNo : row.componentModel) || '').trim()
 const codesKey = computed(() => JSON.stringify([...new Set((form.value.items ?? []).map(packageCode).filter(Boolean))].sort()))
 watch([canEdit, () => props.productId, codesKey, () => props.priceInspection !== undefined], ([editable, productId, key, inspected], _, onCleanup) => {
@@ -323,5 +329,7 @@ defineExpose({ getPreviewInputs: () => ({ packaging: packagePayload(mode.value, 
 </script>
 
 <style scoped>
+.quantity-adjustments { margin: 8px 0; color: #975600; font-size: 13px; line-height: 1.7; max-height: 150px; overflow: auto; }
+.quantity-adjustments summary { cursor: pointer; }
 .package-form{min-height:160px;color:#303b4b}.package-modes{margin-bottom:18px}.search-bar{display:flex;gap:12px;margin-bottom:14px;max-width:780px}.source-select,.parent-quantity{display:flex;align-items:center;gap:12px;margin:18px 0}.source-select .el-select{width:480px}.source-note{display:flex;flex-wrap:wrap;gap:12px 24px;padding:15px;background:#f3f6fa;margin-top:14px;border-radius:6px}.source-note b{width:100%}.parent-quantity input{width:170px}.hint{font-size:13px;color:#637085;line-height:1.7}.row-actions{display:flex;gap:10px;margin:15px 0}.table-scroll{overflow-x:auto;margin:16px 0}.package-items{width:100%;min-width:1050px;border-collapse:collapse;font-size:14px}.package-items th,.package-items td{text-align:left;border:1px solid #e1e6ee;padding:12px;vertical-align:middle}.package-items th{background:#f4f6f9;color:#586579}.package-items td:first-child{max-width:180px;overflow-wrap:anywhere}.package-items input{width:100%;min-width:75px;box-sizing:border-box}.package-items input[type=number]{width:115px}.package-form input{border:1px solid #cbd3df;border-radius:4px;padding:9px;font:inherit;color:inherit;box-sizing:border-box}.package-form input:disabled{background:#f5f7fa;color:#576173}.package-form em{color:#e05252;font-style:normal}.empty{text-align:center!important;color:#8792a5;padding:30px!important}
 </style>

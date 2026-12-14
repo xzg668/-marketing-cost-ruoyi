@@ -15,7 +15,7 @@
 
     <el-alert class="ratio-policy" title="Excel按料号整组更新，未导入的料号沿用原值；单条编辑保留同料号的其他供应商。0%表示退出供货，空白表示未填写，无需每月重传或填写生效日期。" type="info" :closable="false" show-icon />
     <section class="query-panel">
-      <el-form :model="filters" class="query-form" :inline="true" label-width="78px">
+      <el-form :model="filters" class="query-form" :inline="true" label-width="88px">
         <el-form-item label="物料代码">
           <el-input v-model="filters.materialCode" clearable placeholder="203240251" />
         </el-form-item>
@@ -31,7 +31,7 @@
         <el-form-item label="供应商代码"><el-input v-model="filters.supplierCode" clearable placeholder="供应商代码" /></el-form-item>
         <el-form-item label="导入批次"><el-input v-model="filters.sourceBatchNo" clearable placeholder="批次号" /></el-form-item>
         <el-form-item label="来源">
-          <el-select v-model="filters.sourceType" clearable placeholder="全部" style="width: 120px">
+          <el-select v-model="filters.sourceType" clearable placeholder="全部" style="width: 160px">
             <el-option
               v-for="option in SOURCE_TYPE_OPTIONS"
               :key="option.value"
@@ -58,26 +58,30 @@
     <section class="table-panel">
       <el-table :data="tableRows" stripe border v-loading="loading" class="ratio-table">
         <el-table-column prop="materialCode" label="物料代码" width="140" fixed />
-        <el-table-column prop="materialName" label="物料名称" min-width="150" show-overflow-tooltip />
-        <el-table-column prop="specModel" label="型号" min-width="180" show-overflow-tooltip />
-        <el-table-column prop="unit" label="单位" width="70" />
-        <el-table-column prop="materialShape" label="形态属性" width="100" />
-        <el-table-column prop="supplierName" label="供应商" min-width="190" show-overflow-tooltip />
-        <el-table-column prop="supplierCode" label="供应商代码" width="120" show-overflow-tooltip />
+        <el-table-column prop="materialName" label="物料名称" min-width="125" show-overflow-tooltip />
+        <el-table-column prop="specModel" label="型号" min-width="142" show-overflow-tooltip />
+        <el-table-column prop="supplierName" label="供应商" min-width="242" show-overflow-tooltip />
         <el-table-column label="供货比例" width="110" align="right">
           <template #default="{ row }">
             <span class="ratio-value">{{ formatPercent(row.supplyRatio) }}</span>
             <el-tag v-if="row.supplyRatio !== null && Number(row.supplyRatio) === 0" size="small" type="info">退出供货</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="selectionRule" label="取价规则" min-width="210" show-overflow-tooltip />
-      <el-table-column label="来源" width="95">
+        <el-table-column label="来源" width="120">
           <template #default="{ row }">
-            <el-tag size="small" :type="sourceTagType(row.sourceType)">
-              {{ row.sourceType || '-' }}
+            <el-button v-if="row.sourceType === 'QUOTE_SELECT' && row.sourceBatchNo" link type="primary"
+              title="查看本次选择的报价单、主供和操作人" @click="openChanges(null, row.sourceBatchNo)">
+              {{ sourceLabel(row.sourceType) }}
+            </el-button>
+            <el-tag v-else size="small" :type="sourceTagType(row.sourceType)">
+              {{ sourceLabel(row.sourceType) }}
             </el-tag>
           </template>
         </el-table-column>
+        <el-table-column prop="supplierCode" label="供应商代码" width="120" show-overflow-tooltip />
+        <el-table-column prop="unit" label="单位" width="70" />
+        <el-table-column prop="materialShape" label="形态属性" width="100" />
+        <el-table-column prop="selectionRule" label="取价规则" min-width="210" show-overflow-tooltip />
         <el-table-column prop="sourceBatchNo" label="批次" min-width="170" show-overflow-tooltip>
           <template #default="{ row }">{{ row.sourceBatchNo || '—' }}</template>
         </el-table-column>
@@ -131,11 +135,11 @@
         <el-table-column label="改前比例" width="110"><template #default="{ row }">{{ row.before ? formatPercent(row.before.supplyRatio) : '无原记录' }}</template></el-table-column>
         <el-table-column label="改后比例" width="110"><template #default="{ row }">{{ row.after?.isActive === 0 ? '已移出当前集合' : formatPercent(row.after?.supplyRatio) }}</template></el-table-column>
         <el-table-column label="版本关联" width="140"><template #default="{ row }">{{ row.previousVersionId ?? '新增' }} → {{ row.after?.isActive === 0 ? '历史' : row.versionId }}</template></el-table-column>
-        <el-table-column prop="changeReason" label="变更原因" min-width="180" />
+        <el-table-column prop="changeReason" label="变更原因" min-width="258" />
         <el-table-column prop="changedByName" label="操作人" width="130" />
         <el-table-column prop="changedAt" label="变更时间" width="180" />
         <el-table-column prop="importFileName" label="导入文件" min-width="200" />
-        <el-table-column prop="batchNo" label="导入批次" min-width="210" />
+        <el-table-column prop="batchNo" label="批次" min-width="210" />
         <template #empty><el-empty description="没有匹配的变更记录；历史版本可在主表切换查看" /></template>
       </el-table>
       <BasePagination v-model:current-page="changePage" v-model:page-size="changePageSize" :total="changeTotal" />
@@ -162,6 +166,7 @@ import { formatPercent, normalizeSupplierRatioChange, supplierRatioChangeFields 
 import { fetchSupplierSupplyRatios, fetchSupplierSupplyRatioChanges, normalizeSupplierSupplyRatioPage } from '../api/supplierSupplyRatios'
 
 const SOURCE_TYPE_OPTIONS = [
+  { value: 'QUOTE_SELECT', label: '业务自行选择', tag: 'primary' },
   { value: 'EXCEL', label: 'EXCEL', tag: 'primary' },
   { value: 'SRM', label: 'SRM', tag: 'success' },
   { value: 'MANUAL', label: 'MANUAL', tag: 'warning' },
@@ -175,6 +180,7 @@ const importBatchesVisible = ref(false)
 const groupVoidFilters = ref(null)
 const changeFilters = reactive({ materialCode: '', supplierCode: '', batchNo: '' })
 const changeRows = ref([]), changeTotal = ref(0), changePage = ref(1), changePageSize = ref(20)
+const sourceLabel = (value) => SOURCE_TYPE_OPTIONS.find((option) => option.value === value)?.label || value || '—'
 const sourceTagType = (value) => SOURCE_TYPE_OPTIONS.find((option) => option.value === value)?.tag || ''
 async function fetchRows() {
   loading.value = true

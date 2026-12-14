@@ -58,3 +58,53 @@ test('从取价来源进入时带入料号和组织并指定委外加工费用�
   assert.equal(saved[0].priceUsage, 'OUTSOURCE_PROCESS_FEE')
   assert.equal(saved[0].refreshMode, 'LATEST_VALID')
 })
+
+test('报价员仅确认当前委外行的询价固定价，不能读写通用价格配置', async () => {
+  const sent = []
+  let mounted
+  const p = panel({
+    props: {
+      processingFee: { materialCode: '1009000300043', priceOrgCode: '210', materialName: '弹簧-委外加工费',
+        processingFeeReview: { confirmedType: 'ORDER', policyVersion: 4, options: [
+          { type: 'INQUIRY_FIXED', unitPrice: '2.23', unit: '只', inquiryRuleId: 125 },
+        ] } },
+      quote: { oaNo: '003', itemId: 1108, periodMonth: '2026-12', bomBuildBatchId: 'build-1' },
+    },
+    onMounted: fn => { mounted = fn },
+    fetchSpecialPriceRules: async () => assert.fail('不能读取财务维护列表'),
+    saveSpecialPriceRule: async () => assert.fail('不能使用通用编辑接口'),
+    chooseFixedInquiryFee: async (...args) => sent.push(args),
+  })
+  p.user.permissions = ['ingest:quote:cost-run:execute']
+  await mounted()
+  assert.equal(p.form.value.priceType, 'ORDER')
+  await p.save()
+  assert.equal(sent.length, 0)
+  p.form.value.priceType = 'INQUIRY_FIXED'
+  await p.save()
+  assert.deepEqual(sent, [['003', 1108, { materialCode: '1009000300043', priceOrgCode: '210',
+    periodMonth: '2026-12', bomBuildBatchId: 'build-1', expectedVersion: 4, inquiryRuleId: 125 }]])
+})
+
+test('无固定询价候选或无核算权限时不能通过工作台提交加工费', async () => {
+  let mounted
+  const props = {
+    quote: { oaNo: '003', itemId: 1108, periodMonth: '2026-12', bomBuildBatchId: 'current' },
+    processingFee: { materialCode: '1009000300043', priceOrgCode: '210', processingFeeReview: {
+      policyVersion: 3, options: [{ type: 'ORDER' }],
+    } },
+  }
+  const p = panel({
+    props, onMounted: fn => { mounted = fn },
+    chooseFixedInquiryFee: () => assert.fail('不可提交'),
+    saveSpecialPriceRule: () => assert.fail('不可改财务配置'),
+  })
+  p.user.permissions = ['ingest:quote:cost-run:execute']
+  await mounted()
+  p.form.value.priceType = 'INQUIRY_FIXED'
+  await p.save()
+  props.processingFee.processingFeeReview.options.push({ type: 'INQUIRY_FIXED', inquiryRuleId: 42 })
+  p.user.permissions = ['ingest:quote:list']
+  await p.save()
+  assert.equal(p.opened.value, true)
+})

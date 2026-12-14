@@ -21,6 +21,11 @@ describe('供货比率按料号替换、沿用和追溯', () => {
     assert.doesNotMatch(page, /removeRow|el-date-picker/)
     assert.match(page, /base:supplier-supply-ratio:import/)
   })
+  it('业务快选单独标注来源，可按本次选择查看整组记录', () => {
+    assert.match(page, /value: 'QUOTE_SELECT', label: '业务自行选择'/)
+    assert.match(page, /openChanges\(null, row.sourceBatchNo\)/)
+    assert.match(page, /prop="changeReason"/)
+  })
   it('支持当前、历史和按批次追溯，明确无日期要求', () => {
     for (const text of ['当前版本', '历史版本', 'sourceBatchNo', 'supplierCode', 'before', 'after', 'previousVersionId', 'importFileName', 'changedByName']) assert.ok(page.includes(text))
     assert.match(dialog, /按料号整组更新/)

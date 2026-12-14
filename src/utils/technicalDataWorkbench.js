@@ -69,7 +69,10 @@ export function modulePresentation(product, moduleType, taskStatus) {
   if (states[module.moduleStatus]) return states[module.moduleStatus]
   const current = currentTechnicalPresentation(currentTechnicalModule(product, moduleType))
   if (current) return current
-  if (['PRICE_SHARED_SAVED', 'TECHNICAL_BOM_PRICE_SHARED', 'SHARED_MODULE_SAVED', 'SHARED_MODULE_SUBMITTED'].includes(module.requirementReasonCode)) return { label: '已有资料', type: 'success' }
+  if (['TECHNICAL_BOM_PRICE_SHARED', 'SHARED_MODULE_SUBMITTED'].includes(module.requirementReasonCode)) return { label: '已有资料', type: 'success' }
+  if (['PRICE_SHARED_SAVED', 'SHARED_MODULE_SAVED', 'SHARED_MODULE_IN_PROGRESS'].includes(module.requirementReasonCode)) {
+    return { label: '待核实补录', type: 'warning' }
+  }
   if (module.sourceAvailability === 'ERROR') return { label: '检查失败', type: 'danger' }
   if (module.sourceAvailability === 'UNCONFIRMED') return { label: '待检查', type: 'warning' }
   if (isCompleteBomCovered(module)) return { label: '已有（来自BOM）', type: 'success' }
@@ -88,6 +91,10 @@ export function unassignedModulePresentation(product, code) {
   if (currentTechnicalModule(product, code) || !module || ['ERROR', 'UNCONFIRMED'].includes(module.sourceAvailability)) return state
   if (isCompleteBomCovered(module)) return state
   if (module.required && module.sourceAvailability === 'MISSING') {
+    if (!module.assigneeUserId && module.requirementReasonCode !== 'JJB_PRODUCT_FEES_REQUESTED'
+        && new Set(product.modules.map(row => row.assigneeUserId).filter(Boolean)).size === 1) {
+      return { label: '原办理人补录', type: 'warning' }
+    }
     return { label: module.assigneeUserId ? '其他人员负责' : '待分派补录', type: 'warning' }
   }
   return state
@@ -109,14 +116,15 @@ export function technicalModuleSummary(product, code) {
     PACKAGE_SOURCE_AVAILABLE: '沿用已有包装',
     NET_LOSS_SOURCE_AVAILABLE: '沿用已有净损失率',
     PRICE_SOURCE_AVAILABLE: '已有可用价格',
-    PRICE_SHARED_SAVED: '已有资料，无需重复补录',
     SHARED_MODULE_SUBMITTED: '已有共享资料',
-    SHARED_MODULE_SAVED: '已有共享资料',
   })[module.requirementReasonCode] || '本次无需补录'
+  if (code === 'PACKAGE' && product?.supplementContent?.packaging?.entryMode === 'DIRECT_AMOUNT') {
+    return '包装费 · 直接填写单件总额'
+  }
   const count = module.itemCount > 0 ? ` ${module.itemCount} 项` : ''
   const plateSummary = plateMaterialSummary(product?.profile?.plateMaterial)
   return ({ PROFILE: ['产品属性与单件费用', plateSummary].filter(Boolean).join(' · '), DRAWING_BOM: 'BOM资料待处理，查看当前来源',
-    MANUFACTURING: `制造件${count} · 原材料、净长、毛重`, PACKAGE: `包装子件${count} · 母件底数、子件用量`,
+    MANUFACTURING: `制造件${count} · 原材料、净长、毛重`, PACKAGE: `包装子件${count} · 按用量和单价汇总`,
     AUXILIARY: `辅料明细${count} · 参考 / 上传`, SOLDER: `焊料${count} · 单件用量`,
     SALARY: '直接人工 / 辅助人员工资', NET_LOSS: '参考产品 / 填写费率', PRICE: `价格${count} · 公式 / 固定价` })[code] || moduleName(code)
 }
@@ -176,8 +184,14 @@ export function workbenchRowKey(row) {
 
 export function canDispatchWorkbenchRow(row) {
   if (!row) return false
-  const shared = new Set((row.sourceCheck?.sharedModules || []).map(module => module.moduleType))
+  const shared = new Set((row.sourceCheck?.sharedModules || [])
+    .filter(module => ['SUBMITTED', 'APPROVED', 'ERROR', 'SOURCE_CHANGED'].includes(module.status))
+    .map(module => module.moduleType))
   if (row.taskStatus === 'UNASSIGNED') return row.product.modules.some(module => module.required && !shared.has(module.moduleType))
+  // 原产品由一位技术员办理，退回后在原表单补齐，不再发起第二次分派。
+  const owners = new Set(row.product.modules.map(module => module.assigneeUserId).filter(Boolean))
+  if (owners.size === 1 && row.product.modules.some(module =>
+    isAdditionalDispatchModule(module) && module.requirementReasonCode !== 'JJB_PRODUCT_FEES_REQUESTED')) return false
   return ['PENDING', 'SUBMITTED', 'APPROVED'].includes(row.taskStatus)
     && row.product.modules.some(isAdditionalDispatchModule)
 }
@@ -203,10 +217,11 @@ export function workbenchDispatchRow(row) {
     costingWorkspace: { periodMonth: row.accountingMonth } }
 }
 
-// 制造件已填好的旧任务或失败检查，在打开时检查一次；成功结果不随普通刷新重算。
+// 制造件或包装已填好的旧任务或失败检查，在打开时检查一次；成功结果不随普通刷新重算。
 export function needsBomPriceCheck(product, editableModules = []) {
   const price = findModule(product, 'PRICE')
-  const ready = editableModules.includes('MANUFACTURING') && findModule(product, 'MANUFACTURING')?.moduleStatus === 'READY'
+  const ready = editableModules.includes('PACKAGE') && findModule(product, 'PACKAGE')?.moduleStatus === 'READY'
+    || editableModules.includes('MANUFACTURING') && findModule(product, 'MANUFACTURING')?.moduleStatus === 'READY'
     || editableModules.includes('DRAWING_BOM') && product?.supplementContent?.technicalBom && findModule(product, 'DRAWING_BOM')?.moduleStatus === 'READY'
   return Boolean(ready)
     && ['PRICE_BOM_NOT_READY', 'MANUFACTURING_PRICE_MISSING', 'TECHNICAL_BOM_PRICE_FAILED'].includes(price?.requirementReasonCode)

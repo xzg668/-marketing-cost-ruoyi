@@ -120,7 +120,7 @@ const product = computed(() => task.value?.products[0])
 const moduleGuides = {
   PROFILE: '先选产品属性。页面要求填写板片材质时，再选材质。',
   BOM: '按当前页面补明细。看到“技术待补”时，点开待处理零件，按提示选形态或填用料。',
-  PACKAGE: '已有单件包装费用时，可直接填写。按子件计价时，请核对母件底数。',
+  PACKAGE: '已有每件包装总额，选“直接填写”，无需填包装子件价格。按子件计价时，系统按每件用量和单价汇总包装费。',
   NET_LOSS: '选参考成品带入费率，或选“直接填写”并输入百分比。',
   PRICE: '先选待补价物料，再按它的取价方式填写单价或联动公式。',
 }
@@ -237,14 +237,18 @@ async function load(autoCheck = true, reconcileGaps = false, fresh = false) {
     }
     if (reconcileGaps && !props.productFeeScope && !props.submissionId && detail.externalTaskStatus === 'PUBLISHED'
         && state.editableModules?.length && detail.products[0]?.modules.some(module =>
-          ['PROFILE', 'AUXILIARY', 'SOLDER'].includes(module.moduleType) && !module.required && !module.currentVersionId)) {
+          !module.currentVersionId && !module.assigneeUserId && (
+            !module.required && ['PROFILE', 'AUXILIARY', 'SOLDER'].includes(module.moduleType)
+            || module.requirementReasonCode?.startsWith('SHARED_MODULE_')
+            || ['PRICE_SHARED_SAVED', 'PRICE_WAIT_ORIGINAL_OWNER'].includes(module.requirementReasonCode)
+            || module.required && module.moduleStatus === 'PENDING' && module.sourceAvailability === 'MISSING'))) {
       // Older APIs can read the assigned task without supporting this optional follow-up.
       const added = await openTechnicalMaterialGaps(detail.id).catch(cause => {
         if (cause?.httpStatus === 404) return []
         throw cause
       })
       if (current !== generation) return false
-      // 更新分派后重新读取，避免复用列表在更新前发出的详情请求。
+      // 原待办补齐缺项后重新读取，避免复用列表在更新前发出的详情请求。
       if (added.length) return load(autoCheck, false, true)
     }
     if (autoCheck !== false && !props.productFeeScope && !props.submissionId && needsBomPriceCheck(detail.products[0], state.editableModules)) {
