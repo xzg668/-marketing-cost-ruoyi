@@ -10,9 +10,9 @@ export const fetchQuoteRequests = (params) =>
 export const fetchQuoteRequestDetail = (oaNo) =>
   request(`/api/v1/quote-requests/${encodePath(oaNo)}`)
 
-export const updateQuoteItemOem = (oaNo, itemId, oem, expectedOem) =>
+export const updateQuoteItemOem = (oaNo, itemId, oem, expectedOem, auxiliaryRequired, expectedAuxiliaryRequired) =>
   request(`/api/v1/quote-requests/${encodePath(oaNo)}/items/${encodePath(itemId)}/oem`, {
-    method: 'PUT', body: { oem, expectedOem },
+    method: 'PUT', body: { oem, expectedOem, auxiliaryRequired, expectedAuxiliaryRequired },
   })
 
 export const fetchQuoteCostingGapDetails = (oaNo, category) =>

@@ -48,7 +48,8 @@
         <div class="card-header">
           <div>
             <div class="card-title">{{ filters.propertyYear }} 年产品属性上浮规则</div>
-            <div class="filter-tip">板换产品保留原属性，系数统一为 1.0。其他产品中，非标品预计年用量达到 10 万只时按标准品核算，系数为 1。其余系数 = 1 + 年度上浮比例。</div>
+            <div class="filter-tip">板换统一按标准品核算，系数为 1.0。其他产品先看特殊型号配置，再查 U9 料品档案，查不到属性时用本表。特殊型号按指定属性核算。</div>
+            <div class="filter-tip">普通非标品的报价行或本表预计年用量达到 10 万只时按标准品核算，系数为 1。其余系数 = 1 + 年度上浮比例。</div>
           </div>
           <el-button type="primary" :loading="savingRules" @click="saveRules">保存规则</el-button>
         </div>
@@ -165,6 +166,7 @@
 </template>
 
 <script setup>
+import { businessYear } from '../utils/businessTime.js'
 import WorkbookActions from '../components/WorkbookActions.vue'
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -175,7 +177,7 @@ import {
   saveProductPropertyRules,
 } from '../api/productProperties'
 
-const currentYear = () => String(new Date().getFullYear())
+const currentYear = () => String(businessYear())
 const attributeNames = ['非标品', '标准品', '定制品', 'OEM']
 const defaultRates = { 非标品: 5, 标准品: 0, 定制品: 5, OEM: 0 }
 

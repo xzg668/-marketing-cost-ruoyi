@@ -3,7 +3,8 @@ import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
 import { parse, babelParse } from '@vue/compiler-sfc'
 import { computed, ref } from 'vue'
-import { currentCostingBlockLabel } from '../src/utils/quoteRequestWorkbench.js'
+import { currentCostingBlockLabel, oemRateGapMessage } from '../src/utils/quoteRequestWorkbench.js'
+import { technicalBomWait } from '../src/utils/quoteEffectiveBom.js'
 
 const page = parse(readFileSync(new URL('../src/pages/QuoteProductCostingWorkbenchPage.vue', import.meta.url), 'utf8')).descriptor
 const source = page.scriptSetup.content
@@ -15,6 +16,9 @@ function pageComputed(name, deps, fallback) {
 }
 function harness() {
   const deps = {
+    item: ref({}), pricePrepareGaps: ref([]), technicalBomWait, presentedEffectiveBom: ref({ nodes: [], blockIssues: [] }),
+    drawingWorkspace: ref(null), drawingLoading: ref(false), oaNo: ref('TEST-006'), itemId: ref('12'),
+    supplement: ref(null), technicalPricePreview: ref(false), costRunRepriceLocked: ref(false),
     acceptedDrawingReady: ref(false), acceptedDrawing: ref(false),
     historyViewMode: ref(false), priceSourceReady: ref(true), pricingBomReadyForNextStep: ref(true),
     autoPriceSourceCheckedKey: ref('OA|12|2026-11'), priceSourceAutoCheckKey: () => 'OA|12|2026-11',
@@ -31,7 +35,15 @@ function harness() {
     materialChecks: ref([]), workflowGuideText: ref('发起核算未完成'),
     drawingPreparation: ref({ applies: false, pendingImport: false, issues: [] }),
   }
+  deps.oemRateGap = pageComputed('oemRateGap', { ...deps, oemRateGapMessage }, '')
+  deps.currentDrawingWorkspace = pageComputed('currentDrawingWorkspace', deps)
+  deps.pendingTechnicalBom = pageComputed('pendingTechnicalBom', deps)
+  deps.checkingBomSources = pageComputed('checkingBomSources', deps, false)
+  deps.checkedCurrentPrices = pageComputed('checkedCurrentPrices', deps, false)
+  deps.approvedBomReady = pageComputed('approvedBomReady', deps, false)
   deps.previousPriceIssueResolved = pageComputed('previousPriceIssueResolved', deps, false)
+  deps.compressorPending = pageComputed('compressorPending', deps)
+  deps.compressorGap = pageComputed('compressorGap', deps)
   deps.currentCostingBlockText = pageComputed('currentCostingBlockText', deps)
   deps.costRunWorkbenchStatusText = pageComputed('costRunWorkbenchStatusText', deps)
   deps.costingPreviousIssueDetail = pageComputed('costingPreviousIssueDetail', deps, '')
@@ -40,6 +52,19 @@ function harness() {
   deps.costingNextAction = pageComputed('costingNextAction', deps, '')
   return deps
 }
+
+test('物料价格已齐全仍须补齐 OEM 费用率，保留具体原因和历史结果', () => {
+  const h = harness()
+  const message = '产品 Y08A 缺少OEM费率，三项费用率表未匹配到本单'
+  h.costingWorkspace.value = { workspaceStatus: 'WAIT_PRICE', lastErrorCode: 'OEM_RATE_MISSING', lastErrorMessage: message }
+  assert.equal(h.previousPriceIssueResolved.value, false)
+  assert.equal(h.costingStatusSummary.value, '缺少 OEM 费率，待重新核算')
+  assert.equal(h.costingIssueDetail.value, message)
+  h.costingWorkspace.value.lastErrorMessage = '请在OEM产品配置表或三项费用率表补齐'
+  assert.equal(h.costingIssueDetail.value, '请在三项费用率表补齐本单对应的 OEM 费用率后重新核算')
+  h.historyViewMode.value = true
+  assert.equal(h.currentCostingBlockText.value, '')
+})
 
 test('the workbench header shows one action for a drawing with both material and technical gaps', () => {
   const h = harness()
@@ -118,4 +143,154 @@ test('a new real gap immediately restores the current blockage without changing 
   assert.equal(h.costingStatusSummary.value, '缺少价格，待重新核算')
   assert.equal(h.costingIssueDetail.value, '原料价格待核对：NEW-RAW')
   assert.equal(h.currentSuccessVersion.value.id, 44)
+})
+
+test('本轮已提交但没有审批通知时，旧成本不遮住待审批提示', () => {
+  const h = harness()
+  h.materialState.value = { canCost: false }
+  h.supplement.value = { status: 'WAIT_APPROVAL' }
+  assert.equal(h.costingStatusSummary.value, '待领导审批')
+  h.supplement.value = { status: 'PENDING' }
+  assert.equal(h.costingStatusSummary.value, '暂不能核算')
+})
+
+function missingBomWorkbench() {
+  const h = harness()
+  h.currentSuccessVersion.value = null
+  h.costingWorkspace.value = { workspaceStatus: 'WAIT_BOM', lastErrorCode: 'BOM_MISSING' }
+  h.workbench.value.bomStatus = { bomStatus: 'NO_BOM' }
+  h.presentedEffectiveBom.value = { state: 'BLOCKED', nodes: [], blockIssues: [{ issueCode: 'BOM_MISSING' }] }
+  h.drawingWorkspace.value = { oaNo: 'TEST-006', itemId: 12, accountingMonth: '2026-11',
+    current: { taskState: 'FAILED', errorCode: 'PLM_NOT_FOUND', currentResultId: null } }
+  return h
+}
+
+test('未分派时 U9 缺 BOM 且图库明确无图，页头、原因和步骤提示技术补录', () => {
+  const h = missingBomWorkbench()
+  const steps = pageComputed('technicalBomSteps', h)
+  assert.equal(h.costingStatusSummary.value, '缺少 BOM，待技术补录')
+  assert.equal(h.pendingTechnicalBom.value.type, 'warning')
+  assert.equal(steps.value.COST_RUN.label, '待技术补录')
+  assert.notEqual(steps.value.QUOTE_BOM.type, 'danger')
+  assert.match(h.costingIssueDetail.value, /U9.*BOM.*电子图库.*上传 BOM.*参考成品 BOM/)
+  assert.equal(h.costingWorkspace.value.workspaceStatus, 'WAIT_BOM')
+  assert.deepEqual(h.presentedEffectiveBom.value.nodes, [])
+  h.drawingWorkspace.value.current = { taskState: 'WAIT_REVIEW' }
+  assert.equal(h.pendingTechnicalBom.value, null)
+  assert.equal(steps.value.COST_RUN, undefined)
+})
+
+test('刷新和等待读取图库期间不提示重算，直接打开第六步也采用已确认的无图结论', () => {
+  const h = missingBomWorkbench()
+  const steps = pageComputed('technicalBomSteps', h)
+  const original = h.presentedEffectiveBom.value
+  const drawing = h.drawingWorkspace.value
+  h.loading.value = true
+  h.presentedEffectiveBom.value = { state: '', nodes: [], blockIssues: [] }
+  assert.match(h.costingStatusSummary.value, /读取/)
+  assert.match(steps.value.COST_RUN.label, /读取/)
+  h.loading.value = false
+  h.inputTabsNeedRefresh.value = true
+  assert.equal(h.costingStatusSummary.value, '缺少 BOM，待技术补录')
+  assert.equal(steps.value.COST_RUN.label, '待技术补录')
+  h.inputTabsNeedRefresh.value = false
+  h.presentedEffectiveBom.value = original
+  h.drawingWorkspace.value = null
+  h.drawingLoading.value = true
+  assert.match(h.costingStatusSummary.value, /读取/)
+  h.drawingWorkspace.value = drawing
+  h.drawingLoading.value = false
+  assert.equal(h.costingStatusSummary.value, '缺少 BOM，待技术补录')
+})
+
+test('无图结论只适用于当前单、行、月份，不能覆盖其他问题或已有 BOM', () => {
+  for (const change of [
+    h => { h.drawingWorkspace.value = null },
+    h => { h.drawingWorkspace.value.oaNo = 'OTHER' },
+    h => { h.drawingWorkspace.value.itemId = 13 },
+    h => { h.drawingWorkspace.value.accountingMonth = '2026-10' },
+    h => { h.drawingWorkspace.value.current.errorCode = 'HTTP_ERROR' },
+    h => { h.drawingWorkspace.value.current.errorCode = 'TIMEOUT' },
+    h => { h.drawingWorkspace.value.current.currentResultId = 2 },
+    h => { h.drawingWorkspace.value.sourceVersionId = 3 },
+    h => { h.drawingWorkspace.value.current.taskState = 'REQUESTING' },
+    h => { h.drawingWorkspace.value.current.taskState = 'RECEIVED' },
+    h => { h.costingWorkspace.value.workspaceStatus = 'SYSTEM_FAILED' },
+    h => { h.costingWorkspace.value.lastErrorCode = 'U9_BOM_CHECK_FAILED' },
+    h => { h.workbench.value.bomStatus.bomStatus = 'SYNCED' },
+    h => { h.presentedEffectiveBom.value.state = 'ERROR' },
+    h => { h.presentedEffectiveBom.value.blockIssues.push({ issueCode: 'MALFORMED_BOM' }) },
+    h => { h.presentedEffectiveBom.value.nodes.push({ nodeKey: 'root' }) },
+    h => { h.historyViewMode.value = true },
+  ]) {
+    const h = missingBomWorkbench()
+    change(h)
+    assert.equal(h.pendingTechnicalBom.value, null, String(change))
+    assert.doesNotMatch(h.costingStatusSummary.value, /待技术补录/, String(change))
+  }
+})
+
+test('技术 BOM 的第六步与页头一致，审批、可核算、运行中及历史分别处理', () => {
+  const h = harness()
+  h.presentedEffectiveBom.value.blockIssues = [{ issueCode: 'TECHNICAL_BOM_WAIT_APPROVAL' }]
+  const steps = pageComputed('technicalBomSteps', h, {})
+  assert.equal(steps.value.COST_RUN?.label, '待领导审批')
+  assert.equal(steps.value.PRICE_PREPARE?.label, '待 BOM 生效')
+  h.presentedEffectiveBom.value.blockIssues = []
+  h.costingWorkspace.value = { workspaceStatus: 'BOM_READY', gapCount: 0 }
+  h.currentSuccessVersion.value = null
+  h.technicalPricePreview.value = true
+  assert.equal(steps.value.COST_RUN?.label, '可核算')
+  assert.equal(steps.value.PRICE_PREPARE?.label, '已试算')
+  assert.equal(steps.value.PRICE_SOURCE_SUPPLEMENT?.label, '已齐全')
+  for (const flag of ['hasRunningCostVersion', 'historyViewMode', 'costRunRepriceLocked']) {
+    h[flag].value = true
+    assert.equal(steps.value.COST_RUN, undefined)
+    h[flag].value = false
+  }
+})
+
+test('补录 BOM 已生效且本产品试算无缺口时，页头提示可以核算，保留真实拦截', () => {
+  const h = harness()
+  h.costingWorkspace.value = { workspaceStatus: 'BOM_READY', gapCount: 0 }
+  h.currentSuccessVersion.value = null
+  h.technicalPricePreview.value = true
+  assert.equal(h.costingStatusSummary.value, '补录资料已生效，可核算本产品')
+  assert.equal(h.currentCostingBlockText.value, '')
+  for (const [name, value] of Object.entries({
+    priceSourceReady: false, priceSourceCheckError: '查询失败', costRunRepriceLocked: true,
+    materialState: { canCost: false }, technicalPricePreview: false, autoPriceSourceCheckedKey: '过时',
+    currentSuccessVersion: { id: 22 }, costingWorkspace: { workspaceStatus: 'WAIT_TECH_DATA' },
+  })) {
+    const previous = h[name].value
+    h[name].value = value
+    assert.equal(h.approvedBomReady.value, false, name)
+    assert.doesNotMatch(h.costingStatusSummary.value, /补录资料已生效/, name)
+    h[name].value = previous
+  }
+})
+
+test('新增缺项已补齐时指引核算复查，保留原结果，禁用时仍按审批状态提示', () => {
+  const h = harness()
+  h.costingWorkspace.value = { workspaceStatus: 'READY', canRecheckSupplement: true,
+    lastErrorMessage: '新增缺项已有资料，点击核算时复查' }
+  assert.equal(h.costingStatusSummary.value, '新增缺项已有资料，点击核算时复查')
+  assert.equal(h.currentCostingBlockText.value, '')
+  h.materialState.value = { canCost: false }
+  h.supplement.value = { status: 'WAIT_APPROVAL' }
+  assert.equal(h.costingStatusSummary.value, '待领导审批')
+})
+
+test('OEM 压缩机不提示取图，实际缺价时提示补固定价', () => {
+  const h = harness()
+  h.item.value = { oemCompressor: true }
+  h.costingWorkspace.value = { workspaceStatus: 'STALE' }
+  assert.equal(h.costingStatusSummary.value, '按整机单价核算')
+  h.costingWorkspace.value = { workspaceStatus: 'WAIT_PRICE', lastErrorCode: 'PRICE_MISSING' }
+  h.priceSourceReady.value = false
+  h.materialState.value.hasSupplement = true
+  h.pricePrepareGaps.value = [{ gapType: 'MISSING_PRICE', reasonCode: 'MISSING' }]
+  assert.equal(h.costingStatusSummary.value, '缺少整机固定价，待补录')
+  h.pricePrepareGaps.value = [{ gapType: 'PRICE_SOURCE_ERROR', reasonCode: 'INVALID_INPUT' }]
+  assert.equal(h.compressorGap.value, false)
 })

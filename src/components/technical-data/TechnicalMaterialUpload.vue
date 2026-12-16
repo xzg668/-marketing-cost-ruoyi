@@ -1,6 +1,7 @@
 <template>
   <div class="material-upload">
     <TechnicalWorkbookActions :download-disabled="disabled" :upload-disabled="disabled" @download="download" @choose="fileInput.click()">
+      <slot />
       <template v-if="$slots.instructions" #instructions><slot name="instructions" /></template>
     </TechnicalWorkbookActions>
     <input ref="fileInput" type="file" accept=".xlsx" hidden @change="upload" />

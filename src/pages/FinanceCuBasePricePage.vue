@@ -128,6 +128,7 @@
 </template>
 
 <script setup>
+import { businessPricingMonth } from '../utils/businessTime.js'
 import WorkbookActions from '../components/WorkbookActions.vue'
 import { financePublicationMessage } from '../components/originalPriceDisplay'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
@@ -145,9 +146,8 @@ const canExport = computed(() => quotationReader.value || canImport.value)
 const canReadFactors = computed(() => quotationReader.value || allowed('price:finance-base:list'))
 const canEditCopper = computed(() => allowed('cost:finance-cu-base:edit'))
 const route = useRoute()
-const now = new Date()
 const initialOrg = ['210', '220'].includes(route.query.priceOrgCode) ? route.query.priceOrgCode : (route.query.businessUnitType === 'PLATE' ? '220' : '210')
-const initialMonth = /^\d{4}-(0[1-9]|1[0-2])$/.test(route.query.priceMonth || '') ? route.query.priceMonth : `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+const initialMonth = /^\d{4}-(0[1-9]|1[0-2])$/.test(route.query.priceMonth || '') ? route.query.priceMonth : businessPricingMonth()
 const scope = ref({ priceOrgCode: initialOrg, priceMonth: initialMonth, condition: initialOrg === '220' ? 'NON_TENDER' : 'GENERAL', schemeCode: '' })
 const snapshot = ref(null)
 const loadError = ref('')

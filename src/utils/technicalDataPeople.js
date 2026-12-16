@@ -3,6 +3,13 @@ export function technicalDataPersonLabel(person) {
   return person.employeeNo ? `${person.name}（${person.employeeNo}）` : person.name
 }
 
+// 远程搜索只返回当前关键词的人。保留已选记录，部门节点和不存在的人员不能进入分工。
+export function selectedTechnicalPeople(ids, previous, results) {
+  const people = new Map([...previous, ...results].map(person => [person.userId, person]))
+  const selection = [...new Set(ids || [])].map(id => people.get(id))
+  return selection.every(Boolean) ? selection : previous
+}
+
 const paths = value => String(value || '').split('；').map(path => path.split('/').map(part => part.trim()).filter(Boolean)).filter(path => path.length)
 
 function departmentLocation(person) {

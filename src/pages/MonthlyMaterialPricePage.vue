@@ -25,7 +25,13 @@
         <el-table-column label="计价口径" min-width="175"><template #default="{ row }">{{ row.unit }} / {{ row.currency }} / {{ inquiryTaxLabel(row.taxBasis) }}</template></el-table-column>
         <el-table-column label="采用来源" min-width="150"><template #default="{ row }">{{ monthlySource(row.source.type) }}</template></el-table-column>
         <el-table-column prop="createdAt" label="首次采用时间" min-width="185" />
-        <el-table-column v-if="canQuery" label="操作" fixed="right" width="115"><template #default="{ row }"><el-button link type="primary" @click="open(row.id)">详情 / 追溯</el-button></template></el-table-column>
+        <el-table-column v-if="canQuery || canVoid" label="操作" fixed="right" :width="canQuery && canVoid ? 190 : 115">
+          <template #default="{ row }">
+            <el-button v-if="canQuery" link type="primary" @click="open(row.id)">详情 / 追溯</el-button>
+            <el-button v-if="canVoid" link type="danger" :disabled="voidingId !== null"
+              :loading="voidingId === row.id" @click="voidPrice(row)">失效月价</el-button>
+          </template>
+        </el-table-column>
       </el-table>
       <el-pagination v-if="list.state.data?.total" v-model:current-page="filter.page" v-model:page-size="filter.size" :page-sizes="[10,20,50,100]" :total="list.state.data.total" layout="total, sizes, prev, pager, next" @current-change="navigate" @size-change="search" />
     </el-card>
@@ -33,6 +39,7 @@
       <el-alert title="以下为该月已采用的价格和保存依据。查看来源版本可对照当前来源；对照不会重新取价。" type="info" :closable="false" />
       <el-alert v-if="detail.state.error" :title="detail.state.error" type="error" :closable="false" />
       <div v-loading="detail.state.loading" v-if="selected" aria-label="月价详情">
+        <el-alert v-if="detail.state.data.disabled" title="该月价已失效，仍可查看原采用依据和核算引用" type="warning" :closable="false" />
         <h3>{{ selected.materialCode }} · {{ selected.month }} · {{ monthlyType(selected.pricingType) }}</h3>
         <el-descriptions :column="2" border>
           <el-descriptions-item label="已采用单价 / P">{{ selected.price }}</el-descriptions-item><el-descriptions-item label="家用费用率 H">{{ inquiryPercent(selected.householdRate) }}</el-descriptions-item>
@@ -65,11 +72,13 @@
   </div>
 </template>
 <script setup>
+import { businessPricingMonth } from '../utils/businessTime.js'
 import '../styles/priceSources.css'
 import { computed, reactive, ref, watch, onBeforeUnmount } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '../store/modules/user'
-import { fetchMonthlyMaterialPrices, fetchMonthlyMaterialPrice, fetchMonthlyMaterialReferences } from '../api/monthlyMaterialPrices'
+import { fetchMonthlyMaterialPrices, fetchMonthlyMaterialPrice, fetchMonthlyMaterialReferences, voidMonthlyMaterialPrice } from '../api/monthlyMaterialPrices'
 import { fetchHouseholdInquiry } from '../api/householdInquiries'
 import { inquiryPercent, inquiryTaxLabel, inquiryScope } from './householdInquiryUtils'
 import { createMonthlyRead, monthlyType, monthlySource, monthlyQuantity, monthlyAnnualUsage, monthlyCondition, monthlyFilter } from './monthlyMaterialPriceQuery'
@@ -78,13 +87,16 @@ const route = useRoute(), router = useRouter(), user = useUserStore()
 const allowed = point => user.permissions.includes('*:*:*') || user.permissions.includes(point)
 const canList = computed(() => allowed('price:monthly-material:list'))
 const canQuery = computed(() => canList.value && allowed('price:monthly-material:query'))
+const canVoid = computed(() => canList.value && allowed('price:monthly-material:void'))
 const canReferences = computed(() => canQuery.value && allowed('price:monthly-material:references') && allowed('ingest:quote:list'))
 const canSource = computed(() => canQuery.value && allowed('price:household-inquiry:query'))
 const scope = computed(() => user.userId && user.username && ['COMMERCIAL','HOUSEHOLD'].includes(user.businessUnitType) ? inquiryScope(user) : '')
 const create = (fetch, permission) => createMonthlyRead({ fetch, scope: () => scope.value, allowed: () => permission.value })
 const list = create(fetchMonthlyMaterialPrices, canList), detail = create(fetchMonthlyMaterialPrice, canQuery), references = create(fetchMonthlyMaterialReferences, canReferences), source = create(fetchHouseholdInquiry, canSource)
-const now = new Date(), defaultMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+const defaultMonth = businessPricingMonth()
 const filter = reactive(monthlyFilter(route.query, defaultMonth)), referencePage = ref(1), sourceOpen = ref(false)
+const voidingId = ref(null)
+let alive = true
 const selectedId = computed(() => /^[1-9]\d*$/.test(String(route.query.id || '')) ? String(route.query.id) : '')
 const selected = computed(() => detail.state.data?.price), origin = computed(() => detail.state.data?.firstUse?.origin || {})
 const fields = [{ key: 'specification', label: '精确规格', placeholder: '完整规格' }, { key: 'unit', label: '计价单位', placeholder: '如：件' }, { key: 'currency', label: '币种', placeholder: '如：CNY' }, { key: 'supplier', label: '指定供应商条件', placeholder: '供应商编码' }]
@@ -94,8 +106,45 @@ watch([selectedId, scope, canQuery, canReferences], () => {
   if (selectedId.value && canQuery.value) { detail.load(selectedId.value); loadReferences() }
 }, { immediate: true, flush: 'sync' })
 watch(() => source.state.data, data => { sourceOpen.value = !!data }, { flush: 'sync' })
-onBeforeUnmount(() => [list, detail, references, source].forEach(read => read.dispose()))
+onBeforeUnmount(() => {
+  alive = false
+  for (const read of [list, detail, references, source]) read.dispose()
+})
 function organizations(row) { return [...new Set(row.applicability.fragments.flatMap(f => f.organizations))].sort().join(' / ') }
+async function voidPrice(row) {
+  if (voidingId.value !== null || !canVoid.value || !scope.value) return
+  const owner = scope.value
+  const stillCurrent = () => alive && scope.value === owner && canVoid.value
+  const identity = row.materialCode || row.specification || `#${row.id}`
+  voidingId.value = row.id
+  try {
+    await ElMessageBox.confirm(
+      `将失效 ${row.month} 的 ${identity} 月价（#${row.id}，${organizations(row)}，${row.price} ${row.currency}/${row.unit}）。适用此月价的报价下次核算时重新取价，依赖此价的月价一并失效，已保存成本仍可查。`,
+      '失效月价',
+      { type: 'warning', confirmButtonText: '确认失效', cancelButtonText: '取消' },
+    )
+    if (!stillCurrent()) return
+    const count = await voidMonthlyMaterialPrice(row.id)
+    if (!stillCurrent()) return
+    ElMessage.success(count > 0 ? `已失效 ${count} 条月价` : '该月价已失效')
+    const requestedRoute = route.fullPath
+    await list.load(filter)
+    if (stillCurrent() && requestedRoute === route.fullPath && list.state.data) {
+      const lastPage = Math.max(1, Math.ceil(list.state.data.total / filter.size))
+      if (filter.page > lastPage) {
+        filter.page = lastPage
+        navigate()
+      }
+    }
+    if (stillCurrent() && selectedId.value === String(row.id) && canQuery.value) detail.load(row.id)
+  } catch (error) {
+    if (stillCurrent() && error !== 'cancel' && error !== 'close') {
+      ElMessage.error(error?.message || '月价失效失败，请刷新后重试')
+    }
+  } finally {
+    voidingId.value = null
+  }
+}
 function navigate() {
   const query = Object.fromEntries(Object.entries(filter).filter(([, value]) => value !== '' && value != null).map(([key, value]) => [key, String(value)]))
   const target = { path: route.path, query }

@@ -107,3 +107,24 @@ test('a finance revision with resolved supply decisions allows the assignee to v
     assert.equal(canConfirmDrawingRelations({ ...state, ...change }), false)
   }
 })
+
+test('同料号两处接管按所属部件和原图行区分，保存其中一处仍保留另一处', async () => {
+  const { drawingLocations, pendingDrawingNodes } = await import('../src/utils/technicalBomWorkbench.js')
+  const nodes = ['阀体部件', '阀座部件'].flatMap((name, i) => {
+    const line = i ? 12 : 5
+    return [
+      { sourceNodeId: line - 2, sourceSequence: 'G1:R' + (line - 2), name },
+      { sourceNodeId: line - 1, sourceSequence: 'G1:R' + (line - 1), parentSourceSequence: 'G1:R' + (line - 2), name: '接管部件' },
+      { sourceNodeId: line, sourceSequence: 'G1:R' + line, parentSourceSequence: 'G1:R' + (line - 1),
+        name: '接管', drawingNo: 'PIPE', state: 'MISSING_RAW' },
+    ]
+  })
+  const labels = drawingLocations(nodes)
+  assert.deepEqual(labels.get('5'), { path: '阀体部件 / 接管部件', position: '原图第 5 行' })
+  assert.deepEqual(labels.get('12'), { path: '阀座部件 / 接管部件', position: '原图第 12 行' })
+  const state = { source: { nodes, sourceVersionId: 1 }, saved: { evidence: { drawingSourceVersionId: 1 },
+    items: [{ parentSourceNodeId: '5', rawMaterialNo: 'RAW', grossWeightKg: 1, netWeightKg: 0.9, evidence: { scrapStatus: 'MATCHED' } }] } }
+  assert.deepEqual(pendingDrawingNodes(state).map(node => node.sourceNodeId), [12])
+  nodes[0].parentSourceSequence = 'G1:R4'
+  assert.equal(drawingLocations(nodes).get('5').path, '阀体部件 / 接管部件')
+})

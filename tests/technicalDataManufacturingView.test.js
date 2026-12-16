@@ -3,7 +3,8 @@ import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
 import { parse, babelParse } from '@vue/compiler-sfc'
 import { computed, reactive, ref as vueRef } from 'vue'
-import { manufacturingNodeRows } from '../src/utils/technicalBomWorkbench.js'
+import { isDrawingRawAlert } from '../src/utils/technicalDataWorkbench.js'
+import { drawingRawIssue, pendingDrawingNodes, manufacturingNodeRows } from '../src/utils/technicalBomWorkbench.js'
 import { findModule, isTechnicalModuleStatusOnly } from '../src/utils/technicalDataWorkbench.js'
 
 const source = parse(readFileSync(new URL('../src/views/technical-data/tasks/index.vue', import.meta.url), 'utf8')).descriptor.scriptSetup.content
@@ -59,19 +60,19 @@ const formDeclarations = babelParse(formSource, { sourceType: 'module' }).progra
 function formHarness(props, response, overrides = {}) {
   const calls = [], state = vueRef(null), draft = reactive({})
   const deps = { props, state, draft, computed, loading: vueRef(false), saving: vueRef(false), error: vueRef(''),
-    manufacturingNodeRows, rawResults: reactive({}), rawFieldKeys: reactive({}), rawFields: new Map(), candidates: reactive({}), reported: reactive({}), pendingReports: new Map(), codeChecks: new Map(), noticeErrors: reactive({}), supplyFields: new Map(),
+    isDrawingRawAlert, drawingRawIssue, manufacturingNodeRows, rawResults: reactive({}), rawFieldKeys: reactive({}), rawFields: new Map(), candidates: reactive({}), reported: reactive({}), pendingReports: new Map(), codeChecks: new Map(), noticeErrors: reactive({}), supplyFields: new Map(),
     rawDirty: vueRef(false), supplyDirty: vueRef(false), pendingMode: vueRef(null), visibleSupplies: vueRef([]), editKnown: vueRef(false), options: reactive({}), rawMaterialCodes: reactive({}), emit: () => {}, ElMessage: { success: () => {} },
     fetchQuoteTechnicalDataManufacturing: async (...args) => { calls.push(['quote', ...args]); return response },
     fetchTechnicalDataManufacturing: async (...args) => { calls.push(['product', ...args]); return response },
     fetchManufacturingMaterialOptions: async (...args) => { calls.push(['options', ...args]); return [] },
-    fetchMaterialScrapOptions: async (...args) => { calls.push(['candidates', ...args]); return [] },
+    fetchTechnicalBomScrapOptions: async (...args) => { calls.push(['candidates', ...args]); return [] },
     recordTechnicalScrapGap: async (...args) => { calls.push(['gap', ...args]); return { missing: args[1].action === 'NOTIFY', noticeId: args[1].action === 'NOTIFY' ? 91 : null } },
     saveTechnicalDataManufacturing: async (...args) => { calls.push(['save', ...args]); return { ...response, issues: [] } }, ...overrides }
   const body = formDeclarations.filter(node =>
-    node.type === 'FunctionDeclaration' && ['install', 'load', 'currentInput', 'save', 'displayValue', 'netWeightGrams', 'changed', 'rawMaterialChanged', 'clear', 'rawInput','readSupplyRaw','setRaw', 'rawResult', 'autoScrap','matchesNotice','canNotify','reflectCodeMapping','syncGap','reportMissing','confirmRaw','findScrapForSpec','switchBasis','withdrawGap','recheckScrap','lookupRaw','onlyScrap'].includes(node.id.name)
-    || node.type === 'VariableDeclaration' && ['canEdit', 'canFill', 'editableRows', 'visibleRows', 'visibleSaved'].includes(node.declarations[0].id.name)
+    node.type === 'FunctionDeclaration' && ['install', 'load', 'currentInput', 'save', 'displayValue', 'netWeightGrams', 'changed', 'rawMaterialChanged', 'clear', 'rawInput','readSupplyRaw','setRaw', 'rawResult', 'autoScrap','matchesNotice','canNotify','reflectCodeMapping','syncGap','reportMissing','confirmRaw','findScrapForSpec','switchBasis','withdrawGap','recheckScrap','lookupRaw','lookupEnteredMaterial','onlyScrap'].includes(node.id.name)
+    || node.type === 'VariableDeclaration' && ['canEdit', 'canFill', 'editableRows', 'visibleRows', 'visibleSaved', 'visibleIssues', 'routineIssues'].includes(node.declarations[0].id.name)
   ).map(node => formSource.slice(node.start, node.end)).join('\n')
-  const methods = new Function(...Object.keys(deps), `${body}; return { load, save, canEdit, canFill, editableRows, displayValue, netWeightGrams, rawMaterialChanged, clear, setRaw, rawResult, autoScrap, currentInput, visibleRows, readSupplyRaw, confirmRaw, switchBasis, recheckScrap, reportMissing, withdrawGap, canNotify, onlyScrap }`)(...Object.values(deps))
+  const methods = new Function(...Object.keys(deps), `${body}; return { load, save, canEdit, canFill, editableRows, displayValue, netWeightGrams, rawMaterialChanged, clear, setRaw, rawResult, autoScrap, currentInput, visibleRows, readSupplyRaw, confirmRaw, switchBasis, recheckScrap, reportMissing, withdrawGap, canNotify, onlyScrap, lookupEnteredMaterial, visibleSaved, visibleIssues }`)(...Object.values(deps))
   return { ...methods, calls, state, draft, options: deps.options, candidates: deps.candidates, reported: deps.reported, error: deps.error, pendingMode: deps.pendingMode, visibleSupplies: deps.visibleSupplies }
 }
 
@@ -286,8 +287,8 @@ test('试填、失焦、重新检查和尝试保存都不通知，技术明确�
   assert.match(h.autoScrap(film),/301990444/)
   assert.equal(h.calls.filter(call => call[0] === 'gap').length, 1)
 })
-test('材质路线保留完整规格，单项也需技术确认，保存发送选中的废料', async () => {
-  const h = formHarness(filmScope, filmData, { fetchMaterialScrapOptions: async () => [chips] })
+test('独立上传和参考 BOM 保留完整材料规格及废料选择', async () => {
+  const h = formHarness({ ...filmScope, bomPath: '1.1', initialState: filmData }, filmData, { fetchTechnicalBomScrapOptions: async () => [chips] })
   await h.load()
   h.draft[1473].processType='原材料加工'
   await h.switchBasis(film)
@@ -299,7 +300,7 @@ test('材质路线保留完整规格，单项也需技术确认，保存发送�
   assert.equal(item.materialBasis,'SPEC')
   assert.equal(item.scrapMaterialNo,chips.materialNo)
 })
-test('已有料号通知后，试填其他料号、切换材质或退出仍保留原通知，明确撤回使用原料号和通知版本', async () => {
+test('已有料号通知后，试填其他料号或退出仍保留原通知，明确撤回使用原料号和通知版本', async () => {
   const gap = { sourceNodeId: 1473, materialBasis: 'CODE', materialNo: steel.materialNo, missing: true, noticeId: 19 }
   const data = { ...filmData, scrapMappingGaps: [gap] }
   const h = formHarness(filmScope, data, { fetchManufacturingMaterialOptions: async () => [steel] })
@@ -308,11 +309,9 @@ test('已有料号通知后，试填其他料号、切换材质或退出仍保�
   const result = { status: 'manual', keyword: 'RAW-B', option: { ...steel, materialNo: 'RAW-B' } }
   h.rawResult(film, result)
   await h.confirmRaw(film, result)
-  await h.switchBasis(film)
   assert.equal(h.canNotify(film), true)
   await h.recheckScrap(film)
   await h.save()
-  await h.switchBasis(film)
   assert.equal(h.calls.filter(call => call[0] === 'gap').length, 0)
   assert.equal(h.reported[1473].materialNo, steel.materialNo)
   await h.load()
@@ -324,27 +323,62 @@ test('已有料号通知后，试填其他料号、切换材质或退出仍保�
   assert.equal(request.expectedNoticeId, 19)
   assert.equal(h.reported[1473], undefined)
 })
-for (const rows of [[], [chips, { ...chips, materialNo: '301990445' }]]) {
-  test(`材质查到 ${rows.length} 项时仅主动通知才报告；一并确认本次不适用的候选`, async () => {
-    const h = formHarness(filmScope, filmData, { fetchMaterialScrapOptions: async () => rows })
-    await h.load()
-    await h.switchBasis(film)
-    await h.save()
-    assert.equal(h.calls.filter(call => call[0] === 'gap').length, 0)
-    assert.equal(h.canNotify(film), true)
-    if (rows.length) {
-      h.draft[1473].scrapMaterialNo = rows[0].materialNo
-      assert.equal(h.canNotify(film), false)
-      delete h.draft[1473].scrapMaterialNo
-    }
-    await h.reportMissing(film)
-    const request = h.calls.find(call => call[0] === 'gap')[2]
-    assert.deepEqual(request.rejectedCandidates, rows.map(item => item.materialNo))
-    assert.equal(request.rawMaterialNo, film.specification)
-    assert.equal(request.materialBasis, 'SPEC')
-    assert.equal(request.action, 'NOTIFY')
-  })
-}
+test('芯铁图号、料号和材料均不能填成原料，旧草稿保留待核对重量，改正后只提交采购料号', async () => {
+  const node = { ...film, name:'芯铁', parentMaterialNo:'203860045', drawingNo:'PEVS-1101', specification:'PEVS-1101' }
+  const previous = { parentSourceNodeId: '1473', parentMaterialNo:node.parentMaterialNo, rawMaterialNo:node.drawingNo,
+    grossWeightKg:0.03907862526, netWeightKg:0.00002739, unit:'kg', evidence:{ materialBasis:'SPEC', manualRaw:true,
+      parentDrawingNo:node.drawingNo, manualNetWeight:true, processType:'原材料加工', manualScrap:true, scrapStatus:'MATCHED', scrapMappings:[chips] } }
+  const data = { ...filmData, source:{...filmData.source,nodes:[node]}, saved:{items:[previous],
+    evidence:{drawingSourceVersionId:60, sourceFingerprint:'drawing'}} }
+  const h = formHarness(filmScope, data)
+  await h.load()
+  assert.deepEqual(pendingDrawingNodes(data), [node])
+  assert.equal(h.visibleSaved.value.length, 0)
+  const other = '阀盖（203860046） 尚未指定原材料，请填写实际原材料料号并确认回收废料'
+  const duplicate = '芯铁（203860045） 的图号 PEVS-1101 不能作原料，请填写实际原材料料号并确认回收废料'
+  assert.equal(isDrawingRawAlert(duplicate + '、' + other, previous), false)
+  assert.equal(isDrawingRawAlert(duplicate, { ...previous, rawMaterialNo:'301220161', evidence:{} }), false)
+  h.state.value.issues = [duplicate, other, '请核对采购单位']
+  assert.deepEqual(h.visibleIssues.value, [other, '请核对采购单位'])
+  assert.match(h.draft[1473].rawIssue, /图号/)
+  assert.equal(h.draft[1473].rawMaterialNo, '')
+  assert.equal(h.draft[1473].scrapMaterialNo, undefined)
+  assert.equal(h.draft[1473].netWeightG, 0.02739)
+  await h.switchBasis(node)
+  assert.equal(h.draft[1473].rawMaterialNo, '')
+  await assert.rejects(h.lookupEnteredMaterial(node, 'pevs-1101'), /图号.*原材料料号/)
+  await assert.rejects(h.lookupEnteredMaterial(node, '203860045'), /原材料料号/)
+  h.setRaw(node, node.drawingNo)
+  await h.confirmRaw(node, {status:'manual',keyword:node.drawingNo})
+  await assert.rejects(h.readSupplyRaw(1473), /图号.*原材料料号/)
+  assert.equal(h.calls.some(([type]) => type === 'candidates'), false)
+  h.setRaw(node, '3')
+  h.setRaw(node, '301220161')
+  await h.save()
+  const item = h.calls.find(([type]) => type === 'save')[2].items[0]
+  assert.equal(item.rawMaterialNo, '301220161')
+  assert.equal(item.materialBasis, undefined)
+  assert.equal(item.grossWeightKg, 0.03907862526)
+  assert.equal(item.netWeightG, 0.02739)
+  const history = formHarness(filmScope, { ...data, historical:true })
+  await history.load()
+  assert.equal(history.draft[1473].rawMaterialNo, node.drawingNo)
+  assert.ok(!history.canFill.value)
+})
+test('旧材质通知可撤回，打开时不回填，不发起新通知', async () => {
+  const gap = { sourceNodeId:1473, materialBasis:'SPEC', materialNo:film.specification, missing:true, noticeId:91 }
+  const h = formHarness(filmScope, { ...filmData, scrapMappingGaps:[gap] })
+  await h.load()
+  await assert.rejects(h.lookupEnteredMaterial(film, film.specification), /原材料料号/)
+  assert.equal(h.draft[1473].rawMaterialNo, '')
+  assert.equal(h.canNotify(film), false)
+  assert.equal(h.calls.some(([type]) => type === 'candidates'), false)
+  await h.withdrawGap(film)
+  const request = h.calls.find(call => call[0] === 'gap')[2]
+  assert.equal(request.action, 'WITHDRAW')
+  assert.equal(request.materialBasis, 'SPEC')
+  assert.equal(request.expectedNoticeId, 91)
+})
 test('旧查询和迟到的主动通知都不覆盖用户新输入，已发通知保留原确认料号', async () => {
   let reply, found
   const sent = []

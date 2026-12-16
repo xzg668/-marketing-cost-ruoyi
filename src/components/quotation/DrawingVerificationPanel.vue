@@ -14,7 +14,8 @@
     </div>
     <p v-if="!inline && current?.taskState === 'WAIT_REVIEW'" class="drawing-hint">明细有差异，请点击“去修正”。修正结果接收后自动继续处理。</p>
     <p v-if="current?.taskState === 'WAIT_REVIEW' && !editUrl" class="drawing-hint">编辑地址未返回，请联系管理员。</p>
-    <p v-if="!inline && current?.taskState === 'FAILED'" class="drawing-hint">{{ dataIssue?.noticeTitle || current.errorMessage }}</p>
+    <p v-if="!inline && current?.taskState === 'FAILED' && !(hideMissingHint && drawingNotFound(current))"
+      class="drawing-hint">{{ dataIssue?.noticeTitle || current.errorMessage }}</p>
     <p v-if="!inline && current?.taskState === 'RECEIVED'" class="drawing-hint">BOM准备：{{ preparationLabel }}</p>
     <p v-if="receiptError" class="drawing-hint">{{ receiptError }} <el-button link type="primary" @click="refreshReceipt">重试读取</el-button></p>
     <details v-if="current?.taskState === 'RECEIVED' && current?.consumptionState === 'FAILED'" class="drawing-previous">
@@ -89,10 +90,13 @@ import { fetchDrawingVerificationWorkspace, fetchDrawingVerificationResult, oper
 import { useDrawingVerification } from '../../composables/useDrawingVerification'
 import { useDrawingReceipt } from '../../composables/useDrawingReceipt'
 import { currentDrawingPublished, drawingDataIssue } from '../../utils/drawingPreparation'
-import { drawingColumns, drawingTaskLabel, drawingEditUrl, drawingResultLabel, drawingText, safeDrawingUrl, drawingDateTime, drawingDetailGroups } from '../../utils/drawingVerification'
+import { drawingColumns, drawingNotFound, drawingTaskLabel, drawingEditUrl, drawingResultLabel, drawingText, safeDrawingUrl, drawingDateTime, drawingDetailGroups } from '../../utils/drawingVerification'
 
-const props = defineProps({ oaNo: String, itemId: [Number, String], accountingMonth: String, costVersionId: [Number, String], readonly: Boolean, inline: Boolean })
-const emit = defineEmits(['changed', 'state-change'])
+const props = defineProps({
+  oaNo: String, itemId: [Number, String], accountingMonth: String, costVersionId: [Number, String],
+  readonly: Boolean, inline: Boolean, hideMissingHint: Boolean,
+})
+const emit = defineEmits(['changed', 'state-change', 'loading-change'])
 const user = useUserStore()
 const scope = computed(() => ({ oaNo: props.oaNo, itemId: props.itemId, month: props.accountingMonth }))
 const { state, detail, loading, busy, detailLoading, error, detailError, refresh, operate, openResult } = useDrawingVerification(scope, {
@@ -147,6 +151,7 @@ async function restart() {
 function showResult(resultId) { detailVisible.value = true; openResult(resultId) }
 watch(() => props.costVersionId, refresh)
 watch(displayedState, value => { if (value) emit('state-change', value) })
+watch(loading, value => emit('loading-change', value), { immediate: true })
 function returnToPage() { if (document.visibilityState === 'visible') refresh() }
 onMounted(() => { window.addEventListener('focus', returnToPage); document.addEventListener('visibilitychange', returnToPage) })
 onBeforeUnmount(() => { window.removeEventListener('focus', returnToPage); document.removeEventListener('visibilitychange', returnToPage) })

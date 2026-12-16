@@ -17,8 +17,13 @@ export function drawingText(value) {
   return typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value)
 }
 
+export function drawingNotFound(task) {
+  return task?.taskState === 'FAILED' && task.errorCode === 'PLM_NOT_FOUND' && task.currentResultId == null
+}
+
 export function drawingTaskLabel(task) {
   if (!task) return '尚未获取图库'
+  if (drawingNotFound(task)) return '未找到图纸'
   if (task.taskState === 'RECEIVED') {
     return task.receivedDetailCount > 0 ? `已接收${task.receivedDetailCount}条` : '明细已接收'
   }

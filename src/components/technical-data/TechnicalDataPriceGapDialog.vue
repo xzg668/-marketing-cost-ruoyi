@@ -5,7 +5,8 @@
     <div v-loading="loading" class="price-gap-content">
       <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
       <template v-else-if="result">
-        <p>共 {{ gaps.length }} 项：待确认供货比率 {{ ratioCount }} 项，其他价格缺口 {{ gaps.length - ratioCount }} 项</p>
+        <p v-if="compressor && gaps.length && !ratioCount">OEM 压缩机只需补录整机固定不含税单价，生效后请重新核算。</p>
+        <p v-else>共 {{ gaps.length }} 项：待确认供货比率 {{ ratioCount }} 项，其他价格缺口 {{ gaps.length - ratioCount }} 项</p>
         <el-alert v-if="typeError" title="价格类型暂未加载完整，可进入产品取价检查核对。" type="warning" :closable="false" />
         <el-table v-if="gaps.length" :data="gapTree" row-key="gapTreeKey" default-expand-all border max-height="55vh">
           <el-table-column label="料号" min-width="140"><template #default="{ row: gap }">{{ gap.gapMaterialCode || gap.materialCode || '—' }}</template></el-table-column>
@@ -15,7 +16,7 @@
           <el-table-column prop="message" label="原因" min-width="280" />
         </el-table>
         <el-empty v-else description="当前没有价格缺口" />
-        <p class="hint">供货比率待确认的物料，请在产品取价检查中处理；其他缺口先核对当月适用价格源，仍无可用价格时再补录。</p>
+        <p v-if="!compressor || ratioCount" class="hint">供货比率待确认的物料，请在产品取价检查中处理；其他缺口先核对当月适用价格源，仍无可用价格时再补录。</p>
       </template>
     </div>
     <template #footer>
@@ -29,12 +30,14 @@
 
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { compressorPriceOnly } from '../../utils/technicalDataWorkbench'
 import { checkQuotePriceSources, fetchQuotePriceTypeRecognition } from '../../api/quoteRequests'
 import { isSupplierRatioGap, priceSourceGapKind, buildPriceSourceGapTree } from '../../utils/priceSourceGaps'
 
 const props = defineProps({ row: { type: Object, required: true } })
 defineEmits(['close', 'open-costing', 'open-price-form'])
 const result = ref(null), types = ref([]), loading = ref(false), error = ref(''), typeError = ref(false)
+const compressor = computed(() => compressorPriceOnly(props.row.product))
 const gaps = computed(() => result.value?.gaps?.records || [])
 const gapTree = computed(() => buildPriceSourceGapTree(gaps.value, types.value))
 const reviews = computed(() => (result.value?.supplierPriceReviews || []).filter(review => review.status !== 'FALLBACK_HIGH'))
@@ -56,6 +59,7 @@ const typesByCode = computed(() => {
   return map
 })
 function typeLabel(gap) {
+  if (compressor.value && gap.gapType === 'MISSING_PRICE' && !needsRatio(gap)) return '固定价'
   if (priceSourceGapKind(gap) === 'RAW_PRICE') return '原材料'
   if (priceSourceGapKind(gap) === 'SCRAP_PRICE') return '废料'
   const values = typesByCode.value.get(gap.gapMaterialCode || gap.materialCode)

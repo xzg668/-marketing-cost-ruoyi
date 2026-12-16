@@ -239,6 +239,7 @@
 </template>
 
 <script setup>
+import { businessDate } from '../utils/businessTime.js'
 import { computed, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -311,17 +312,9 @@ function createEmptyForm() {
     factorCode: '',
     priceSource: '',
     buScoped: 1,
-    effectiveDate: todayIso(),
+    effectiveDate: businessDate(),
     remark: '',
   }
-}
-
-function todayIso() {
-  const now = new Date()
-  const y = now.getFullYear()
-  const m = String(now.getMonth() + 1).padStart(2, '0')
-  const d = String(now.getDate()).padStart(2, '0')
-  return `${y}-${m}-${d}`
 }
 
 // ============================ 拉取绑定 ============================
@@ -392,7 +385,7 @@ const openEdit = (b) => {
     factorCode: b.factorCode,
     priceSource: b.priceSource || '',
     buScoped: b.buScoped ?? 1,
-    effectiveDate: b.effectiveDate || todayIso(),
+    effectiveDate: b.effectiveDate || businessDate(),
     remark: b.remark || '',
   }
   loadFactorCatalog()

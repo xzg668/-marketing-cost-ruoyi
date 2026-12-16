@@ -1,4 +1,4 @@
-import { TECHNICAL_DATA_MODULES, canEditTechnicalModule, findModule, modulePresentation, unassignedModulePresentation, isCompleteBomCovered } from './technicalDataWorkbench.js'
+import { drawingRawIssue, TECHNICAL_DATA_MODULES, canEditTechnicalModule, findModule, modulePresentation, unassignedModulePresentation, isCompleteBomCovered } from './technicalDataWorkbench.js'
 
 // BOM is a presentation group. Assignment, ownership and submitted version IDs remain per module.
 export const BOM_MODULE_CODES = Object.freeze(['DRAWING_BOM', 'MANUFACTURING'])
@@ -91,6 +91,31 @@ export function singlePartScrapWeight(grossKg, netG, noScrap) {
   return noScrap ? { text: '无废料回收' } : null
 }
 
+export { drawingRawIssue }
+
+// 相同图号可能出现在多条装配路径，按图库节点标识各自的位置。
+export function drawingLocations(nodes = []) {
+  const bySequence = new Map(nodes.map(node => [node.sourceSequence, node]))
+  const locations = new Map()
+  for (const node of nodes) {
+    const parts = []
+    const visited = new Set([node.sourceSequence])
+    let parent = node.parentSourceSequence
+    while (parent && !visited.has(parent) && bySequence.has(parent)) {
+      visited.add(parent)
+      const ancestor = bySequence.get(parent)
+      if (ancestor.name) parts.unshift(ancestor.name)
+      parent = ancestor.parentSourceSequence
+    }
+    const line = /^G\d+:R(\d+)$/.exec(node.sourceSequence || '')?.[1]
+    locations.set(String(node.sourceNodeId), {
+      path: parts.join(' / '),
+      position: line ? '原图第 ' + line + ' 行' : node.sourceSequence || '',
+    })
+  }
+  return locations
+}
+
 export function pendingDrawingNodes(state) {
   const source = state?.source
   const saved = state?.saved
@@ -98,6 +123,7 @@ export function pendingDrawingNodes(state) {
   if (source?.sourceVersionId != null && String(source.sourceVersionId) === String(saved?.evidence?.drawingSourceVersionId)
       && (!source.fingerprint || source.fingerprint === saved.evidence.sourceFingerprint)) {
     for (const item of saved.items || []) {
+      if (!state.historical && drawingRawIssue(item, item.rawMaterialNo, item.evidence?.materialBasis)) continue
       if (item.rawMaterialNo && Number(item.grossWeightKg) > 0 && Number(item.netWeightKg) > 0
           && ['MATCHED','NO_SCRAP_CONFIRMED'].includes(item.evidence?.scrapStatus)) completed.add(String(item.parentSourceNodeId))
     }

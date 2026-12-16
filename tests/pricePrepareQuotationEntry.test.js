@@ -1,3 +1,4 @@
+import { businessPricingMonth } from '../src/utils/businessTime.js'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import fs from 'node:fs'
@@ -17,7 +18,7 @@ const mount = () => {
   const navigation = [], reads = [], writes = []
   const empty = async params => { reads.push(params); return { total: 0, records: [] } }
   const dependencies = {
-    ...Vue, useRouter: () => ({ push: value => navigation.push(value) }),
+    businessPricingMonth, ...Vue, useRouter: () => ({ push: value => navigation.push(value) }),
     useUserStore: () => ({ permissions: ['*:*:*'] }),
     ElMessage: { error: message => { throw new Error(message) }, warning: () => {}, success: () => {} },
     Operation: {}, RefreshLeft: {}, RefreshRight: {}, Search: {}, BasePagination: {},

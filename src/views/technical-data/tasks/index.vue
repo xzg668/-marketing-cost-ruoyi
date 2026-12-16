@@ -4,24 +4,25 @@
       <div>
         <h2>补录工作台</h2>
         <p class="viewer">当前查看：{{ user.nickName || user.username }}</p>
-        <p>{{ canViewSupplementOverview ? (isEntry ? '查看本单技术员已提交的资料。' : '分派资料缺口，查看技术员已提交的内容和任务进度，需要调整时退回原负责人。') : '补齐本人负责的资料，提交给本人部门领导审批。' }}</p>
+        <p>{{ canViewSupplementOverview ? (isEntry ? '查看本单技术员已提交的资料。' : '请一次勾齐本单要分派或退回的产品。退回时可同时选多位技术员的产品，系统会交给各自的原负责人。') : '请逐款保存资料。你负责的产品全部补齐后即可提交，无需等待其他技术员。' }}</p>
         <p v-if="canAdminDirect">正常补录请分派给技术员；管理员可补录未分派产品，提交后直接生效用于核算，无需 OA 审批。</p>
       </div>
       <div class="actions">
         <el-button :loading="loading" :disabled="submissionBusy" @click="load">刷新</el-button>
-        <el-button v-if="canManage" type="danger" plain :disabled="!returnSelection.length" @click="startReturn(returnSelection)">退回选中资料</el-button>
       </div>
     </header>
 
 
-    <div class="task-overview" aria-label="补录任务统计">
+    <TechnicalDataDocumentSubmit v-if="entryDocument" class="entry-submit" :document="entryDocument"
+      :refresh="load" :disabled="loading || submissionBusy || !!editorTaskId" @busy="submissionBusy = $event" @open-document="openDocument" />
+    <div v-if="!entryDocument" class="task-overview" aria-label="补录任务统计">
       <div><span>{{ canViewSupplementOverview ? '补录产品' : '本人的补录任务' }}</span><b>{{ summary.total }}</b></div>
       <div><span>待补录 / 待修改</span><b>{{ summary.pending }}</b></div>
       <div><span>提交待确认</span><b>{{ summary.submitting }}</b></div>
       <div><span>已提交</span><b>{{ summary.submitted }}</b></div>
     </div>
 
-    <el-alert v-if="scopedOaNo" :title="`当前仅查看报价单：${scopedOaNo}${scopedItemId ? ' · 当前产品' : ''}`" type="info" :closable="false">
+    <el-alert v-if="scopedOaNo && !entryDocument" :title="`当前仅查看报价单：${scopedOaNo}${scopedItemId ? ' · 当前产品' : ''}`" type="info" :closable="false">
       <el-button v-if="productFeeReturn" link type="primary" @click="router.push(productFeeReturn)">返回新品费用补录</el-button>
       <el-button v-else-if="fromProductWorkbench" link type="primary" @click="returnToProduct">返回产品核算</el-button>
       <el-button v-else-if="canManage" link type="primary" @click="router.push({ name: 'ingest-quote-request-detail', params: { oaNo: scopedOaNo } })">返回本单核算</el-button>
@@ -33,41 +34,65 @@
       </template>
       <el-button v-if="focusedPriceRow && !loading && canHandlePrice(focusedPriceRow) && priceGapCount(focusedPriceRow) !== 0" type="primary" size="small"
         :loading="rechecking" @click="openMissingPrices(focusedPriceRow)">填写缺价</el-button>
-      <el-button v-if="scopedItemId" link type="primary" @click="router.push({ path: '/collaboration/tasks' })">查看全部待补产品</el-button>
+      <el-button v-if="scopedItemId && canManage" link type="primary" @click="router.push({ path: '/collaboration/tasks', query: { oaNo: scopedOaNo, accountingMonth: scopedMonth } })">查看本单全部产品</el-button>
+      <el-button v-if="scopedItemId || returnItemId" link type="primary" @click="router.push({ path: '/collaboration/tasks' })">查看全部待补产品</el-button>
     </el-alert>
     <el-alert v-if="fixedSubmission" title="本次提交资料快照，仅供查看；当前办理状态见列表。" type="info" :closable="false" />
+    <el-alert v-if="trackedOrder && orderBatch?.active && orderBatch.periodMonth === fixedMonth"
+      type="warning" show-icon :closable="false" class="order-check-progress"
+      :title="`整单核算中，已检查 ${checkedProducts} / ${orderBatch.totalCount} 款。检查完成后清单会自动更新，请等更新后再一次选齐。`" />
     <div v-if="!fixedSubmission" class="filters">
       <el-select v-model="filters.taskStatus" :disabled="submissionBusy" clearable placeholder="全部状态" aria-label="处理状态" @change="search">
         <el-option v-for="status in statuses" :key="status" :label="taskStatusLabel(status)" :value="status" />
       </el-select>
-      <el-date-picker v-model="filters.accountingMonth" :disabled="submissionBusy || !!scopedItemId" type="month" value-format="YYYY-MM" placeholder="核算月份" @change="search" />
+      <el-date-picker v-model="filters.accountingMonth" :disabled="submissionBusy || !!fixedMonth" type="month" value-format="YYYY-MM" placeholder="核算月份" @change="search" />
       <el-input v-model="filters.keyword" :disabled="submissionBusy" clearable placeholder="任务号 / 产品 / 报价单" @keyup.enter="search" @clear="search" />
       <el-button type="primary" :disabled="submissionBusy" @click="search">查询</el-button>
       <el-button :disabled="submissionBusy" @click="reset">重置</el-button>
     </div>
 
-    <div v-if="canManage" class="batch-assignment-bar">
+    <div v-if="canManage" class="batch-assignment-bar" aria-label="已选产品办理">
       <span v-if="scopedDispatchRow" class="assignment-count">当前产品 <b>{{ scopedDispatchRow.product.materialNo || scopedDispatchRow.product.sourceModel }}</b></span>
       <span v-else class="assignment-count">已选 <b>{{ selected.length }}</b> 个产品</span>
-      <label>分派给</label>
-      <TechnicalDataPersonSelect v-model="defaultAssignee" :selected-person="selectedAssigneePerson" aria-label="批量分派技术员" @change-person="selectedAssigneePerson = $event" />
-      <el-button type="primary" :disabled="loading || !dispatchSelection.length" @click="startDispatch(dispatchSelection)">{{ scopedDispatchRow ? '分派当前产品' : `检查并分派（${dispatchSelection.length} 个产品）` }}</el-button>
-      <small>默认由一名技术员负责全部缺口；需要时可在确认框按模块分工</small>
+      <template v-if="batch.mode === 'mixed'">
+        <div class="selection-groups" role="status">
+          <div><strong>退回修改 {{ batch.returns.length }} 个</strong>{{ batch.returns.map(productLabel).join('、') }}</div>
+          <div><strong>追加补录 {{ batch.additions.length }} 个</strong>{{ batch.additions.map(productLabel).join('、') }}</div>
+        </div>
+        <el-button type="primary" :disabled="loading || !!batch.issue" @click="startReturn(batch.returns, batch.additions)">核对退回与追加（{{ selected.length }} 个产品）</el-button>
+        <el-button link type="primary" :disabled="loading" @click="keepUnassigned">只选待分派产品</el-button>
+        <div v-if="batch.issue" class="selection-note" role="alert">{{ batch.issue }}</div>
+        <div v-else class="selection-note">已提交的产品不能重复分派。追加由原技术员{{ originalOwners }}办理，若只补漏选产品，请在确认框点「只追加产品」。</div>
+      </template>
+      <template v-else>
+        <template v-if="batch.mode === 'dispatch'">
+          <label>分派给</label>
+          <TechnicalDataPersonSelect v-model="selectedPeople" multiple aria-label="批量分派技术员" @visible-change="directoryOpen = $event" />
+          <el-button type="primary" :disabled="loading || !dispatchSelection.length" @click="startDispatch(dispatchSelection)">{{ scopedDispatchRow ? '分派当前产品' : `${selectedPeople.length > 1 ? '核对分工' : '检查并分派'}（${dispatchSelection.length} 个产品）` }}</el-button>
+          <small>可选多名技术员，在确认框按产品分工</small>
+        </template>
+        <el-button v-if="batch.returns.length || (!selected.length && records.some(canReturnRow))" type="danger" plain
+          :disabled="loading || !batch.returns.length" @click="startReturn(batch.returns)">退回选中资料</el-button>
+        <span v-if="batch.mode === 'return'" class="selection-note">请一次选齐需要修改的产品。漏选的待补产品可与原技术员已提交的产品一起勾选追加。</span>
+      </template>
+      <el-button v-if="selected.length" link :disabled="loading" @click="clearSelection">清空勾选</el-button>
     </div>
     <div v-if="personalTaskList" class="task-display">
       <strong>我负责的产品</strong>
       <el-button link type="primary" :aria-expanded="showModuleDetails" @click="showModuleDetails = !showModuleDetails">{{ showModuleDetails ? '收起模块明细' : '展开模块明细' }}</el-button>
     </div>
     <el-result v-if="accessDenied" icon="warning" title="当前账号无权查看此范围的补录任务" />
-    <el-table v-else v-loading="loading" :data="records" :row-key="workbenchRowKey" border class="workbench-table" @selection-change="selected = $event">
-      <el-table-column v-if="canManage" type="selection" width="44" fixed="left" :selectable="selectable" />
+    <el-table v-else ref="workbenchTable" v-loading="loading" :data="records" :row-key="workbenchRowKey" border class="workbench-table" @selection-change="selected = $event">
+      <el-table-column v-if="canManage" type="selection" width="44" fixed="left" :reserve-selection="true" :selectable="selectable" />
       <el-table-column label="产品与本次任务" width="240" fixed="left">
         <template #default="{ row }">
           <div class="product-cell">
             <b>{{ row.product.materialNo || row.product.sourceModel || '尚无料号' }}</b>
+            <el-tag v-if="row.addedOnReturn" type="primary" size="small">新增补录</el-tag>
             <span>{{ row.product.productName || '来源未提供名称' }}</span>
             <small v-if="row.product.sourceModel">{{ row.product.sourceModel }}</small>
             <small>{{ row.oaNo }} · {{ row.accountingMonth }}</small>
+            <small v-if="canManage && productOwners(row)" class="product-owner">负责人 {{ productOwners(row) }}</small>
             <el-button v-if="row.taskNo && !isUnassigned(row)" link type="primary" @click="open(row)">{{ row.taskNo }}</el-button>
             <small v-else-if="row.taskNo">{{ row.taskNo }}</small>
             <small v-if="!compactTasks" class="scope">{{ isUnassigned(row) ? (row.product.modules.some(module => module.required) ? (canManage ? (scopedDispatchRow ? '可在上方分派当前产品' : '勾选产品后，在上方统一分派') : '等待分派') : '部分资料已采用生效补录') : scopeLabel(row) }}</small>
@@ -75,20 +100,29 @@
               :loading="adminStarting === adminEntryKey(row)" :disabled="!!adminStarting" @click="startAdmin(row)">补录</el-button>
             <el-button v-if="!isUnassigned(row)" :type="row.editableModules.length ? 'primary' : ''" size="small"
               @click="open(row)">
-              {{ productAction(row) }}
+              {{ productAction(row, readyTasks.has(row.taskId)) }}
             </el-button>
           </div>
         </template>
       </el-table-column>
       <el-table-column v-if="compactTasks" label="我负责的资料" min-width="190">
-        <template #default="{ row }">{{ [...new Set(row.assignedModules.map(code => isBomModule(code) ? 'BOM补录' : moduleName(code)))].join('、') || '暂无负责模块' }}</template>
+        <template #default="{ row }">
+          <div v-if="inputGuides.get(row.taskId)?.links.length" class="pending-inputs" aria-label="本轮待处理资料">
+            <strong>待处理</strong>
+            <el-button v-for="link in inputGuides.get(row.taskId).links" :key="link.code" link type="primary"
+              :disabled="submissionBusy" @click="open(row, link.code)">{{ link.label }}</el-button>
+          </div>
+          <p v-for="message in inputGuides.get(row.taskId)?.messages" :key="message" class="source-warning">{{ message }}</p>
+          <span class="assigned-scope">负责范围 · {{ [...new Set(row.assignedModules.map(code => isBomModule(code) ? 'BOM补录' : moduleName(code)))].join('、') || '暂无负责模块' }}</span>
+        </template>
       </el-table-column>
-      <el-table-column v-for="module in compactTasks ? [] : TECHNICAL_WORKBENCH_COLUMNS" :key="module.code" :label="module.label" :min-width="module.code === 'BOM' ? 185 : module.code === 'PRICE' ? 190 : 122">
+      <el-table-column v-for="module in compactTasks ? [] : visibleColumns" :key="module.code" :label="module.label" :min-width="module.code === 'BOM' ? 185 : module.code === 'PRICE' ? 190 : 122">
         <template #default="{ row }">
           <div class="module-cell">
-          <template v-if="module.code === 'BOM'">
+          <span v-if="module.code !== 'PRICE' && compressorPriceOnly(row.product)">无需补录</span>
+          <template v-else-if="module.code === 'BOM'">
             <div v-for="item in bomModuleStates(row, canViewSupplementOverview)" :key="item.code" class="bom-module-state">
-              <el-tooltip :content="moduleReason(row, item.code)"><span>{{ item.label }}：<el-tag :type="item.state.type" size="small">{{ item.state.label }}</el-tag></span></el-tooltip>
+              <el-tooltip :disabled="directoryOpen" :content="moduleReason(row, item.code)"><span>{{ item.label }}：<el-tag :type="item.state.type" size="small">{{ item.state.label }}</el-tag></span></el-tooltip>
               <small v-if="item.module?.assigneeName">{{ item.module.assigneeName }}负责</small>
             </div>
           </template>
@@ -100,7 +134,7 @@
           <el-tooltip v-else-if="!canViewSupplementOverview && !row.assignedModules.includes(module.code) && !findModule(row.product, module.code)?.requirementReasonCode?.startsWith('SHARED_MODULE_')" :content="moduleReason(row, module.code)" placement="top">
             <el-tag :type="unassignedModulePresentation(row.product, module.code).type" size="small">{{ unassignedModulePresentation(row.product, module.code).label }}</el-tag>
           </el-tooltip>
-          <el-tooltip v-else :content="moduleReason(row, module.code)" placement="top" :show-after="250">
+          <el-tooltip v-else :disabled="directoryOpen" :content="moduleReason(row, module.code)" placement="top" :show-after="250">
             <div class="module-summary" :class="{ owned: row.assignedModules.includes(module.code), muted: !findModule(row.product, module.code)?.required }">
               <el-tag :type="modulePresentation(row.product, module.code, row.taskStatus).type" size="small">{{ modulePresentation(row.product, module.code, row.taskStatus).label }}</el-tag>
               <b v-if="!isTechnicalModuleStatusOnly(row.product, module.code)">{{ technicalModuleSummary(row.product, module.code) }}</b>
@@ -133,21 +167,21 @@
         <template #default="{ row }">
           <el-tag v-if="isUnassigned(row) && !row.product.modules.some(module => module.required)" type="success">已有资料</el-tag>
           <el-tag v-else-if="isUnassigned(row)" :type="taskStatusType(row.taskStatus)">{{ taskStatusLabel(row.taskStatus) }}</el-tag>
+          <el-tag v-else-if="readyTasks.has(row.taskId)" type="success">已补齐，待提交</el-tag>
           <el-button v-else link @click="open(row)"><el-tag :type="taskStatusType(row.taskStatus)">{{ taskStatusLabel(row.taskStatus) }}</el-tag></el-button>
           <small v-if="row.sourceCheck?.sharedModules?.some(source => source.status === 'SUBMITTED')">部分资料已采用生效补录</small>
           <template v-if="canManage">
             <small v-for="m in row.product.modules.filter(item => item.requirementReasonCode === 'EARLIER_EFFECTIVE_SOURCE')"
               :key="m.moduleType" class="source-warning">{{ m.requirementReason }}</small>
           </template>
-          <el-button v-if="canManage && canReturnRow(row)" link type="danger" @click="startReturn([row])">退回资料</el-button>
         </template>
       </el-table-column>
       <template #empty><el-empty description="当前范围没有补录产品"><p class="empty-hint">核算发现符合补录条件的资料缺口后，产品会显示在这里。</p></el-empty></template>
     </el-table>
-    <div v-if="!fixedSubmission" class="footer"><span>共 {{ total }} 个产品</span><el-pagination v-model:current-page="filters.current" :disabled="submissionBusy" :page-size="20" :total="total" layout="prev, pager, next" @current-change="load" /></div>
+    <div v-if="!fixedSubmission" class="footer"><span>共 {{ total }} 个产品</span><el-pagination v-model:current-page="filters.current" :disabled="submissionBusy || loading" :page-size="20" :total="total" layout="prev, pager, next" @current-change="load(true, true)" /></div>
 
     <el-alert v-if="documentError" :title="documentError" type="warning" :closable="false" />
-    <template v-if="!canViewSupplementOverview && !fixedSubmission">
+    <template v-if="!canViewSupplementOverview && !fixedSubmission && !entryDocument">
       <TechnicalDataDocumentSubmit v-for="document in personalDocuments" :key="document.formId" :document="document"
         :refresh="load" :disabled="loading || submissionBusy || !!editorTaskId" @busy="submissionBusy = $event" @open-document="openDocument" />
     </template>
@@ -156,8 +190,8 @@
       :show-close="false" :close-on-click-modal="false" :before-close="closePanel" destroy-on-close>
       <TechnicalDataProductEditor v-if="editorTaskId" :task-id="editorTaskId" :submission-id="fixedSubmission || undefined" :admin-direct="canAdminDirect" :initial-drawing-revision="editorDrawingRevision" @close="closePanel" />
     </el-dialog>
-    <TechnicalDataReturnDialog v-model="returnVisible" :task-ids="returnTaskIds" @changed="load" />
-    <TechnicalDataDispatchDialog v-model="dispatchVisible" :rows="dispatchRows" :default-assignee="defaultAssignee" :default-assignee-person="selectedAssigneePerson" @dispatched="load" />
+    <TechnicalDataReturnDialog v-model="returnVisible" :task-ids="returnTaskIds" :initial-additions="returnAdditions" @changed="load" />
+    <TechnicalDataDispatchDialog v-model="dispatchVisible" :rows="dispatchRows" :default-people="selectedPeople" @dispatched="load" />
     <TechnicalDataPriceGapDialog v-if="priceGapRow" :row="priceGapRow" @close="priceGapRow = null" @open-costing="openPriceCheck" @open-price-form="openPricePreview(priceGapRow)" />
     <TechnicalDataEntryPreviewDialog v-if="entryPreview" :row="entryPreview.row" :module-type="entryPreview.module"
       :focus-node-id="focusedManufacturingRow === entryPreview.row ? route.query.sourceNodeId : undefined" :focus-version="route.query.drawingVersion" @close="entryPreview = null" />
@@ -185,10 +219,12 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 import { useTechnicalDataIdentity } from '../../../composables/useTechnicalDataIdentity'
+import { useQuoteBatchCosting } from '../../../composables/useQuoteBatchCosting'
+import { fetchCurrentQuoteBatchCostRun } from '../../../api/quoteRequests'
 import { fetchTechnicalDataProducts, openTechnicalMaterialGaps, checkTechnicalDataSources, fetchTechnicalDataTask, fetchTechnicalDataWorkflow, fetchTechnicalDataDocument, startAdminTechnicalDataEntry, checkTechnicalDataBomPrices, previewTechnicalData } from '../../../api/technicalDataTasks'
 import TechnicalDataProductEditor from '../../../components/technical-data/TechnicalDataProductEditor.vue'
 import TechnicalDataDocumentSubmit from '../../../components/technical-data/TechnicalDataDocumentSubmit.vue'
-import { submittedDocumentRows } from '../../../utils/technicalDataDocument'
+import { personalInputGuide, submittedDocumentRows } from '../../../utils/technicalDataDocument'
 import TechnicalDataDispatchDialog from '../../../components/technical-data/TechnicalDataDispatchDialog.vue'
 import TechnicalDataReturnDialog from '../../../components/technical-data/TechnicalDataReturnDialog.vue'
 import TechnicalDataPersonSelect from '../../../components/technical-data/TechnicalDataPersonSelect.vue'
@@ -197,7 +233,7 @@ import TechnicalDataEntryPreviewDialog from '../../../components/technical-data/
 import { feeEntryRoute } from '../../../utils/quoteProductFeeEntry'
 import { currentTechnicalModule, startTechnicalSourceRefresh } from '../../../utils/technicalDataCurrentSources'
 import { showErrorOnce } from '../../../utils/errorHandler'
-import { findModule, moduleName, unassignedModulePresentation, modulePresentation, technicalModuleSummary, isTechnicalModuleStatusOnly, taskStatusLabel, taskStatusType, workbenchRowKey, canDispatchWorkbenchRow, workbenchDispatchRow, needsBomPriceCheck, isTechnicalDataAdmin } from '../../../utils/technicalDataWorkbench'
+import { compressorPriceOnly, findModule, moduleName, unassignedModulePresentation, modulePresentation, technicalModuleSummary, isTechnicalModuleStatusOnly, taskStatusLabel, taskStatusType, workbenchRowKey, canDispatchWorkbenchRow, canReturnRow, workbenchBatch, workbenchDispatchRow, needsBomPriceCheck, isTechnicalDataAdmin } from '../../../utils/technicalDataWorkbench'
 
 import { TECHNICAL_WORKBENCH_COLUMNS, bomEntryModule, bomModuleStates, hasEditableModuleDraft, isBomModule } from '../../../utils/technicalBomWorkbench.js'
 
@@ -206,6 +242,8 @@ const resolvedOaNo = ref('')
 const scopedOaNo = computed(() => resolvedOaNo.value || String(route.query.oaNo || ''))
 const scopedItemId = computed(() => route.query.oaFormItemId ? String(route.query.oaFormItemId) : '')
 const scopedMonth = computed(() => String(route.query.accountingMonth || route.query.periodMonth || route.query.pricingMonth || ''))
+const fixedMonth = computed(() => scopedOaNo.value ? scopedMonth.value : '')
+const returnItemId = computed(() => /^\d+$/.test(String(route.query.returnItemId || '')) ? String(route.query.returnItemId) : '')
 const productFeeReturn = computed(() => feeEntryRoute({ oaNo: scopedOaNo.value, oaFormItemId: scopedItemId.value,
   pricingMonth: scopedMonth.value, versionId: route.query.productFeeVersionId }, route.query.productFeeCode))
 const fixedSubmission = computed(() => String(route.query.submission || ''))
@@ -215,7 +253,9 @@ const canManage = computed(() => canViewSupplementOverview.value && !fixedSubmis
 const canAdminDirect = computed(() => canManage.value && isTechnicalDataAdmin(user))
 const adminStarting = ref('')
 const personalDocuments = ref([]), documentError = ref(''), submissionBusy = ref(false)
-const storageKey = computed(() => `technical-data-product-workbench-state:${user.userId}:${user.businessUnitType}${scopedItemId.value ? `:${scopedOaNo.value}:${scopedItemId.value}:${scopedMonth.value}` : ''}`)
+const entryDocument = computed(() => isEntry.value && !fixedSubmission.value ? personalDocuments.value[0] : null)
+const readyTasks = computed(() => new Set(personalDocuments.value.flatMap(doc => doc.progress?.readyTaskIds || [])))
+const storageKey = computed(() => `technical-data-product-workbench-state:${user.userId}:${user.businessUnitType}${scopedOaNo.value ? `:${scopedOaNo.value}:${scopedItemId.value || 'order'}:${scopedMonth.value}` : ''}`)
 const filters = reactive({ taskStatus: '', accountingMonth: '', keyword: '', current: 1 })
 const statuses = computed(() => [...(canViewSupplementOverview.value ? ['UNASSIGNED'] : []), 'PENDING', 'IN_PROGRESS', 'PREPARED', 'SUBMITTED', 'RETURN_PENDING', 'PARTIALLY_RETURNED'])
 const records = ref([]), selected = ref([]), total = ref(0), loading = ref(false), accessDenied = ref(false), canViewSupplementOverview = ref(false)
@@ -223,6 +263,16 @@ const showModuleDetails = ref(false)
 const personalTaskList = computed(() => !canViewSupplementOverview.value && !fixedSubmission.value && records.value.length > 0
   && records.value.every(row => row.taskId != null))
 const compactTasks = computed(() => personalTaskList.value && !showModuleDetails.value)
+const inputGuides = computed(() => {
+  const guides = new Map()
+  if (!compactTasks.value) return guides
+  const inputs = Object.assign({}, ...personalDocuments.value.map(doc => doc.progress?.pendingInputs))
+  const issues = Object.assign({}, ...personalDocuments.value.map(doc => doc.progress?.issues))
+  for (const row of records.value) {
+    if (!readyTasks.value.has(row.taskId)) guides.set(row.taskId, personalInputGuide(row, inputs[row.taskId], issues[row.taskId]))
+  }
+  return guides
+})
 const editorDrawingRevision = computed(() => {
   const row = records.value.find(row => row.taskId != null && String(row.taskId) === editorTaskId.value)
   return row && currentTechnicalModule(row.product, 'DRAWING_BOM')?.sourceRevision
@@ -230,14 +280,30 @@ const editorDrawingRevision = computed(() => {
 const focusedManufacturingRow = computed(() => !fixedSubmission.value && (route.query.sourceNodeId || route.query.focusModule === 'BOM') && records.value.find(row =>
   row.oaNo === scopedOaNo.value && String(row.product.oaFormItemId) === scopedItemId.value
   && row.accountingMonth === scopedMonth.value && findModule(row.product, 'MANUFACTURING')?.required))
-const fromProductWorkbench = computed(() => scopedOaNo.value && scopedItemId.value
-  && ['PRODUCT_DETAIL', 'PRICE_SOURCE_SUPPLEMENT'].includes(route.query.returnTab)
+const fromProductWorkbench = computed(() => scopedOaNo.value && (returnItemId.value
+  || scopedItemId.value && ['PRODUCT_DETAIL', 'PRICE_SOURCE_SUPPLEMENT'].includes(route.query.returnTab))
   && router.hasRoute('ingest-quote-product-costing'))
+// 核算仍在逐款查缺时，先展示已发现的产品。只在整单结束后刷新一次，保留财务的跨页勾选。
+const trackedOrder = computed(() => canManage.value && fromProductWorkbench.value && returnItemId.value
+  && !scopedItemId.value && fixedMonth.value ? scopedOaNo.value : '')
+const { batchRun: orderBatch, loadBatchProgress } = useQuoteBatchCosting(trackedOrder, {
+  fetchProgress: oaNo => fetchCurrentQuoteBatchCostRun(oaNo, { periodMonth: fixedMonth.value }),
+  refreshDetail: refreshFinishedOrder,
+})
+const checkedProducts = computed(() => ['successCount', 'waitingInputCount', 'failedCount', 'skippedCurrentCount']
+  .reduce((count, key) => count + (Number(orderBatch.value?.[key]) || 0), 0))
+function refreshFinishedOrder({ isCurrent }) {
+  const batch = orderBatch.value
+  if (!isCurrent() || !batch || batch.active || batch.oaNo !== trackedOrder.value || batch.periodMonth !== fixedMonth.value) return
+  return load(false, true)
+}
+watch([trackedOrder, fixedMonth], ([number]) => { if (number) void loadBatchProgress() })
 const focusedPriceRow = computed(() => !fixedSubmission.value && route.query.focusModule === 'PRICE' && records.value.find(row =>
   row.oaNo === scopedOaNo.value && String(row.product.oaFormItemId) === scopedItemId.value && row.accountingMonth === scopedMonth.value))
 function returnToProduct() {
   if (fromProductWorkbench.value) router.push({ name: 'ingest-quote-product-costing',
-    params: { oaNo: scopedOaNo.value, itemId: scopedItemId.value }, query: { tab: route.query.returnTab } })
+    params: { oaNo: scopedOaNo.value, itemId: returnItemId.value || scopedItemId.value },
+    query: { tab: route.query.returnTab, periodMonth: fixedMonth.value || undefined } })
 }
 function openFocusedBom() {
   const row = focusedManufacturingRow.value
@@ -276,24 +342,43 @@ async function openMissingPrices(row) {
 }
 const emptySummary = () => ({ total: 0, pending: 0, submitting: 0, submitted: 0, unassigned: 0 })
 const summary = ref(emptySummary())
-const dispatchVisible = ref(false), dispatchRows = ref([]), defaultAssignee = ref(null), selectedAssigneePerson = ref(null)
+const dispatchVisible = ref(false), dispatchRows = ref([]), selectedPeople = ref([])
+const directoryOpen = ref(false)
+function productOwners(row) {
+  const names = row.product.modules.filter(module => module.required).map(module => module.assigneeName).filter(Boolean)
+  return [...new Set(names)].join('、') || row.assigneeName
+}
 const inspectRow = ref(null), inspectModule = ref(''), rechecking = ref(false)
+const visibleColumns = computed(() => records.value.length && records.value.every(row => compressorPriceOnly(row.product))
+  ? TECHNICAL_WORKBENCH_COLUMNS.filter(column => column.code === 'PRICE') : TECHNICAL_WORKBENCH_COLUMNS)
 const priceGapRow = ref(null)
 const entryPreview = ref(null)
-const returnVisible = ref(false), returnTaskIds = ref([])
+const workbenchTable = ref(null)
+const returnVisible = ref(false), returnTaskIds = ref([]), returnAdditions = ref([])
 const scopedDispatchRow = computed(() => {
   if (!canManage.value || !scopedOaNo.value || !scopedItemId.value || !scopedMonth.value || records.value.length !== 1) return null
   const row = records.value[0]
   return row.oaNo === scopedOaNo.value && String(row.product.oaFormItemId) === scopedItemId.value
     && row.accountingMonth === scopedMonth.value && canDispatchWorkbenchRow(row) ? row : null
 })
-const dispatchSelection = computed(() => scopedDispatchRow.value ? [scopedDispatchRow.value] : selected.value.filter(canDispatchWorkbenchRow))
-const returnSelection = computed(() => selected.value.filter(canReturnRow))
+const batch = computed(() => workbenchBatch(selected.value))
+const dispatchSelection = computed(() => scopedDispatchRow.value ? [scopedDispatchRow.value] : batch.value.dispatch)
+const originalOwners = computed(() => {
+  const owners = new Set(batch.value.returns.flatMap(row => row.product.modules
+    .filter(module => module.required && ['SUBMITTED', 'APPROVED'].includes(module.moduleStatus))
+    .map(module => module.assigneeName || row.assigneeName).filter(Boolean)))
+  return owners.size === 1 ? '「' + [...owners][0] + '」' : ''
+})
 let generation = 0
 
 function persistState() { sessionStorage.setItem(storageKey.value, JSON.stringify(filters)) }
-async function load(autoCheck = true) {
+function clearSelection() {
+  workbenchTable.value?.clearSelection()
+  selected.value = []
+}
+async function load(autoCheck = true, keepSelection = false) {
   const request = ++generation
+  if (!keepSelection) clearSelection()
   loading.value = true; accessDenied.value = false; documentError.value = ''; persistState()
   try {
     let document = null
@@ -314,8 +399,10 @@ async function load(autoCheck = true) {
     if (isEntry.value && document) {
       const rows = await Promise.all(document.tasks.map(async task => {
         const workflow = await fetchTechnicalDataWorkflow(task.id)
+        const addedOnReturn = !document.readOnly && workflow.participants?.some(person =>
+          person.status === 'OPEN' && !person.submissionId && person.returnReason)
         return { ...task, taskId: task.id, product: task.products[0], assignedModules: workflow.assignedModules,
-          editableModules: document.readOnly ? [] : workflow.editableModules }
+          addedOnReturn, editableModules: document.readOnly ? [] : workflow.editableModules }
       }))
       if (request !== generation) return
       if (autoCheck !== false && !document.readOnly) {
@@ -335,12 +422,20 @@ async function load(autoCheck = true) {
         }
         if (changed) return load(false)
         const pending = rows.filter(row => needsBomPriceCheck(row.product, row.editableModules))
-        for (const row of pending) await checkTechnicalDataBomPrices(row.product.id)
-        if (pending.length) return load(false)
+        for (const row of pending) {
+          if (request !== generation) return
+          try {
+            await checkTechnicalDataBomPrices(row.product.id)
+            changed = true
+          } catch (cause) {
+            if (request === generation) showErrorOnce(cause, '自动查价失败，可继续修改资料后再检查价格')
+          }
+        }
+        if (changed && request === generation) return load(false)
       }
       canViewSupplementOverview.value = document.readOnly
-      personalDocuments.value = document.readOnly ? [] : [document]
-      summary.value = { total: rows.length, pending: rows.filter(r => ['PENDING','IN_PROGRESS','PARTIALLY_RETURNED'].includes(r.taskStatus)).length,
+      personalDocuments.value = document.readOnly ? [] : [{ ...document, hasAdditions: rows.some(row => row.addedOnReturn) }]
+      summary.value = { total: rows.length, pending: rows.filter(r => ['PENDING','IN_PROGRESS','PARTIALLY_RETURNED','RETURN_PENDING'].includes(r.taskStatus)).length,
         submitting: rows.filter(r => r.taskStatus === 'PREPARED').length,
         submitted: rows.filter(r => ['SUBMITTED', 'APPROVED'].includes(r.taskStatus)).length, unassigned: 0 }
       const filtered = rows.filter(row => (!filters.taskStatus || row.taskStatus === filters.taskStatus)
@@ -350,7 +445,9 @@ async function load(autoCheck = true) {
       selected.value = []
       return
     }
-    const result = await fetchTechnicalDataProducts({ ...filters, oaNo: scopedOaNo.value || undefined, oaFormItemId: scopedItemId.value || undefined, accountingMonth: scopedItemId.value ? scopedMonth.value : filters.accountingMonth, keyword: filters.keyword.trim(), size: 20 })
+    const result = await fetchTechnicalDataProducts({ ...filters, oaNo: scopedOaNo.value || undefined,
+      oaFormItemId: scopedItemId.value || undefined, accountingMonth: fixedMonth.value || filters.accountingMonth,
+      keyword: filters.keyword.trim(), size: 20 })
     if (request !== generation) return
     if (autoCheck !== false && !productFeeReturn.value && result.canViewSupplementOverview && !isEntry.value && scopedItemId.value && scopedMonth.value && !fixedSubmission.value) {
       const stale = result.records.find(row => String(row.product.oaFormItemId) === String(scopedItemId.value)
@@ -365,7 +462,6 @@ async function load(autoCheck = true) {
     }
     records.value = result.records; total.value = result.total; summary.value = result.summary
     canViewSupplementOverview.value = Boolean(result.canViewSupplementOverview)
-    selected.value = []
     if (result.canViewSupplementOverview) { personalDocuments.value = []; return }
     // 列表可以跨单分页，提交始终读取该 OA 单据中本人的完整任务，不随列表筛选缩小。
     personalDocuments.value = []; loading.value = false
@@ -379,6 +475,7 @@ async function load(autoCheck = true) {
     if (documents.some(item => item.status === 'rejected')) documentError.value = '部分单据的提交状态加载失败，请刷新后重试。'
   } catch (error) {
     if (request !== generation) return
+    clearSelection()
     records.value = []; total.value = 0; summary.value = emptySummary(); personalDocuments.value = []
     if ([401, 403].includes(Number(error?.resultCode))) accessDenied.value = true
     else showErrorOnce(error, '补录工作台加载失败')
@@ -399,18 +496,34 @@ function openDocument(formId) {
 }
 
 function search() { if (submissionBusy.value) return; filters.current = 1; load() }
-function reset() { if (submissionBusy.value) return; Object.assign(filters, { taskStatus: '', accountingMonth: scopedItemId.value ? scopedMonth.value : '', keyword: '', current: 1 }); load() }
-function canReturnRow(row) {
-  return Boolean(row.taskId && (['RETURN_PENDING', 'PARTIALLY_RETURNED'].includes(row.taskStatus)
-    || row.product.modules.some(module => module.required && ['SUBMITTED', 'APPROVED'].includes(module.moduleStatus))))
-}
+function reset() { if (submissionBusy.value) return; Object.assign(filters, { taskStatus: '', accountingMonth: fixedMonth.value, keyword: '', current: 1 }); load() }
 function selectable(row) { return canManage.value && (canDispatchWorkbenchRow(row) || canReturnRow(row)) }
-function startReturn(rows) {
+function productLabel({ product }) {
+  const model = product.sourceModel || product.sourceSpec
+  if (product.materialNo && model && model !== product.materialNo) return `${product.materialNo}（${model}）`
+  return product.materialNo || model || product.productName || `明细 ${product.oaFormItemId}`
+}
+function keepUnassigned() {
+  for (const row of [...selected.value]) {
+    if (row.taskStatus !== 'UNASSIGNED' || !canDispatchWorkbenchRow(row)) workbenchTable.value.toggleRowSelection(row, false)
+  }
+}
+function startReturn(rows, additions = []) {
+  if (!rows.length || rows.length + additions.length > 100) return ElMessage.warning('请一次选择 1 至 100 个产品')
   if (new Set(rows.map(row => row.oaNo)).size !== 1) return ElMessage.warning('请勾选同一张 OA 单据的产品进行退回')
+  if (new Set(rows.map(row => row.accountingMonth)).size !== 1) return ElMessage.warning('请勾选同一核算月份的产品进行退回')
   returnTaskIds.value = rows.map(row => row.taskId)
+  returnAdditions.value = additions.map(row => ({
+    itemId: row.product.oaFormItemId, productNo: productLabel(row), oaNo: row.oaNo, accountingMonth: row.accountingMonth,
+  }))
   returnVisible.value = true
 }
 function scopeLabel(row) {
+  if (row.sourceSystem === 'QUOTE_ADMIN_DIRECT' && ['PENDING', 'IN_PROGRESS'].includes(row.taskStatus)) {
+    return row.editableModules.length
+      ? '新增待补项为' + row.editableModules.map(moduleName).join('、') + '，原资料已保留'
+      : '请原管理员补齐新增资料'
+  }
   const modules = canViewSupplementOverview.value ? row.product.modules.filter(module => module.required).map(module => module.moduleType) : row.assignedModules
   return `${canViewSupplementOverview.value ? '本次' : '我负责'}：${modules.map(moduleName).join('、') || '无需补录'}`
 }
@@ -428,7 +541,9 @@ function moduleAction(row, code) {
   if (row.editableModules.includes(code)) return findModule(row.product, code)?.moduleStatus === 'READY' ? '查看 / 修改' : ({ DRAWING_BOM: '登记 / 检查', MANUFACTURING: '填写原材料', PACKAGE: '引用 / 新增', AUXILIARY: '参考 / 上传', SOLDER: '参考 / 新增', SALARY: '参考 / 上传', NET_LOSS: '参考 / 填写', PRICE: '补录价格' })[code] || '填写'
   return '查看'
 }
-function productAction(row) {
+function productAction(row, ready = false) {
+  if (ready && row.editableModules.length) return '查看并修改'
+  if (row.sourceSystem === 'QUOTE_ADMIN_DIRECT' && row.editableModules.length) return '补录新增项'
   if (row.taskStatus === 'PARTIALLY_RETURNED' && row.editableModules.length) return '查看并修改'
   if (row.editableModules.length) return '继续补录'
   return '查看资料'
@@ -459,6 +574,7 @@ async function openBom(row) {
 }
 async function open(row, module) {
   if (submissionBusy.value) return
+  module ||= inputGuides.value.get(row.taskId)?.links[0]?.code
   if (module && !moduleAction(row, module)) return
   if (moduleAction(row, module) === '查看原资料') {
     const sourceTaskId = findModule(row.product, module).sourceReference.split(':')[1]
@@ -538,7 +654,7 @@ watch(showModuleDetails, expanded => { if (expanded && personalTaskList.value) v
 onMounted(() => {
   try { const saved = JSON.parse(sessionStorage.getItem(storageKey.value) || '{}'); for (const key of Object.keys(filters)) if (key in saved) filters[key] = saved[key] }
   catch { sessionStorage.removeItem(storageKey.value) }
-  if (scopedOaNo.value || route.params.formId || route.params.taskId) Object.assign(filters, { taskStatus: '', accountingMonth: scopedItemId.value ? scopedMonth.value : '', keyword: '', current: 1 })
+  if (scopedOaNo.value || route.params.formId || route.params.taskId) Object.assign(filters, { taskStatus: '', accountingMonth: fixedMonth.value, keyword: '', current: 1 })
   load()
 })
 watch([() => route.query.oaNo, scopedItemId, scopedMonth, () => route.params.formId, () => route.params.taskId, fixedSubmission], () => { resolvedOaNo.value = ''; personalDocuments.value = []; reset() })
@@ -549,12 +665,16 @@ onBeforeUnmount(() => { sourceRefresh.stop(); generation++; persistState() })
 
 <style scoped>
 .source-warning { display: block; color: var(--el-color-warning-dark-2); line-height: 1.5; }
+.pending-inputs { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
+.pending-inputs .el-button { margin: 0; }
+.assigned-scope { color: var(--el-text-color-secondary); font-size: 13px; }
 .task-display { display:flex; align-items:center; justify-content:space-between; margin:12px 0 6px; }
 .price-gap-count { color:#8d5518; font-weight:600; }
 .price-gap-status { color:#536579; font-size:13px; }
 .bom-module-state { margin: 6px 0; line-height: 1.8; }
 .bom-module-state small { display: block; color: #748196; }
 .workbench-list { padding: 4px; }
+.workbench-list > .entry-submit { margin: 0 0 16px; }
 .heading, .actions, .filters, .footer, .batch-assignment-bar { display: flex; align-items: center; gap: 12px; }
 .heading { justify-content: space-between; align-items: flex-start; margin-bottom: 20px; }
 h2 { margin: 0 0 10px; font-size: 24px; }
@@ -575,8 +695,14 @@ p, small, .footer { color: #7d8999; }
 .assignment-count { padding-right: 16px; border-right: 1px solid #dfe7f2; color: #76869b; white-space: nowrap; }
 .assignment-count b { color: #3a6aa6; margin: 0 3px; font-variant-numeric: tabular-nums; }
 .batch-assignment-bar > label { color: #536780; }
+.batch-assignment-bar .technical-person-select { width: min(420px, 100%); }
+.workbench-table .product-owner { color: #3167a3; font-weight: 500; }
 .batch-assignment-bar > small { font-size: 12px; color: #8a98ab; }
 .batch-assignment-bar > .el-button { height: 40px; border-radius: 8px; margin-left: 0; }
+.selection-groups { flex: 1 1 335px; min-width: 0; max-height: 128px; overflow: auto; color: #44536a; line-height: 1.8; overflow-wrap: anywhere; }
+.selection-groups strong { display: inline-block; margin-right: 12px; color: #3a6aa6; }
+.selection-note { flex-basis: 100%; border-top: 1px solid #e0e8f3; padding-top: 9px; color: #536780; line-height: 1.6; }
+.selection-note[role="alert"] { color: #a04a12; }
 .workbench-table { width: 100%; }
 .workbench-table :deep(th.el-table__cell) { background: #f6f8fb; font-size: 12px; color: #64748b; }
 .workbench-table :deep(td.el-table__cell) { padding: 14px 0; vertical-align: middle; }

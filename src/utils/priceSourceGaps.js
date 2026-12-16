@@ -122,14 +122,24 @@ export function buildPriceSourceGapTree(gaps, bomRows = []) {
       return matches.length === 1 ? matches : []
     })
   }
+  const expanded = new Set()
   for (const [index, gap] of (gaps || []).entries()) {
-    const contexts = parentNodes(gap)
-    if (!contexts.length) {
+    const contexts = new Map()
+    for (const parent of parentNodes(gap)) {
+      contexts.set(parent.nodeKey || parent.path || parent.nodePath || parent.materialCode, parent)
+    }
+    if (!contexts.size) {
       result.push({ ...gap, gapTreeKey: `gap:${index}` })
       continue
     }
-    for (const parent of contexts) {
-      const key = parent.nodeKey || parent.path || parent.nodePath || parent.materialCode
+    // 同料多处使用时，查价会按使用位置返回相同的临时缺价行。一条已展开到所有母件，
+    // 后续完全相同的行无需再次展开。只影响树的展示，取价、统计和导出仍用原明细。
+    if (gap.id == null && gap.gapType === 'MISSING_PRICE' && contexts.size > 1) {
+      const key = JSON.stringify(gap)
+      if (expanded.has(key)) continue
+      expanded.add(key)
+    }
+    for (const [key, parent] of contexts) {
       let context = parents.get(key)
       if (!context) {
         context = { gapTreeKey: `parent:${key}`, isGapContext: true,
@@ -137,9 +147,7 @@ export function buildPriceSourceGapTree(gaps, bomRows = []) {
           priceType: parent.priceType || (gap.itemType === 'MAKE_PART' ? '自制件' : ''), children: [] }
         parents.set(key, context); result.push(context)
       }
-      if (!context.children.some(child => child.gapTreeKey === `gap:${index}:${key}`)) {
-        context.children.push({ ...gap, gapTreeKey: `gap:${index}:${key}` })
-      }
+      context.children.push({ ...gap, gapTreeKey: `gap:${index}:${key}` })
     }
   }
   return result

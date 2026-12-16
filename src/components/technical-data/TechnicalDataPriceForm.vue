@@ -52,7 +52,7 @@
         </template>
         <template v-else>
         <el-alert v-if="selected.status === 'REVISION'" type="info" :closable="false" :title="selected.message" />
-        <el-radio-group :model-value="draft.entryMode" :disabled="(!itemEditable && !previewData) || busy" @change="changeMode">
+        <el-radio-group v-if="!fixedPriceOnly(selected)" :model-value="draft.entryMode" :disabled="(!itemEditable && !previewData) || busy" @change="changeMode">
           <el-radio-button v-for="(label, mode) in PRICE_MODES" :key="mode" :value="mode">{{ label }}</el-radio-button>
         </el-radio-group>
         <template v-if="draft.entryMode === 'FIXED'">
@@ -92,7 +92,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { fetchTechnicalDataPrice, fetchTechnicalDataPriceReferences, saveTechnicalDataPrice, recheckTechnicalDataPrice } from '../../api/technicalDataTasks'
-import { drawingPriceLabel, incompletePriceRows, PRICE_MODES, priceDraft, pricePayload, switchPriceDraft } from '../../utils/technicalDataPrice'
+import { fixedPriceOnly, drawingPriceLabel, incompletePriceRows, PRICE_MODES, priceDraft, pricePayload, switchPriceDraft } from '../../utils/technicalDataPrice'
 import { showErrorOnce } from '../../utils/errorHandler'
 
 const props = defineProps({ productId: Number, editable: Boolean, trial: Boolean, versionId: Number, previewData: Object, priceInspection: Object })
@@ -138,11 +138,12 @@ function restore(data, keepDrafts = false) {
   workspace.value = data
   modeDrafts.value = {}
   const saved = Object.fromEntries((data.content?.items || []).map(row => [row.itemKey, row]))
-  drafts.value = Object.fromEntries(rows.value.map(row => [row.itemKey, priceDraft(saved[row.itemKey])]))
+  drafts.value = Object.fromEntries(rows.value.map(row => [row.itemKey, priceDraft(saved[row.itemKey], row)]))
   if (!visibleRows.value.some(row => row.itemKey === selectedKey.value)) selectedKey.value = visibleRows.value.find(row => ['MISSING', 'REVISION'].includes(row.status))?.itemKey || visibleRows.value[0]?.itemKey || ''
   original.value = signature.value
   if (keepDrafts) {
     for (const row of rows.value) if (previous[row.itemKey]) {
+      if (fixedPriceOnly(row) && previous[row.itemKey].entryMode !== 'FIXED') continue
       drafts.value[row.itemKey] = previous[row.itemKey]
       if (buffers[row.itemKey]) modeDrafts.value[row.itemKey] = buffers[row.itemKey]
     }

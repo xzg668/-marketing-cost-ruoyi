@@ -8,20 +8,26 @@ function functions(path, names) {
   const body = babelParse(source, { sourceType: 'module' }).program.body
   return names.map(name => { const node = body.find(node => node.type === 'FunctionDeclaration' && node.id.name === name); return source.slice(node.start, node.end) }).join('\n')
 }
-test('single-product supplement navigation carries exact item and accounting month', () => {
+test('核算工作台的技术补录按整单和月份进入，返回定位原产品，专用价格入口仍定位单款', () => {
   const calls = [], router = { push: value => calls.push(value) }
-  new Function('router', 'oaNo', 'itemId', 'displayedPeriodMonth', `${functions('../src/pages/QuoteProductCostingWorkbenchPage.vue', ['openProductSupplement'])};openProductSupplement()`)(router, ref('OA-1'), ref(19), ref('2026-11'))
-  assert.deepEqual(calls, [{ path: '/collaboration/tasks', query: { oaNo: 'OA-1', oaFormItemId: '19', accountingMonth: '2026-11' } }])
+  const open = new Function('router', 'oaNo', 'itemId', 'displayedPeriodMonth', 'activeTab',
+    `${functions('../src/pages/QuoteProductCostingWorkbenchPage.vue', ['openProductSupplement', 'openDrawingPriceSupplement'])}
+     openProductSupplement(); openDrawingPriceSupplement()`)
+  open(router, ref('OA-1'), ref('19'), ref('2026-11'), ref('PRODUCT_DETAIL'))
+  assert.deepEqual(calls[0], { path: '/collaboration/tasks',
+    query: { oaNo: 'OA-1', returnItemId: '19', accountingMonth: '2026-11', returnTab: 'PRODUCT_DETAIL' } })
+  assert.deepEqual(calls[1].query, { oaNo: 'OA-1', oaFormItemId: '19', accountingMonth: '2026-11',
+    focusModule: 'PRICE', returnTab: 'PRICE_SOURCE_SUPPLEMENT' })
 })
 function harness(focus, overrides = {}) {
   const calls = [], deps = { sourceRefresh: { check: async () => {} }, generation: 0, loading: ref(false), accessDenied: ref(false), documentError: ref(''), persistState() {},
     route: { params: {} }, productFeeReturn: ref(null), fixedSubmission: ref(''), isEntry: ref(false), scopedOaNo: ref(focus ? 'OA-1' : ''),
-    scopedItemId: ref(focus ? '19' : ''), scopedMonth: ref(focus ? '2026-11' : ''),
+    scopedItemId: ref(focus ? '19' : ''), scopedMonth: ref(focus ? '2026-11' : ''), fixedMonth: ref(focus ? '2026-11' : ''),
     filters: { taskStatus: '', accountingMonth: '2026-10', keyword: '', current: 1 },
-    records: ref([]), total: ref(0), summary: ref({}), canViewSupplementOverview: ref(false), selected: ref([]), personalDocuments: ref([]),
+    workbenchTable: ref(null), records: ref([]), total: ref(0), summary: ref({}), canViewSupplementOverview: ref(false), selected: ref([]), personalDocuments: ref([]),
     fetchTechnicalDataProducts: async params => { calls.push(params); return { records: [{ product: { oaFormItemId: 19 } }], total: 1, summary: { total: 1 }, canViewSupplementOverview: true } },
     showErrorOnce: failure => { throw failure }, emptySummary: () => ({}), ...overrides }
-  const load = new Function(...Object.keys(deps), `${functions('../src/views/technical-data/tasks/index.vue', ['load'])};return load`)(...Object.values(deps))
+  const load = new Function(...Object.keys(deps), `${functions('../src/views/technical-data/tasks/index.vue', ['clearSelection', 'load'])};return load`)(...Object.values(deps))
   return { calls, deps, load }
 }
 test('focused view requests only the current product and ignores old global month filters', async () => {
@@ -29,9 +35,49 @@ test('focused view requests only the current product and ignores old global mont
   assert.equal(h.calls.length, 1); assert.equal(h.calls[0].oaFormItemId, '19'); assert.equal(h.calls[0].accountingMonth, '2026-11'); assert.equal(h.calls[0].oaNo, 'OA-1')
   assert.equal(h.deps.records.value.length, 1); assert.equal(h.deps.loading.value, false)
 })
+test('从产品核算返回号发起的工作台查询没有产品过滤，锁定该单核算月', async () => {
+  const h = harness(true, { scopedItemId: ref(''), returnItemId: ref('19') })
+  await h.load()
+  assert.equal(h.calls[0].oaFormItemId, undefined)
+  assert.equal(h.calls[0].oaNo, 'OA-1')
+  assert.equal(h.calls[0].accountingMonth, '2026-11')
+})
 test('ordinary workbench keeps all-products behavior and its selected month', async () => {
   const h = harness(false); await h.load()
   assert.equal(h.calls[0].oaFormItemId, undefined); assert.equal(h.calls[0].oaNo, undefined); assert.equal(h.calls[0].accountingMonth, '2026-10')
+})
+
+test('翻页保留已勾选的产品，工作台刷新清空旧选择', async () => {
+  let clears = 0
+  const h = harness(false, { selected: ref([{ taskId: 3 }]), workbenchTable: ref({ clearSelection() { clears++ } }) })
+  h.deps.filters.current = 2
+  await h.load(true, true)
+  assert.deepEqual(h.deps.selected.value, [{ taskId: 3 }])
+  assert.equal(clears, 0)
+  await h.load()
+  assert.equal(clears, 1)
+  assert.deepEqual(h.deps.selected.value, [])
+})
+
+test('核算未结束或已换单时不会刷新分工，结束后保留选择按原单重读', async () => {
+  const calls = [], orderBatch = ref({ active: true, oaNo: 'OA-1', periodMonth: '2026-11' })
+  const trackedOrder = ref('OA-1'), fixedMonth = ref('2026-11')
+  const refresh = new Function('orderBatch', 'trackedOrder', 'fixedMonth', 'load',
+    `${functions('../src/views/technical-data/tasks/index.vue', ['refreshFinishedOrder'])};return refreshFinishedOrder`)(
+    orderBatch, trackedOrder, fixedMonth, (...args) => calls.push(args))
+  const current = { isCurrent: () => true }
+  await refresh(current)
+  orderBatch.value.active = false
+  await refresh({ isCurrent: () => false })
+  trackedOrder.value = 'OA-2'
+  await refresh(current)
+  trackedOrder.value = 'OA-1'
+  fixedMonth.value = '2026-12'
+  await refresh(current)
+  assert.deepEqual(calls, [])
+  fixedMonth.value = '2026-11'
+  await refresh(current)
+  assert.deepEqual(calls, [[false, true]])
 })
 
 
@@ -56,12 +102,26 @@ function openAssignedEditor({ lookup, reconcile }) {
   const errors = []
   const deps = { generation: 0, loading: ref(false), task: ref(null), workflow: ref(null), props: { taskId: 88 },
     confirmationReady: ref(false), refreshError: ref(''), directEntry: ref(false), activeModule: ref('AUXILIARY'),
+    editableScope: ref(['AUXILIARY']), product: ref(detail.products[0]),
+    findModule: (product, code) => product.modules.find(m => m.moduleType === code),
     visibleScope: ref(['AUXILIARY']), fetchTechnicalDataTask: lookup || (async () => detail),
     fetchTechnicalDataWorkflow: async () => state, openTechnicalMaterialGaps: reconcile,
     showErrorOnce: error => errors.push(error) }
   const load = new Function(...Object.keys(deps), `${functions('../src/components/technical-data/TechnicalDataProductEditor.vue', ['load'])}; return load`)(...Object.values(deps))
   return { load, deps, detail, state, errors }
 }
+
+test('可直接提交的产品先于列表权限加载时保留草稿检查结果，提交仍受权限限制', async () => {
+  const h = openAssignedEditor({ reconcile: async () => [] })
+  h.detail.taskStatus = 'UNASSIGNED'
+  h.detail.products[0].modules[1].moduleStatus = 'READY'
+  await h.load(false)
+  assert.equal(h.deps.directEntry.value, false)
+  assert.equal(h.deps.confirmationReady.value, true)
+  h.detail.products[0].modules[1].moduleStatus = 'EDITING'
+  await h.load(false)
+  assert.equal(h.deps.confirmationReady.value, false)
+})
 
 test('assigned technician can open the saved task when the API has no optional gap reconciliation endpoint', async () => {
   const h = openAssignedEditor({ reconcile: async () => { throw Object.assign(new Error('资源不存在'), { httpStatus: 404 }) } })

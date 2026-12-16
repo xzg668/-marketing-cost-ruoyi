@@ -110,6 +110,7 @@
 </template>
 
 <script setup>
+import { businessYear } from '../utils/businessTime.js'
 import WorkbookActions from '../components/WorkbookActions.vue'
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -129,7 +130,7 @@ import {
   resolveDepartmentFundEffectiveRate,
 } from './departmentFundRateImportUtils'
 
-const currentYear = new Date().getFullYear()
+const currentYear = businessYear()
 const loading = ref(false)
 const importing = ref(false)
 const dialogVisible = ref(false)

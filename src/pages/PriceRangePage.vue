@@ -174,6 +174,7 @@
 </template>
 
 <script setup>
+import { businessPricingMonth } from '../utils/businessTime.js'
 import PriceRowVoidButton from '../components/PriceRowVoidButton.vue'
 import PriceImportHistory from '../components/PriceImportHistory.vue'
 import { useUserStore } from '../store/modules/user'
@@ -214,7 +215,7 @@ const lastTemplate = ref(null)
 const dialogVisible = ref(false)
 const editingId = ref(null)
 
-const currentMonth = () => { const now = new Date(); return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}` }
+const currentMonth = businessPricingMonth
 const filters = ref({
   model: String(route.query.model || ''),
   materialCode: '',

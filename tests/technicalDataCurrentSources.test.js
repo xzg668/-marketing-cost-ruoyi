@@ -72,7 +72,7 @@ const ref = value => ({ value })
 function editorHarness(read) {
   let loads = 0, timer
   const deps = { product: ref({ oaFormItemId: 19 }), props: { taskId: 5 }, busy: ref(false), task: ref({ accountingMonth: '2026-11' }),
-    activeModule: ref('BOM'), formRef: ref(null), editable: ref(true), trialModule: ref(false), inputPending: ref(false), checkingSources: ref(false),
+    activeModule: ref('BOM'), financePackage: ref(false), formRef: ref(null), editable: ref(true), trialModule: ref(false), inputPending: ref(false), checkingSources: ref(false),
     activePreview: null, lastInputKey: '', inputCheckTimer: null, setTimeout: fn => { timer = fn; return 1 }, clearTimeout: () => { timer = null },
     sourceGeneration: 0, previewTechnicalData: read, currentCheck: ref({ sourceRevision: 'A' }), sourceError: ref(''),
     confirmationReady: ref(true), dirty: ref(true), readOnly: ref(false), revision: ref(0), load: async () => { loads++ } }
@@ -196,4 +196,46 @@ test('switching a clean module shares the same full product check, but a new sav
   finish({ sourceRevision: 'B', technicalReadiness: 'READY' })
   await updated
   assert.equal(h.deps.currentCheck.value.sourceRevision, 'B')
+})
+
+test('已就绪产品切回 BOM 时，首次加载表单不撤销提交资格', async () => {
+  const h = editorHarness(async () => ({ sourceRevision: 'v2', technicalReadiness: 'READY', modules: [] }))
+  h.deps.dirty.value = false
+  h.deps.currentCheck.value = null
+  h.formBusy(true)
+  h.formBusy(false)
+  await h.completeGroup()
+  assert.equal(h.deps.confirmationReady.value, true)
+  h.deps.activeModule.value = 'SOLDER'
+  h.formBusy(true)
+  h.formBusy(false)
+  assert.equal(h.deps.confirmationReady.value, true)
+})
+
+test('已核对的 BOM 下载原表不会撤销提交资格，实际修改仍须再检查', async () => {
+  const h = editorHarness(async () => ({ sourceRevision: 'v1', technicalReadiness: 'READY', modules: [] }))
+  h.deps.dirty.value = false
+  h.deps.formRef.value = { autoSaveBom: true }
+  await h.refresh()
+  h.formBusy(true)
+  assert.equal(h.deps.busy.value, true)
+  h.formBusy(false)
+  await h.completeGroup()
+  assert.equal(h.deps.confirmationReady.value, true)
+  h.invalidateInputs()
+  assert.equal(h.deps.confirmationReady.value, false)
+})
+test('本单财务只在获准核对包装时预览本次输入，退出包装后不携带草稿', async () => {
+  const calls = []
+  const h = editorHarness(async (_, input) => { calls.push(input); return { technicalReadiness: 'READY' } })
+  h.deps.readOnly.value = true
+  h.deps.activeModule.value = 'PACKAGE'
+  h.deps.financePackage.value = true
+  h.deps.formRef.value = { getPreviewInputs: () => ({ packaging: { items: [{ confirmedUnitPrice: '12' }] } }) }
+  await h.refresh()
+  assert.equal(calls[0].inputs.packaging.items[0].confirmedUnitPrice, '12')
+  h.deps.financePackage.value = false
+  h.deps.activeModule.value = 'SOLDER'
+  await h.refresh()
+  assert.equal(calls[1].inputs, undefined)
 })

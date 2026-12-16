@@ -3,11 +3,7 @@ const numberOrZero = (value) => {
   return Number.isFinite(parsed) ? parsed : 0
 }
 
-export const currentPricingMonth = (date = new Date()) => {
-  const year = date.getFullYear()
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  return `${year}-${month}`
-}
+export { businessPricingMonth as currentPricingMonth } from '../utils/businessTime.js'
 
 export const priceLinkedTemplateText = (templateType) => {
   const normalized = String(templateType || '').toUpperCase()

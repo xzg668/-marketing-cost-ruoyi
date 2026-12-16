@@ -144,7 +144,7 @@
           </el-table-column>
           <el-table-column label="是否 OEM" width="94" align="center">
             <template #default="{ row }">
-              <div class="oem-cell">
+              <div class="oem-cell" :title="row.oem ? '压缩机按专用费率计算营业费用，其他 OEM 产品取三项费用率表中的 OEM 费用率' : undefined">
                 <el-select v-if="canEditOem" :model-value="Boolean(row.oem)" aria-label="是否 OEM" size="small"
                   :disabled="batchRun?.active || oemSavingId !== '' || Boolean(actionLoadingId)"
                   @change="saveOemSelection(row, $event)">
@@ -152,8 +152,16 @@
                   <el-option label="是" :value="true" />
                 </el-select>
                 <span v-else>{{ row.oem ? '是' : '否' }}</span>
-                <el-button v-if="row.oem && canUseOemConfig && row.materialNo" link type="primary" size="small"
-                  @click="openOemConfig(row)">去配置 OEM</el-button>
+                <template v-if="row.oem && !row.oemCompressor">
+                  <span class="oem-aux-label">是否需要辅料</span>
+                  <el-select v-if="canEditOem" :model-value="Boolean(row.oemAuxiliaryRequired)" aria-label="是否需要辅料" size="small"
+                    :disabled="batchRun?.active || oemSavingId !== '' || Boolean(actionLoadingId)"
+                    @change="saveOemSelection(row, true, $event)">
+                    <el-option label="否" :value="false" />
+                    <el-option label="是" :value="true" />
+                  </el-select>
+                  <span v-else>{{ row.oemAuxiliaryRequired ? '是' : '否' }}</span>
+                </template>
               </div>
             </template>
           </el-table-column>
@@ -170,7 +178,7 @@
               <el-tag class="product-status-tag" :type="workflowStatusTagType(row.workflow?.bomStatus)" effect="plain">
                 {{ row.workflow?.bomStatusLabel || '待检查' }}
               </el-tag>
-              <DrawingVerificationPanel v-if="row.electronicDrawingAccountingMonth" inline class="product-drawing"
+              <DrawingVerificationPanel v-if="!row.oemCompressor && row.electronicDrawingAccountingMonth" inline class="product-drawing"
                 :oa-no="oaNo" :item-id="row.id" :accounting-month="row.electronicDrawingAccountingMonth"
                 :readonly="detail.oaWorkflow?.canCost === false" @state-change="onDrawingState" />
             </template>
@@ -519,23 +527,23 @@ const closedCount = computed(() => (detail.value.items || []).filter(closedVersi
 const allClosed = computed(() => closedCount.value > 0 && closedCount.value === detail.value.items.length)
 function closedVersion(row) { return detail.value.monthClose?.lockedVersions?.[row.id] }
 const oemSavingId = ref('')
-const canUseOemConfig = computed(() => user.roles.some(role => ['admin', 'bu_director', 'bu_staff']
-  .includes(String(role).toLowerCase())))
-const canEditOem = computed(() => canUseOemConfig.value && detail.value.oaWorkflow?.canCost !== false)
+const canEditOem = computed(() => detail.value.oaWorkflow?.canCost !== false &&
+  user.roles.some(role => ['admin', 'bu_director', 'bu_staff'].includes(String(role).toLowerCase())))
 const drawingStates = reactive({})
 const productRows = computed(() => withQuoteItemWorkflow(detail.value, drawingStates, materialState.value).items)
 const productSearch = ref('')
 const filteredProductRows = computed(() => filterQuoteProducts(productRows.value, productSearch.value))
 
-async function saveOemSelection(row, enabled) {
-  if (oemSavingId.value || enabled === Boolean(row.oem)) return
+async function saveOemSelection(row, enabled, auxiliary = false) {
+  const expectedAuxiliary = Boolean(row.oemAuxiliaryRequired)
+  if (oemSavingId.value || (enabled === Boolean(row.oem) && auxiliary === expectedAuxiliary)) return
   const scope = captureScope()
   oemSavingId.value = String(row.id)
   try {
-    const saved = await updateQuoteItemOem(scope.oaNo, row.id, enabled, Boolean(row.oem))
+    const saved = await updateQuoteItemOem(scope.oaNo, row.id, enabled, Boolean(row.oem), auxiliary, expectedAuxiliary)
     if (!scope.isCurrent()) return
     const item = detail.value.items?.find(item => item.id === row.id)
-    if (item) item.oem = saved
+    if (item) Object.assign(item, { oem: saved, oemAuxiliaryRequired: saved && auxiliary })
     await refreshQuoteState(false)
   } catch (error) {
     if (scope.isCurrent() && !error?.userNotified) ElMessage.error(error?.message || '保存 OEM 标记失败')
@@ -544,12 +552,6 @@ async function saveOemSelection(row, enabled) {
   }
 }
 
-function openOemConfig(row) {
-  router.push({ path: '/base/oemProductConfig', query: {
-    oaNo: oaNo.value, itemId: String(row.id), unit: user.businessUnitType,
-    productCode: row.materialNo, productModel: row.sunlModel, productSpec: row.spec, productName: row.productName,
-  } })
-}
 const currentCostSummary = computed(() => quoteCurrentCostSummary(productRows.value))
 const drawingReviewCount = computed(() => productRows.value.filter(isDrawingReview).length)
 function isDrawingReview(row) { return row.workflow?.currentStatus === 'E_DRAWING_WAIT_REVIEW' }
@@ -589,7 +591,9 @@ const { state: finalState, loading: finalLoading, sending: finalSending, error: 
 function needsCostRecalculation(row) { return finalCosts.value.get(String(row.id))?.status === 'STALE' }
 function displayCostStatus(row) { return quoteItemCostStatus(row, finalCosts.value.get(String(row.id))) }
 function canRegenerateCost(row) {
-  return finalCosts.value.get(String(row.id))?.status === 'READY'
+  const retryOem = row.oem && row.costingWorkspace?.workspaceStatus === 'WAIT_TECH_DATA'
+    && canEditOem.value && !batchRun.value?.active
+  return (retryOem || finalCosts.value.get(String(row.id))?.status === 'READY')
     && detail.value.oaWorkflow?.canCost !== false
 }
 watch(detail, () => { if (detail.value.oaNo) finalSubmission.refresh() })
@@ -928,7 +932,9 @@ async function submitSingleProductCosting(row, reason, periodMonth) {
     const result = reason === 'ELECTRONIC_DRAWING_RESOLVED'
       ? await submitQuoteProductCostRun(scope.oaNo, row.id, { reason }) : outcome?.product
     if (outcome && !result) {
-      ElMessage.warning(outcome.preparation.message)
+      const oemGap = outcome.checks?.find(check =>
+        String(check.oaFormItemId) === String(row.id) && check.errorCode === 'OEM_RATE_MISSING')
+      ElMessage.warning(oemGap?.message || outcome.preparation.message)
       await loadDetail()
       return
     }
@@ -1003,6 +1009,7 @@ onMounted(loadDetail)
 <style scoped>
 .oem-cell { display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .oem-cell .el-select { width: 64px; }
+.oem-aux-label { font-size: 12px; line-height: 18px; white-space: nowrap; }
 .current-cost-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 24px; padding: 12px 16px; border: 1px solid #e4e9f1; border-radius: 6px; background: #fff; font-size: 13px; }
 .current-cost-summary__title { font-size: 14px; font-weight: 600; color: #344054; }
 .current-cost-summary--error .current-cost-summary__title { color: #b42318; }

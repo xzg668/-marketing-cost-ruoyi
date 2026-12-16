@@ -115,6 +115,7 @@
 </template>
 
 <script setup>
+import { businessDate } from '../utils/businessTime.js'
 // BomFlattenPanel —— 阶段 C；ready 门控由父页面从阶段 B 的成功状态传入
 import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -134,7 +135,7 @@ const form = ref({
   oaNo: '',
   topProductCode: '',
   bomPurpose: '',
-  asOfDate: props.defaultAsOfDate || new Date().toISOString().slice(0, 10),
+  asOfDate: props.defaultAsOfDate || businessDate(),
 })
 
 const loading = ref(false)

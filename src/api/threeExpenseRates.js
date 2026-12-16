@@ -14,3 +14,10 @@ export const updateThreeExpenseRate = (id, body) =>
 
 export const deleteThreeExpenseRate = (id) =>
   request(`/api/v1/three-expense-rates/${id}`, { method: 'DELETE' })
+
+const compressorRatePath = '/api/v1/three-expense-rates/compressor-oem'
+
+export const fetchCompressorOemRate = () => request(compressorRatePath)
+
+export const saveCompressorOemRate = (rate, expectedRevision) =>
+  request(compressorRatePath, { method: 'PUT', body: { rate, expectedRevision } })

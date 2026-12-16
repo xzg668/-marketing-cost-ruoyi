@@ -75,3 +75,19 @@ test('technical purchase and processing fees display the entered identity instea
   assert.equal(drawingPriceLabel('DRAW-P:ABC'), 'ABC')
   assert.equal(drawingPriceLabel('001', '规格'), '001')
 })
+
+test('OEM 压缩机按型号补固定价，旧公式不带入，普通物料保留公式选择', () => {
+  const check = { gaps: { records: [{ gapType: 'MISSING_PRICE', materialName: '压缩机' }] } }
+  const view = priceEntryPreview(check, { item: { oemCompressor: true, sunlModel: 'Driver set' },
+    bomRows: [{ materialCode: '', unit: '件', priceOrgCode: '210' }] })
+  const [row] = view.requirements.items
+  assert.equal(row.specification, 'Driver set')
+  const data = priceDraft({ entryMode: 'MANUAL', formula: '1 + 2' }, row)
+  assert.equal(data.entryMode, 'FIXED')
+  assert.equal(data.formula, '')
+  data.unitPrice = '1250'
+  assert.deepEqual(pricePayload({ [row.itemKey]: data }, [row], 2, 'current').items,
+    [{ itemKey: row.itemKey, entryMode: 'FIXED', unitPrice: '1250', notes: null }])
+  assert.throws(() => pricePayload({ [row.itemKey]: priceDraft() }, [row], 2, 'current'), /固定/)
+  assert.equal(priceDraft().entryMode, 'REFERENCE')
+})

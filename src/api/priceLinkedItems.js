@@ -12,6 +12,9 @@ export const createLinkedItem = (body) =>
 export const updateLinkedItem = (id, body) =>
   request(`/api/v1/price-linked/items/${id}`, { method: 'PATCH', body })
 
+export const updateLinkedNetWeight = (id, body) =>
+  request(`/api/v1/price-linked/items/${id}/net-weight`, { method: 'PATCH', body, suppressErrorToast: true })
+
 export const deleteLinkedItem = (id) =>
   request(`/api/v1/price-linked/items/${id}`, { method: 'DELETE' })
 

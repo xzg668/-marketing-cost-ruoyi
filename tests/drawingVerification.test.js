@@ -131,3 +131,8 @@ test('外部链接只允许完整 HTTP/HTTPS，九字段文本不改变前导零
   assert.equal(drawingText('001'), '001'); assert.equal(drawingText('0.1250'), '0.1250')
   assert.equal(drawingText(null), '未提供'); assert.equal(drawingText(''), '（空）'); assert.equal(drawingText('0'), '0')
 })
+
+test('只有图库明确无图才提示无图，普通 404 仍提示失败', () => {
+  assert.equal(drawingTaskLabel({ taskState: 'FAILED', errorCode: 'PLM_NOT_FOUND' }), '未找到图纸')
+  assert.equal(drawingTaskLabel({ taskState: 'FAILED', errorCode: 'HTTP_ERROR' }), '核验失败')
+})

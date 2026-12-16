@@ -1,3 +1,5 @@
+import { drawingNotFound } from './drawingVerification.js'
+
 const STATE_META = Object.freeze({
   DRAFT: { label: '已就绪', type: 'success' },
   NOT_PREPARED: { label: '待发起核算', type: 'info' },
@@ -95,6 +97,31 @@ export function buildQuoteEffectiveBomTree(nodes) {
   return roots
 }
 
+// 只解释明确的办理状态。已有树、混合错误和历史结果保留原展示。
+export function technicalBomWait(tree, { workspace, bomStatus, drawing, deferred = false } = {}) {
+  if (!tree || tree.nodes?.length || tree.blockIssues?.length > 1) return null
+  // 直接进入成本结果时尚未请求计价树，只使用本次工作区已保存的缺口。
+  const resultOnly = deferred && !tree.state && !tree.blockIssues?.length
+  const issue = resultOnly ? workspace?.lastErrorCode : tree.blockIssues?.[0]?.issueCode
+  switch (issue) {
+    case 'BOM_MISSING':
+      // 未分派时还没有技术草稿。只有当前产品两处来源都明确缺失，才引导补整份 BOM。
+      if ((!resultOnly && tree.state !== 'BLOCKED') || workspace?.workspaceStatus !== 'WAIT_BOM'
+          || workspace.lastErrorCode !== 'BOM_MISSING' || bomStatus?.bomStatus !== 'NO_BOM'
+          || drawing?.sourceVersionId || !drawingNotFound(drawing?.current)) return null
+      return {
+        summary: '缺少 BOM，待技术补录', label: '待技术补录', type: 'warning',
+        message: 'U9 未查到可用 BOM，电子图库未找到对应图纸。请在技术补录中上传 BOM 或参考成品 BOM。',
+      }
+    case 'TECHNICAL_BOM_WAIT_APPROVAL':
+      return { label: '待领导审批', type: 'info', message: '技术已提交 BOM。审批通过后，刷新即可查看计价明细。' }
+    case 'TECHNICAL_BOM_NOT_SUBMITTED':
+      return { label: '待技术补录', type: 'info', message: '技术正在补录 BOM，提交并审批通过后可查看计价明细。' }
+    default:
+      return null
+  }
+}
+
 export function effectiveBomStateMeta(state) {
   return STATE_META[normalizeCode(state)] || { label: '待加载', type: 'info' }
 }
@@ -102,6 +129,21 @@ export function effectiveBomStateMeta(state) {
 export function effectiveBomCanPrepare(response) {
   const value = normalizeQuoteEffectiveBom(response)
   return value.state === 'DRAFT' && value.nodes.length > 0 && value.blockIssues.length === 0
+}
+
+/** 已审批的技术树由后端提供，草稿和待审批版本没有可用于核算的节点。 */
+export function usesTechnicalBom(tree, page) {
+  return !!tree?.oaFormItemId && String(tree.oaFormItemId) === String(page?.item?.id)
+    && !!tree.costPeriodMonth && tree.costPeriodMonth === page.periodMonth
+    && ['TECH_UPLOAD', 'TECH_REFERENCE'].includes(tree.nodes?.[0]?.sourceBomType)
+    && effectiveBomCanPrepare(tree)
+}
+
+export function canPrepareTechnicalBom(tree, page) {
+  const workspace = page?.costingWorkspace
+  return usesTechnicalBom(tree, page) && !page.quotationBlockedByReprice
+    && !page.buildBatchId && !workspace?.currentBomBuildBatchId
+    && !workspace?.currentCostVersionId && !page.latestCostRun?.id
 }
 
 /** 后端当前工作区指针与本次返回的 BOM 明细构建一致，才可直接进入第 2 步。 */

@@ -1,6 +1,11 @@
 <template>
   <el-tree-select
-    :model-value="modelValue"
+    :model-value="multiple ? selectedIds : modelValue"
+    :multiple="multiple"
+    :reserve-keyword="false"
+    :collapse-tags="multiple"
+    :max-collapse-tags="2"
+    collapse-tags-tooltip
     :data="tree"
     :cache-data="selectedCache"
     :default-expanded-keys="expandedKeys"
@@ -36,13 +41,13 @@
         <span class="directory-branch-name">{{ data.label }}</span>
         <span class="directory-branch-count">{{ data.count }}</span>
       </div>
-      <div v-else class="directory-person" :class="{ 'directory-person--selected': data.value === modelValue }" :title="data.title">
+      <div v-else class="directory-person" :class="{ 'directory-person--selected': selectedIds.includes(data.value) }" :title="data.title">
         <span class="directory-avatar" aria-hidden="true">{{ Array.from(data.person.name || '?')[0] }}</span>
         <span class="directory-person-info">
           <span class="directory-person-name">{{ data.person.name }}</span>
           <span class="directory-person-detail"><span class="directory-employee-no">{{ data.person.employeeNo }}</span><span v-if="data.person.position" class="directory-position">{{ data.person.position }}</span></span>
         </span>
-        <svg v-if="data.value === modelValue" class="directory-selected-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-label="已选择"><path d="m5 12 4 4L19 6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+        <svg v-if="selectedIds.includes(data.value)" class="directory-selected-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-label="已选择"><path d="m5 12 4 4L19 6" stroke-linecap="round" stroke-linejoin="round" /></svg>
       </div>
     </template>
     <template #loading><div class="directory-empty"><span class="directory-loading-dot" />正在查找人员…</div></template>
@@ -56,6 +61,7 @@
     <template #footer>
       <div class="directory-footer" role="status">
         <span v-if="people.length >= RESULT_LIMIT">当前展示前 {{ RESULT_LIMIT }} 人，请搜索缩小范围</span>
+        <span v-else-if="multiple">已选 {{ selectedIds.length }} 人 · 可继续搜索添加</span>
         <span v-else>展开部门选择人员 · 悬停查看完整归属</span>
         <span class="directory-key-hint">↑ ↓ 选择</span>
       </div>
@@ -66,30 +72,32 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { fetchTechnicalDataAssignees } from '../../api/technicalDataTasks'
-import { buildTechnicalDataPeopleTree, technicalDataPersonLabel } from '../../utils/technicalDataPeople'
+import { buildTechnicalDataPeopleTree, selectedTechnicalPeople, technicalDataPersonLabel } from '../../utils/technicalDataPeople'
 
 const props = defineProps({
-  modelValue: Number,
-  selectedPerson: Object,
+  modelValue: [Number, Array],
+  multiple: Boolean,
   disabled: Boolean,
   clearable: { type: Boolean, default: true },
   ariaLabel: { type: String, default: '选择技术员' },
 })
-const emit = defineEmits(['update:modelValue', 'change-person'])
+const emit = defineEmits(['update:modelValue', 'visible-change'])
 const RESULT_LIMIT = 100
 const people = ref([]), loading = ref(false), error = ref(''), keyword = ref('')
 const selected = ref(null)
 let generation = 0
 
 const tree = computed(() => buildTechnicalDataPeopleTree(people.value))
-const selectedCache = computed(() => selected.value ? [{ value: selected.value.userId, label: technicalDataPersonLabel(selected.value) }] : [])
+const selection = computed(() => props.multiple ? (props.modelValue || []) : (selected.value ? [selected.value] : []))
+const selectedIds = computed(() => selection.value.map(person => person.userId))
+const selectedCache = computed(() => selection.value.map(person => ({ value: person.userId, label: technicalDataPersonLabel(person) })))
 const expandedKeys = computed(() => tree.value.flatMap(division => [division.value, ...division.children.filter(node => node.kind === 'department').map(node => node.value)]))
 // 搜索已由接口按姓名、工号和完整部门执行，不再用节点短标签二次过滤。
 const keepRemoteResult = () => true
 
-watch(() => [props.modelValue, props.selectedPerson], () => {
+watch(() => props.modelValue, () => {
+  if (props.multiple) return
   if (props.modelValue == null) selected.value = null
-  else if (props.selectedPerson?.userId === props.modelValue) selected.value = props.selectedPerson
   else if (selected.value?.userId !== props.modelValue) selected.value = people.value.find(person => person.userId === props.modelValue) || null
 }, { immediate: true })
 
@@ -114,17 +122,21 @@ async function search(query = '') {
 }
 
 function selectPerson(value) {
+  if (props.multiple) {
+    emit('update:modelValue', selectedTechnicalPeople(value, selection.value, people.value))
+    return
+  }
   const person = people.value.find(item => item.userId === value) || (selected.value?.userId === value ? selected.value : null)
   // 部门节点只用于展开，提交的身份必须来自实际人员记录。
   if (value != null && value !== '' && !person) return
   selected.value = person
   emit('update:modelValue', person?.userId ?? null)
-  emit('change-person', person)
 }
 
 function onVisibleChange(open) {
+  emit('visible-change', open)
   if (open) search(keyword.value)
-  else { generation++; loading.value = false }
+  else { generation++; loading.value = false; keyword.value = '' }
 }
 onBeforeUnmount(() => { generation++ })
 </script>

@@ -42,6 +42,7 @@
           <el-button @click="resetFilters">重置</el-button>
         </el-form-item>
       </el-form>
+      <CompressorOemRate />
     </el-card>
 
     <el-card shadow="never">
@@ -144,6 +145,8 @@
 </template>
 
 <script setup>
+import { businessYear } from '../utils/businessTime.js'
+import CompressorOemRate from './CompressorOemRate.vue'
 import WorkbookActions from '../components/WorkbookActions.vue'
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -246,7 +249,7 @@ const resetFilters = () => {
 const openCreate = () => {
   editingId.value = null
   formModel.value = {
-    periodYear: new Date().getFullYear(),
+    periodYear: businessYear(),
     productCategory: '',
     productLine: '',
     applicantDepartment: '',
@@ -374,7 +377,7 @@ const handleFileChange = async (uploadFile) => {
     const sheet = workbook.Sheets[workbook.SheetNames[0]]
     const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', raw: false })
     const { rows: dataRows, errors } = parseThreeExpenseRateRows(rows, {
-      defaultPeriodYear: filters.value.periodYear || new Date().getFullYear(),
+      defaultPeriodYear: filters.value.periodYear || businessYear(),
     })
     if (errors.length > 0) {
       const preview = errors.slice(0, 5).map((item) => item.message).join('；')

@@ -339,6 +339,7 @@
 </template>
 
 <script setup>
+import { businessPricingMonth } from '../../../utils/businessTime.js'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -433,10 +434,7 @@ const gapTypeMap = optionMap(PRICE_PREPARE_GAP_TYPE_OPTIONS)
 const pushStatusMap = optionMap(PRICE_PREPARE_GAP_PUSH_STATUS_OPTIONS)
 const summaryStatusMap = optionMap(PRICE_PREPARE_SUMMARY_STATUS_OPTIONS)
 
-const currentMonthText = () => {
-  const date = new Date()
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
-}
+const currentMonthText = () => businessPricingMonth()
 
 const candidateKey = (row) => `${row?.oaNo || ''}__${row?.topProductCode || ''}`
 const enrichCandidate = (row) => ({ ...row, candidateKey: candidateKey(row) })

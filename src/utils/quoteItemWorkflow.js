@@ -1,6 +1,7 @@
 import { carriedForwardPriceCount, priceReadyLabel } from './pricePrepareDisplay.js'
 import { currentSupplementWorkspace, productSupplement } from './technicalDataGaps.js'
 import { resolvedDrawingMismatch } from './drawingPreparation.js'
+import { oemRateGapMessage } from './quoteRequestWorkbench.js'
 
 const READY_BOM_STATUSES = new Set([
   'SYNCED',
@@ -98,16 +99,16 @@ export function quoteItemWorkflow(item, drawingWorkspace) {
   const workspaceStatus = String(workspace?.workspaceStatus || '').toUpperCase()
   const calculated = item?.calcStatus === '已核算' || Boolean(item?.confirmedCostVersionId)
   const bom = item?.bomStatus
-  const storedBomStatus = String(bom?.bomStatus || 'NOT_CHECKED').toUpperCase()
+  const storedBomStatus = item?.oemCompressor ? 'AVAILABLE' : String(bom?.bomStatus || 'NOT_CHECKED').toUpperCase()
   // 旧报价接收时会为无料号产品保存 NO_BOM，首次核算检查前没有实际缺口结论。
   const bomStatus = storedBomStatus === 'NO_BOM' && !bom.checkedAt && !bom.errorMessage
     && workspaceStatus !== 'WAIT_BOM' && !calculated ? 'NOT_CHECKED' : storedBomStatus
   const bomReady = READY_BOM_STATUSES.has(bomStatus)
   const historyPriceCount = carriedForwardPriceCount(workspace?.carriedForwardPriceCount)
-  const drawing = drawingBomProgress(item, drawingWorkspace)
+  const drawing = item?.oemCompressor ? null : drawingBomProgress(item, drawingWorkspace)
   const base = {
     bomStatus: drawing?.bomStatus || (bomReady ? 'AVAILABLE' : bomStatus),
-    bomStatusLabel: drawing?.bomStatusLabel || BOM_STATUS_LABELS[bomStatus] || 'BOM状态已保存',
+    bomStatusLabel: item?.oemCompressor ? '整机取价' : drawing?.bomStatusLabel || BOM_STATUS_LABELS[bomStatus] || 'BOM状态已保存',
     assigneeName: item?.technicianName || '',
   }
 
@@ -160,6 +161,12 @@ export function quoteItemWorkflow(item, drawingWorkspace) {
       '请重新发起核算，按当前取价顺序检查价格', '财务报价')
   }
   if (workspaceStatus === 'WAIT_PRICE') {
+    const oemGap = oemRateGapMessage(workspace)
+    if (oemGap) {
+      return state(base, 'MISSING', '缺OEM费率', 'MISSING_PRICE', '缺OEM费率',
+        calculated ? 'RESTART_COSTING' : 'START_COSTING', calculated ? '重新核算本产品' : '核算本产品',
+        oemGap, '财务报价')
+    }
     const code = String(workspace?.lastErrorCode || '').toUpperCase()
     const ratioOnly = code === 'SUPPLIER_RATIO_REVIEW_REQUIRED'
     const mixed = code === 'PRICE_AND_SUPPLIER_RATIO_MISSING'
@@ -211,7 +218,7 @@ export function quoteItemWorkflow(item, drawingWorkspace) {
     bomInProgress ? 'BOM处理中' : missingBom ? '待补BOM' : '未开始',
     missingBom || bomInProgress ? 'VIEW_COSTING_GAP' : 'START_COSTING',
     missingBom || bomInProgress ? '查看缺口' : '核算本产品',
-    item?.bomStatus?.errorMessage || '显示报价与核算工作区已保存的状态',
+    item?.oemCompressor ? '按料号或型号取整机价并计入 OEM 费用' : item?.bomStatus?.errorMessage || '显示报价与核算工作区已保存的状态',
   )
 }
 
@@ -238,6 +245,7 @@ function drawingBomProgress(item, workspace) {
   if (current?.taskState === 'REQUESTING' || (!current && stage === 'QUERYING_E_DRAWING')) {
     return progress('BOM_IN_PROGRESS', '图库获取中', 'BOM_IN_PROGRESS', '图库获取中', '正在获取电子图库明细。')
   }
+  if (current?.taskState === 'FAILED' && current.errorCode === 'PLM_NOT_FOUND') return null
   if (current?.taskState === 'FAILED') {
     return progress('E_DRAWING_FAILED', '图库获取失败', 'E_DRAWING_FAILED', '图库获取失败',
       current.errorMessage || '电子图库获取失败，请在电子图库栏重新获取。')

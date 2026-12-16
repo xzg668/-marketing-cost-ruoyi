@@ -21,7 +21,8 @@
       </div>
       <button v-for="node in pendingNodes" :key="node.sourceNodeId" type="button" class="task-row"
         :aria-expanded="String(node.sourceNodeId) === String(activeNodeId)" :disabled="busy" @click="toggle(node)">
-        <strong>{{ node.name }}</strong><span>{{ node.drawingNo }}</span>
+        <strong>{{ node.name }}<small class="drawing-location">{{ locationLabel(node) }}</small></strong>
+        <span>{{ node.drawingNo }}</span>
         <template v-if="node.recipeComponents?.length">
           <span><span v-for="part in node.recipeComponents" :key="part.model" class="recipe-line">{{ part.model }} · {{ part.materialNo || (part.candidates?.length ? '待选料号' : '按型号') }} · {{ drawingRecipePrice(manufacturing.priceRequirements, part.priceKey || part.materialNo, part.unit) }}</span></span>
           <b>{{ canFillManufacturing ? '填写组分用料' : '待补组分用料' }}</b>
@@ -110,7 +111,7 @@ import TechnicalDataDrawingForm from './TechnicalDataDrawingForm.vue'
 import TechnicalDataManufacturingForm from './TechnicalDataManufacturingForm.vue'
 import TechnicalCompleteBomForm from './TechnicalCompleteBomForm.vue'
 
-import { canConfirmDrawingRelations, drawingRecipeChildIds, drawingRecipePrice, pendingDrawingNodes, supplyLabels } from '../../utils/technicalBomWorkbench'
+import { canConfirmDrawingRelations, drawingRecipeChildIds, drawingRecipePrice, drawingLocations, pendingDrawingNodes, supplyLabels } from '../../utils/technicalBomWorkbench'
 
 const props = defineProps({ productId: Number, oaNo: String, drawingEditable: Boolean, manufacturingEditable: Boolean, manufacturingTrial: Boolean,
   drawingVersionId: Number, manufacturingVersionId: Number, focusNodeId: String, focusVersion: String, historical: Boolean, priceEditable: Boolean, previewContext: Object, bomIssues: Array, sourceRevision: String })
@@ -135,6 +136,11 @@ const busy = computed(() => Object.values(busyParts).some(Boolean))
 const activeMaterial = ref(null)
 const taskView = computed(() => !props.historical)
 const pendingNodes = computed(() => pendingDrawingNodes(manufacturing.value))
+const locations = computed(() => drawingLocations(manufacturing.value?.source?.nodes))
+function locationLabel(node) {
+  const location = locations.value.get(String(node.sourceNodeId))
+  return [location?.path, location?.position].filter(Boolean).join(' · ')
+}
 const completedInputs = computed(() => {
   const saved = manufacturing.value?.saved
   const ids = new Set([...(saved?.items || []).map(row => String(row.parentSourceNodeId)),
@@ -167,11 +173,10 @@ const completedRows = computed(() => {
     const parentKey = drawing?.parentItemKey || node.parentSourceSequence
     const parent = (drawing?.parentItemKey && byKey.get(drawing.parentItemKey))
       || (node.parentSourceSequence && bySequence.get(node.parentSourceSequence))
-    const sequence = node.sourceSequence || drawing?.itemKey
-    const originalLine = /^G\d+:R(\d+)$/.exec(sequence || '')?.[1]
+    const location = locations.value.get(id)
     return {
-      node, parentName: parent?.name || (parentKey ? '下级零件' : '顶层零件'),
-      position: originalLine ? `原图第 ${originalLine} 行` : sequence,
+      node, parentName: location?.path || parent?.name || (parentKey ? '下级零件' : '顶层零件'),
+      position: location?.position || drawing?.itemKey,
       specification: drawing?.specification, quantity: drawing?.quantityPerParent ?? node.quantityPerParent,
       unit: drawing?.unit || supply?.unit || '',
       supply: supplyLabels[supply?.mode || node.supplyMode || node.effectiveShape] || (node.recipeComponents?.length ? '配方用料' : '—'),
@@ -301,7 +306,7 @@ async function saved(result) {
 }
 function completeSaved(result) { bomState.value = result; setDirty('complete', false); emit('saved', result) }
 const activeForm = computed(() => technicalPath.value ? completeForm.value : activeNodeId.value == null ? drawingForm.value : manufacturingForm.value)
-defineExpose({ getPreviewInputs: () => activeForm.value?.getPreviewInputs?.() || {}, save: next => activeForm.value?.save(next), canSave: computed(() => !busy.value && activeForm.value?.canSave) })
+defineExpose({ autoSaveBom: technicalPath, getPreviewInputs: () => activeForm.value?.getPreviewInputs?.() || {}, save: next => activeForm.value?.save(next), canSave: computed(() => !busy.value && activeForm.value?.canSave) })
 onBeforeUnmount(() => { generation++; entryGeneration++ })
 </script>
 
@@ -313,6 +318,7 @@ onBeforeUnmount(() => { generation++; entryGeneration++ })
 .task-head,.task-row { display:grid; grid-template-columns:minmax(80px,1fr) minmax(110px,1.4fr) minmax(80px,.85fr) minmax(72px,.8fr); }
 .task-head { gap:8px; padding:6px 12px; border-bottom:1px solid #d5dfe8; background:#f5f7fa; color:#626f7d; font-size:12px; }
 .task-row { width:100%; text-align:left; align-items:baseline; gap:8px; border:0; border-bottom:1px solid #dde4eb; padding:9px 12px; color:inherit; background:white; cursor:pointer; font:inherit; }
+.drawing-location { display:block; margin-top:3px; font-size:12px; font-weight:400; color:#536779; overflow-wrap:anywhere; }
 .task-row b { color:#225987; font-size:13px; }
 .recipe-line { display:block; overflow-wrap:anywhere; }
 .task-row .shape-cell { color:#34475a; }

@@ -36,6 +36,7 @@ for (const workspaceStatus of ['WAIT_PRICE', 'WAIT_PRICE_TYPE']) {
 }
 
 for (const [code, label, status] of [
+  ['OEM_RATE_MISSING', '缺OEM费率', 'MISSING_PRICE'],
   ['SUPPLIER_RATIO_REVIEW_REQUIRED', '缺供货比率', 'MISSING_SUPPLIER_RATIO'],
   ['PRICE_AND_SUPPLIER_RATIO_MISSING', '价格/供货比率待处理', 'MISSING_PRICE'],
   ['PRICE_MISSING', '价格待核对', 'MISSING_PRICE'],

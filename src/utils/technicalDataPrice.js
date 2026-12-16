@@ -11,9 +11,19 @@ export const PRICE_MODES = { REFERENCE: '参考已有公式', MANUAL: '自行填
 export function priceEntryPreview(check, workbench) {
   const materials = new Map(), issues = []
   const bom = (workbench?.bomRows || []).flatMap(row => [row, ...(row.rollupComponents || [])])
+  const compressor = workbench?.item?.oemCompressor
   for (const gap of check?.gaps?.records || []) {
     if (gap.gapType !== 'MISSING_PRICE' || isSupplierRatioGap(gap, check.supplierPriceReviews || [])) continue
     const code = gap.gapMaterialCode || gap.materialCode
+    if (compressor) {
+      const model = workbench.item.sunlModel || workbench.item.spec
+      const unit = bom[0]?.unit || '件'
+      materials.set(code || model, { itemKey: 'preview:compressor', materialNo: code || '', model,
+        specification: code ? null : model, name: workbench.item.productName || '压缩机', unit,
+        organizationCode: bom[0]?.priceOrgCode, roles: ['OEM_COMPRESSOR'], status: 'MISSING',
+        unitPrice: null, message: '请补录整机固定不含税单价' })
+      continue
+    }
     if (!code || materials.has(code)) continue
     const matches = bom.filter(row => (row.childCode || row.materialCode) === code)
     const units = new Set(matches.map(row => row.unit).filter(Boolean))
@@ -29,7 +39,10 @@ export function priceEntryPreview(check, workbench) {
     content: null, owners: [], issues: [], publications: [] }
 }
 
-export function priceDraft(item = {}) {
+export const fixedPriceOnly = row => row?.roles?.includes('OEM_COMPRESSOR') === true
+
+export function priceDraft(item = {}, row) {
+  if (fixedPriceOnly(row) && item.entryMode !== 'FIXED') item = { entryMode: 'FIXED' }
   return { entryMode: item.entryMode || 'REFERENCE', unitPrice: item.unitPrice ?? '', formula: item.formula || '',
     parameters: { blankWeight: '', netWeight: '', weightUnit: '', processFee: '', agentFee: '', feeUnit: '', ...item.parameters },
     reference: item.reference || null, notes: item.notes || '' }
@@ -50,7 +63,8 @@ const decimal = value => {
 
 export function pricePayload(drafts, requirements, expectedVersion, requirementsFingerprint) {
   const items = requirements.filter(row => ['MISSING', 'REVISION'].includes(row.status)).map(row => {
-    const value = drafts[row.itemKey] || priceDraft()
+    const value = drafts[row.itemKey] || priceDraft({}, row)
+    if (fixedPriceOnly(row) && value.entryMode !== 'FIXED') throw new Error('OEM 压缩机只能补录固定不含税单价')
     const item = { itemKey: row.itemKey, entryMode: value.entryMode, notes: value.notes.trim() || null }
     if (value.entryMode === 'FIXED') return { ...item, unitPrice: decimal(value.unitPrice) }
     const p = value.parameters

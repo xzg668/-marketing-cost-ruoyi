@@ -1,13 +1,13 @@
 <template>
   <section v-loading="loading" class="package-form">
     <template v-if="workspace">
-      <el-radio-group v-if="canEdit || previewData" v-model="mode" :disabled="busy" aria-label="包装录入方式" class="package-modes">
+      <el-radio-group v-if="!financeAdjustment && (canEdit || previewData)" v-model="mode" :disabled="busy" aria-label="包装录入方式" class="package-modes">
         <el-radio-button value="REFERENCE">参考整套包装</el-radio-button>
         <el-radio-button value="UPLOAD">上传包装表</el-radio-button>
         <el-radio-button value="MANUAL">自行录入</el-radio-button>
         <el-radio-button value="DIRECT_AMOUNT">直接填写</el-radio-button>
       </el-radio-group>
-      <p v-else class="hint">{{ modeLabels[mode] }} · 只读</p>
+      <p v-else-if="!financeAdjustment" class="hint">{{ modeLabels[mode] }} · 只读</p>
 
       <div v-if="mode === 'DIRECT_AMOUNT'" class="parent-quantity">
         <label for="direct-package-amount">包装费用（元／件） <em>*</em></label>
@@ -15,9 +15,26 @@
           :disabled="!canEdit || busy" placeholder="请填写每件产品的包装费用" />
       </div>
       <template v-else>
-        <TechnicalMaterialUpload v-if="canEdit && mode === 'UPLOAD'" type="PACKAGE" :disabled="busy"
+        <div v-if="financeAdjustment && showCosts" class="finance-actions">
+          <el-button :disabled="busy || costs.invalid > 0 || priceLoading" :loading="downloading" @click="downloadCosts">下载包装费用明细</el-button>
+          <span>清空单价可恢复系统取价。保存后仍由原办理人提交审批。</span>
+          <label class="upload-base">母件底数
+            <input v-model.trim="form.parentBaseQuantity" inputmode="decimal" aria-label="本次母件底数" :disabled="busy" /> 件
+          </label>
+        </div>
+        <TechnicalMaterialUpload v-else-if="!financeAdjustment && canEdit && mode === 'UPLOAD'" type="PACKAGE" :disabled="busy"
           :has-entries="Boolean(form.items.length)" :import-file="importFile">
-          <template #instructions>在首条明细填写母件底数，用量最多保留 8 位小数。未填料号时按型号／图号查价，保存后在「价格」中补齐缺价。</template>
+          <template v-if="showCosts">
+            <el-button :disabled="busy || costs.invalid > 0 || priceLoading" :loading="downloading" @click="downloadCosts">下载包装费用明细</el-button>
+            <label class="upload-base">母件底数
+              <input v-model.trim="form.parentBaseQuantity" inputmode="decimal" aria-label="本次母件底数" :disabled="busy" />
+              件
+            </label>
+          </template>
+          <template #instructions>
+            <template v-if="showCosts">修改用量或单价后即时试算，清空单价恢复系统取价。下载不保存修改。</template>
+            <template v-else>首条明细填写母件底数，用量最多保留 8 位小数。未填料号时按型号／图号查价。</template>
+          </template>
         </TechnicalMaterialUpload>
         <details v-if="mode === 'UPLOAD' && form.adjustments?.length" class="quantity-adjustments">
           <summary>{{ form.adjustments.length }} 处数值已四舍五入至 8 位小数，点击核对</summary>
@@ -55,7 +72,7 @@
           <span>BOM {{ form.source.bomVersion || '未提供版本号' }}</span>
           <span>来源母件底数：<strong>{{ form.source.parentBaseQuantity ?? '未提供，请核实后填写' }}</strong></span>
         </div>
-        <div v-if="mode === 'UPLOAD' && form.parentBaseQuantity" class="parent-quantity">
+        <div v-if="mode === 'UPLOAD' && !showCosts && form.parentBaseQuantity" class="parent-quantity">
           <span>模板带入的母件底数</span>
           <strong>{{ form.parentBaseQuantity }}</strong>
           <span>件产品</span>
@@ -73,8 +90,8 @@
           <el-button :disabled="!canEdit || busy" @click="form.items.push(packageRow())">新增包装子件</el-button>
         </div>
         <div class="table-scroll">
-          <table class="package-items">
-            <thead><tr><th>子件料号</th><th>名称 <em>*</em></th><th>型号／图号</th><th>规格</th><th>子件原始用量 <em>*</em></th><th>单位 <em>*</em></th><th>每产品用量</th><th v-if="canEdit">本月单价</th><th v-if="canEdit && mode !== 'UPLOAD'">操作</th></tr></thead>
+          <table class="package-items" :class="{ 'upload-costs': showCosts }">
+            <thead><tr><th>子件料号</th><th>名称 <em v-if="mode !== 'UPLOAD'">*</em></th><th>型号／图号</th><th v-if="showSpec">规格</th><th>子件原始用量 <em>*</em></th><th>单位 <em v-if="mode !== 'UPLOAD'">*</em></th><th>每产品用量</th><th v-if="canEdit">本月单价</th><th v-if="showCosts">单件金额（元）</th><th v-if="canEdit && mode !== 'UPLOAD'">操作</th></tr></thead>
             <tbody>
               <tr v-for="(row, index) in form.items" :key="row.sourceNodeId ? `source-${row.sourceParentNodeId}-${row.sourceNodeId}` : `manual-${index}`">
                 <td>
@@ -88,20 +105,44 @@
                 </td>
                 <td><input v-if="canEdit && mode !== 'UPLOAD' && !hasSource(row)" v-model="row.componentName" :aria-label="`第${index + 1}行名称`" :disabled="!canEdit || busy" maxlength="255" /><span v-else>{{ row.componentName || '未提供' }}</span></td>
                 <td><input v-if="canEdit && mode !== 'UPLOAD' && !hasSource(row)" v-model="row.componentModel" :aria-label="`第${index + 1}行型号`" :disabled="!canEdit || busy" maxlength="64" placeholder="型号即料号" /><span v-else>{{ row.componentModel || '未提供' }}</span></td>
-                <td><input v-if="canEdit && mode !== 'UPLOAD' && !hasSource(row)" v-model="row.componentSpec" :aria-label="`第${index + 1}行规格`" :disabled="!canEdit || busy" maxlength="255" /><span v-else>{{ row.componentSpec || '未提供' }}</span></td>
-                <td><input v-model="row.quantity"  :aria-label="`第${index + 1}行子件用量`" :readonly="mode === 'UPLOAD'" type="number" step="any" min="0" :disabled="!canEdit || busy" /></td>
-                <td><input v-if="canEdit && mode !== 'UPLOAD' && !hasSource(row)" v-model="row.unit" :aria-label="`第${index + 1}行单位`" :disabled="!canEdit || busy" maxlength="32" placeholder="如只、张" /><span v-else>{{ row.unit || '未提供' }}</span></td>
-                <td>{{ totalQuantity(row) }}</td>
-                <td v-if="canEdit">{{ priceLabel(row) }}</td>
+                <td v-if="showSpec"><input v-if="canEdit && mode !== 'UPLOAD' && !hasSource(row)" v-model="row.componentSpec" :aria-label="`第${index + 1}行规格`" :disabled="!canEdit || busy" maxlength="255" /><span v-else>{{ row.componentSpec || '未提供' }}</span></td>
+                <td class="quantity-column"><input v-if="showCosts" v-model.trim="row.quantity" :aria-label="`第${index + 1}行子件用量`" inputmode="decimal" :disabled="busy" />
+                  <input v-else v-model="row.quantity" :aria-label="`第${index + 1}行子件用量`" type="number" step="any" min="0" :disabled="!canEdit || busy" /></td>
+                <td class="unit-column"><input v-if="canEdit && mode !== 'UPLOAD' && !hasSource(row)" v-model="row.unit" :aria-label="`第${index + 1}行单位`" :disabled="!canEdit || busy" maxlength="32" placeholder="如只、张" /><span v-else>{{ row.unit || '未提供' }}</span></td>
+                <td class="usage-column">{{ showCosts ? display(costs.rows[index].perProduct) : totalQuantity(row) }}</td>
+                <template v-if="showCosts">
+                  <td class="price-column">
+                    <input :value="editing === row ? row.confirmedUnitPrice : costs.rows[index].price"
+                      inputmode="decimal" :aria-label="`第${index + 1}行本月单价`" :disabled="busy"
+                      :placeholder="costs.rows[index].automatic.message" :class="{ adjusted: costs.rows[index].edited }"
+                      @input="editing = row; row.confirmedUnitPrice = $event.target.value.trim()" @blur="editing = null" />
+                    <small v-if="costs.rows[index].edited && costs.rows[index].automatic.unitPrice != null" class="original-price">原价 {{ costs.rows[index].automatic.unitPrice }}</small>
+                  </td>
+                  <td class="line-cost">
+                    <span v-if="costs.rows[index].amount != null">{{ display(costs.rows[index].amount, 6) }}</span>
+                    <span v-else class="missing-cost" :title="costs.rows[index].automatic.message">{{ costs.rows[index].badInput ? '请核对数值' : costs.rows[index].automatic.message }}</span>
+                  </td>
+                </template>
+                <td v-else-if="canEdit">{{ priceLabel(row) }}</td>
                 <td v-if="canEdit && mode !== 'UPLOAD'"><el-button link type="danger" :disabled="!canEdit || busy" @click="form.items.splice(index, 1)">删除</el-button></td>
               </tr>
               <tr v-if="!form.items.length"><td :colspan="canEdit ? mode === 'UPLOAD' ? 8 : 9 : 7" class="empty">{{ canEdit ? emptyDetail : '暂无已保存包装明细' }}</td></tr>
             </tbody>
+            <tfoot v-if="showCosts">
+              <tr>
+                <td :colspan="showSpec ? 8 : 7">
+                  <span v-if="costs.invalid" class="missing-cost">请填写大于 0 的数值，最多 12 位整数、8 位小数</span>
+                  <span v-else-if="costs.missing && !priceLoading" class="missing-cost">{{ costs.missing }} 项待核实单价</span>
+                  包装费合计（元／件）
+                </td>
+                <td aria-live="polite">{{ costs.total == null ? priceLoading && !costs.invalid ? '查价中' : '待补齐' : display(costs.total, 6) }}</td>
+              </tr>
+            </tfoot>
           </table>
         </div>
         <el-alert v-if="canEdit && priceIssues.length" type="warning" :closable="false" :title="priceIssues.join('；')" />
       </template>
-      <el-alert v-if="workspace.issues.length && (mode !== 'DIRECT_AMOUNT' || workspace.packaging?.entryMode === mode)"
+      <el-alert v-if="!showCosts && workspace.issues.length && (mode !== 'DIRECT_AMOUNT' || workspace.packaging?.entryMode === mode)"
         type="warning" :closable="false" :title="workspace.issues.join('；')" />
     </template>
     <el-dialog v-model="childDialog" title="选择已有包装子件" width="980px" append-to-body>
@@ -123,12 +164,13 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { fetchTechnicalDataPackage, fetchTechnicalDataPackageReferences, fetchTechnicalDataPackageMaterials, previewPackagePrices, saveTechnicalDataPackage } from '../../api/technicalDataTasks'
+import { packageCostSummary } from '../../utils/technicalPackageCost.js'
 import { emptyPackage, packagePayload, packageRow, packageSourceRow, packageQuantityPerProduct } from '../../utils/technicalDataPackage'
 import TechnicalMaterialUpload from './TechnicalMaterialUpload.vue'
 import { exactPackageMaterial, packageMasterRow, readMaterialWorkbook } from '../../utils/technicalMaterialWorkbook.js'
 import { showErrorOnce } from '../../utils/errorHandler'
 
-const props = defineProps({ productId: Number, editable: Boolean, trial: Boolean, versionId: Number, previewData: Object, priceInspection: Object })
+const props = defineProps({ productId: Number, oaNo: String, month: String, product: String, financeAdjustment: Boolean, editable: Boolean, trial: Boolean, versionId: Number, previewData: Object, priceInspection: Object })
 const emit = defineEmits(['dirty', 'busy', 'saved'])
 const workspace = ref(null), loading = ref(false), saving = ref(false), searching = ref(false)
 const modeLabels = { MANUAL: '自行录入', REFERENCE: '参考整套包装', UPLOAD: '上传包装表', DIRECT_AMOUNT: '直接填写' }
@@ -173,19 +215,54 @@ watch([canEdit, () => props.productId, codesKey, () => props.priceInspection !==
   onCleanup(() => { current = false; clearTimeout(timer) })
 }, { immediate: true })
 
+const downloading = ref(false), editing = ref(null)
+const showCosts = computed(() => canEdit.value && mode.value === 'UPLOAD' && form.value.items.length > 0)
+const showSpec = computed(() => !showCosts.value || form.value.items.some(row => row.componentSpec))
+const priceLoading = computed(() => checkingPrices.value || props.priceInspection?.checking || props.priceInspection?.pending)
+const display = (n, digits = 8) => n == null ? '—' : n.toLocaleString('zh-CN', { useGrouping: false, minimumFractionDigits: digits === 6 ? 2 : 0, maximumFractionDigits: digits })
+
+function matchingPrice(row) {
+  const code = packageCode(row)
+  if (props.priceInspection === undefined) return priceRows.value.get(code)
+  const specification = String(row.componentSpec || row.componentModel || '').trim()
+  const matching = props.priceInspection.demands.filter(item => item.input.purpose === 'PACKAGE'
+    && (item.input.materialCode ? item.input.materialCode === code
+      : !row.fromMaterialMaster && !row.uploadedCode && item.input.specification === specification)
+    && item.input.unit === String(row.unit || '').trim())
+  if (matching.length === 1) return matching[0]
+  const exact = matching.filter(item => String(item.input.specification || '').trim() === String(row.componentSpec || '').trim())
+  return exact.length === 1 ? exact[0] : null
+}
+function automaticPrice(row) {
+  if (props.priceInspection?.error || priceIssues.value.length) return { message: '查价失败' }
+  const item = matchingPrice(row)
+  if (item?.unitPrice != null && ['AVAILABLE', 'INPUT_COMPLETE', 'WAIT_APPROVAL'].includes(item.status)) {
+    return { unitPrice: item.unitPrice, message: '系统取价' }
+  }
+  if (priceLoading.value && !item) return { message: '查价中' }
+  if (item?.reason === 'PACKAGE_PRICE_ENTERED') return { message: '待补价' }
+  return { message: item?.status === 'MISSING' ? '待补价' : item?.message || '待核实' }
+}
+const costs = computed(() => packageCostSummary(form.value, automaticPrice))
+async function downloadCosts() {
+  if (downloading.value || !showCosts.value || costs.value.invalid || priceLoading.value) return
+  downloading.value = true
+  try {
+    const { downloadPackageCosts } = await import('../../utils/technicalPackageCostWorkbook.js')
+    await downloadPackageCosts({ summary: costs.value, base: form.value.parentBaseQuantity,
+      oaNo: props.oaNo, product: props.product, month: props.month })
+  } catch (error) { showErrorOnce(error, '包装费用明细下载失败') }
+  finally { downloading.value = false }
+}
+
 function priceLabel(row) {
   if (props.priceInspection !== undefined) {
     const inspection = props.priceInspection
     if (inspection.error) return '查价失败，请重新检查'
     if (inspection.checking) return '查价中'
     if (inspection.pending) return '填写完成后检查'
-    const specification = String(row.componentSpec || row.componentModel || '').trim()
-    const matching = inspection.demands.filter(item => item.input.purpose === 'PACKAGE'
-      && (item.input.materialCode ? item.input.materialCode === packageCode(row)
-        : !row.fromMaterialMaster && item.input.specification === specification)
-      && item.input.unit === String(row.unit || '').trim())
-    if (matching.length !== 1) return '待核实'
-    const item = matching[0]
+    const item = matchingPrice(row)
+    if (!item) return '待核实'
     if (item.status === 'AVAILABLE') return `${item.unitPrice} 元/${item.input.unit}`
     if (item.status === 'MISSING') return '缺价格'
     return item.message || '待核实'
@@ -304,6 +381,7 @@ async function save(next) {
   }
   saving.value = true
   try {
+    if (showCosts.value && costs.value.invalid) return ElMessage.warning('请核对母件底数、原始用量和手填单价')
     if (mode.value === 'MANUAL') {
       const unresolved = form.value.items.filter(row => row.typedCode?.trim())
       await Promise.all(unresolved.map(resolveCode))
@@ -325,10 +403,32 @@ function totalQuantity(row) {
 }
 
 // The workbench owns the shared footer; validation and saving stay in this form.
-defineExpose({ getPreviewInputs: () => ({ packaging: packagePayload(mode.value, form.value, workspace.value.expectedVersion) }), save, canSave: computed(() => !props.trial && canEdit.value && !busy.value && (mode.value !== 'UPLOAD' || form.value.items.length > 0)) })
+defineExpose({ showsPackageCosts: showCosts, getPreviewInputs: () => ({ packaging: packagePayload(mode.value, form.value, workspace.value.expectedVersion) }), save, canSave: computed(() => !props.trial && canEdit.value && !busy.value && (mode.value !== 'UPLOAD' || form.value.items.length > 0)) })
 </script>
 
 <style scoped>
+.finance-actions { display:flex; flex-wrap:wrap; align-items:center; gap:12px; color:#516678; font-size:13px }
+.upload-base { display:flex; align-items:center; gap:8px; margin-left:auto; font-size:14px }
+.package-form .upload-base input { width:112px; padding:6px 9px; text-align:right; background:white }
+.package-items.upload-costs { min-width:1080px; font-variant-numeric:tabular-nums }
+.package-items.upload-costs th:nth-last-child(-n+5), .package-items.upload-costs td:nth-last-child(-n+5), .upload-costs input { text-align:right }
+.package-items.upload-costs th:nth-last-child(4), .package-items.upload-costs .unit-column { text-align:center }
+.package-items.upload-costs td { padding:7px 9px; overflow-wrap:anywhere }
+.package-items.upload-costs th { white-space:nowrap; padding:10px 9px }
+.upload-costs .quantity-column, .upload-costs .price-column { width:137px }
+.upload-costs .usage-column, .upload-costs .line-cost { min-width:116px }
+.upload-costs tbody td:first-child { min-width:125px }
+.upload-costs tbody tr:hover { background:#f7fafc }
+.package-form .upload-costs input { padding:7px 8px; background:white }
+.package-form .upload-costs .adjusted { color:#105e8e; border-color:#74abc9; background:#f4faff }
+.original-price { display:block; margin-top:4px; color:#42627d; font-size:12px }
+.package-form input:focus { outline:2px solid #176895; outline-offset:1px }
+.line-cost { font-weight:600 }
+.upload-costs tfoot td { background:#edf5fa; padding:12px 10px; font-weight:600; text-align:right }
+.upload-costs tfoot td:last-child { font-size:17px; color:#105e8e }
+.missing-cost { color:#985307; font-size:13px; font-weight:400 }
+tfoot .missing-cost { margin-right:20px }
+@media(max-width:760px) { .upload-base { margin-left:0 } }
 .quantity-adjustments { margin: 8px 0; color: #975600; font-size: 13px; line-height: 1.7; max-height: 150px; overflow: auto; }
 .quantity-adjustments summary { cursor: pointer; }
 .package-form{min-height:160px;color:#303b4b}.package-modes{margin-bottom:18px}.search-bar{display:flex;gap:12px;margin-bottom:14px;max-width:780px}.source-select,.parent-quantity{display:flex;align-items:center;gap:12px;margin:18px 0}.source-select .el-select{width:480px}.source-note{display:flex;flex-wrap:wrap;gap:12px 24px;padding:15px;background:#f3f6fa;margin-top:14px;border-radius:6px}.source-note b{width:100%}.parent-quantity input{width:170px}.hint{font-size:13px;color:#637085;line-height:1.7}.row-actions{display:flex;gap:10px;margin:15px 0}.table-scroll{overflow-x:auto;margin:16px 0}.package-items{width:100%;min-width:1050px;border-collapse:collapse;font-size:14px}.package-items th,.package-items td{text-align:left;border:1px solid #e1e6ee;padding:12px;vertical-align:middle}.package-items th{background:#f4f6f9;color:#586579}.package-items td:first-child{max-width:180px;overflow-wrap:anywhere}.package-items input{width:100%;min-width:75px;box-sizing:border-box}.package-items input[type=number]{width:115px}.package-form input{border:1px solid #cbd3df;border-radius:4px;padding:9px;font:inherit;color:inherit;box-sizing:border-box}.package-form input:disabled{background:#f5f7fa;color:#576173}.package-form em{color:#e05252;font-style:normal}.empty{text-align:center!important;color:#8792a5;padding:30px!important}

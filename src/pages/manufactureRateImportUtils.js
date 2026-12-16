@@ -1,3 +1,4 @@
+import { businessYear } from '../utils/businessTime.js'
 const HEADER_ALIASES = {
   businessDivision: ['事业部', '生产事业部'],
   productCategory: ['产品大类', '产品分类', '生产分类'],
@@ -66,7 +67,7 @@ export function normalizeManufactureRateModel(value) {
 
 export function parseManufactureRateRows(rows, options = {}) {
   const sourceRows = Array.isArray(rows) ? rows : []
-  const rateYear = Number(options.rateYear) || new Date().getFullYear()
+  const rateYear = Number(options.rateYear) || businessYear()
   const headerMap = buildHeaderMap()
   const headerKeys = Object.keys(headerMap).sort((a, b) => b.length - a.length)
   const resolveHeaderField = (cell) => {

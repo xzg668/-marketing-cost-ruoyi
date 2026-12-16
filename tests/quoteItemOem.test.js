@@ -12,7 +12,7 @@ const render = compile(template.content.slice(start, template.content.indexOf('<
 async function renderProductColumns(row, overrides = {}) {
   const app = createSSRApp({ render, setup: () => ({
     filteredProductRows: [row], rowClassName: () => '', showProductFields: false,
-    canEditOem: true, canUseOemConfig: true, batchRun: null, oemSavingId: '', actionLoadingId: '',
+    canEditOem: true, batchRun: null, oemSavingId: '', actionLoadingId: '',
     ...overrides,
   }) })
   app.component('el-table', (_, { slots }) => slots.default())
@@ -31,18 +31,27 @@ test('产品明细默认显示是否 OEM，展开更多字段后仍只有一个�
   const row = { materialNo: '1145900000989', oem: false }
   const initial = await renderProductColumns(row)
   assert.match(initial, /是否 OEM.*<select[^>]*>否<\/select>/)
-  assert.doesNotMatch(initial, /客户图号|去配置 OEM/)
+  assert.doesNotMatch(initial, /客户图号|去配置 OEM|是否需要辅料/)
   const expanded = await renderProductColumns(row, { showProductFields: true })
   assert.match(expanded, /客户图号/)
   assert.equal(expanded.match(/<select/g)?.length, 1)
 })
 
-test('OEM 行保留配置入口、核算中禁用和只读显示', async () => {
-  const row = { materialNo: '1145900000989', oem: true }
+test('选择 OEM 后区分压缩机专用费率和三项费用率表，无需按料号配置，辅料仍可独立选择', async () => {
+  const row = { materialNo: '1003900002521', oem: true }
   const selected = await renderProductColumns(row)
-  assert.match(selected, /<select[^>]*>是<\/select>.*去配置 OEM/)
+  assert.match(selected, /<select[^>]*>是<\/select>/)
+  assert.doesNotMatch(selected, /去配置|<button/)
+  assert.match(selected, /压缩机.*专用费率.*三项费用率表/)
+  assert.doesNotMatch(await renderProductColumns(row, { showProductFields: true }), /去配置/)
+  assert.match(await renderProductColumns({ sunlModel: 'Y08A', oem: true }), /是否需要辅料/)
   assert.match(await renderProductColumns(row, { batchRun: { active: true } }), /<select[^>]*disabled/)
-  const readOnly = await renderProductColumns(row, { canEditOem: false, canUseOemConfig: false })
+  assert.match(selected, /是否需要辅料.*<select[^>]*>否<\/select>/)
+  row.oemAuxiliaryRequired = true
+  assert.match(await renderProductColumns(row), /是否需要辅料.*<select[^>]*>是<\/select>/)
+  assert.match(await renderProductColumns(row, { oemSavingId: '2' }), /是否需要辅料.*<select[^>]*disabled/)
+  const readOnly = await renderProductColumns(row, { canEditOem: false })
   assert.match(readOnly, /是否 OEM.*<span>是<\/span>/)
+  assert.match(readOnly, /是否需要辅料.*<span>是<\/span>/)
   assert.doesNotMatch(readOnly, /<select|去配置 OEM/)
 })

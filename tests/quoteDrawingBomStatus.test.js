@@ -215,3 +215,19 @@ test('状态轮询到达后BOM、价格和当前状态一起更新；不更改�
   assert.equal(rows.value[0].workflow.currentStatusLabel, '待匹配料号')
   assert.equal(JSON.stringify(source), before)
 })
+
+test('明确无图显示缺 BOM，技术 BOM 生效后不再被旧的无图记录覆盖', () => {
+  const missing = drawing({ taskState: 'FAILED', currentResultId: null, errorCode: 'PLM_NOT_FOUND' })
+  assert.equal(quoteItemWorkflow(item, missing).currentStatusLabel, '待补BOM')
+  const available = { ...item, bomStatus: { bomStatus: 'AVAILABLE', bomSource: 'TECH_UPLOAD' },
+    costingWorkspace: { workspaceStatus: 'READY', currentBomBuildBatchId: 'A' } }
+  assert.deepEqual(quoteItemWorkflow(available, missing), quoteItemWorkflow(available))
+})
+
+test('已选 OEM 的压缩机只呈现整机取价，历史图库不遮挡当前缺价', () => {
+  const state = quoteItemWorkflow({ ...item, oemCompressor: true,
+    costingWorkspace: { workspaceStatus: 'WAIT_PRICE', lastErrorCode: 'PRICE_MISSING', lastErrorMessage: '缺整机价' } }, drawing())
+  assert.equal(state.bomStatusLabel, '整机取价')
+  assert.equal(state.currentStatus, 'MISSING_PRICE')
+  assert.equal(state.message, '缺整机价')
+})

@@ -286,6 +286,7 @@
 </template>
 
 <script setup>
+import { businessPricingMonth } from '../../../utils/businessTime.js'
 import '../../../styles/priceSources.css'
 import { grossWeightWithSource, manufacturingGrossWeightSource } from '../../../utils/jjbSheet'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
@@ -386,11 +387,7 @@ const generateDialogTitle = computed(() => {
   return '全量生成'
 })
 
-const currentMonthText = () => {
-  const date = new Date()
-  const month = `${date.getMonth() + 1}`.padStart(2, '0')
-  return `${date.getFullYear()}-${month}`
-}
+const currentMonthText = businessPricingMonth
 
 const buildParams = () => ({
   ...filters,

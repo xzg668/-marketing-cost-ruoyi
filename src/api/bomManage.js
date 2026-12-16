@@ -1,3 +1,4 @@
+import { businessDate } from '../utils/businessTime.js'
 import { request } from './http'
 
 // BOM 数据页（/base/material）相关的 API 封装
@@ -27,6 +28,6 @@ export const flattenBomForOa = (body) =>
       oaNo: body.oaNo,
       topProductCode: body.topProductCode,
       bomPurpose: body.bomPurpose || null,
-      asOfDate: body.asOfDate || new Date().toISOString().slice(0, 10),
+      asOfDate: body.asOfDate || businessDate(),
     },
   })

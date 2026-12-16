@@ -1,7 +1,7 @@
 <template>
   <section v-if="gaps.length || error" class="scrap-mapping-notice" aria-label="待补回收废料映射" aria-live="polite">
     <p v-for="gap in gaps" :key="gap.materialBasis + ':' + gap.materialNo" class="gap">
-      <strong>{{ gap.materialBasis === 'SPEC' ? '图库材质' : '原材料' }} {{ gap.materialNo }}</strong>
+      <strong>{{ gap.materialBasis === 'SPEC' ? '历史用料通知' : '原材料' }} {{ gap.materialNo }}</strong>
       {{ gap.materialBasis === 'SPEC' ? '尚未确认对应的回收废料。' : '缺少回收废料映射。' }}
       请打开<router-link :to="{ path: '/base/cms-cost/material-scrap-refs', query: gap.materialBasis === 'CODE' ? { materialCode: gap.materialNo } : {} }">【CMS 回收废料映射】</router-link>。
     </p>

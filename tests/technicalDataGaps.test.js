@@ -1,8 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { withQuoteItemWorkflow, hasQuoteItemCostingGap } from '../src/utils/quoteItemWorkflow.js'
-import { currentPriceGaps, currentPriceGapCount, currentSupplementWorkspace, productSupplement } from '../src/utils/technicalDataGaps.js'
+import { technicalFormulaReason, priceGapLabel, technicalPriceCorrectionHint, currentPriceGaps, currentPriceGapCount, currentSupplementWorkspace, productSupplement } from '../src/utils/technicalDataGaps.js'
 import { modulePresentation } from '../src/utils/technicalDataWorkbench.js'
+
+test('original admin sees only the new module and can locate it from the reason', () => {
+  const pendingAction = '焊料待确认，请原管理员进入“技术补录”，点击“补录新增项”'
+  const view = currentSupplementWorkspace({}, { status: 'PENDING', pendingModules: ['SOLDER'], pendingAction })
+  assert.equal(view.lastErrorMessage, pendingAction)
+  assert.equal(view.gapCount, 1)
+  assert.equal(view.workspaceStatus, 'WAIT_TECH_DATA')
+})
 
 const modules = ['PROFILE', 'PACKAGE', 'AUXILIARY', 'SOLDER', 'SALARY', 'NET_LOSS', 'PRICE']
 const saved = { workspaceStatus: 'WAIT_TECH_DATA', periodMonth: '2026-10', gapCount: 7, lastErrorMessage: '旧补录缺口' }
@@ -61,4 +69,52 @@ test('a complete submission awaiting leader approval stays blocked even when it 
   const workspace = currentSupplementWorkspace({ workspaceStatus: 'WAIT_TECH_DATA' }, { status: 'WAIT_APPROVAL', pendingModules: [] })
   assert.equal(workspace.workspaceStatus, 'WAIT_TECH_DATA')
   assert.match(workspace.lastErrorMessage, /待领导审批/)
+})
+
+test('只有原任务新增的空模块经后端复查后才撤下过期提示，不改旧检查、退回或价格问题', () => {
+  const pending = { status: 'PENDING', pendingModules: ['PROFILE'] }
+  const view = currentSupplementWorkspace(saved, pending, true)
+  assert.equal(view.canRecheckSupplement, true)
+  assert.equal(view.gapCount, 0)
+  assert.equal(view.lastErrorMessage, '新增缺项已有资料，点击核算时复查')
+  assert.equal(saved.gapCount, 7)
+  assert.equal(currentSupplementWorkspace(saved, pending).gapCount, 1)
+  for (const status of ['WAIT_APPROVAL', 'RETURNED']) {
+    assert.equal(currentSupplementWorkspace(saved, { ...pending, status }, true).gapCount, 1)
+  }
+  const blocked = currentSupplementWorkspace({ workspaceStatus: 'WAIT_PRICE', gapCount: 3 }, pending, true)
+  assert.equal(blocked.workspaceStatus, 'WAIT_PRICE')
+  assert.equal(blocked.gapCount, 3)
+})
+
+test('同一公式原因只说一次，列出要处理的物料，不把同料的多个 BOM 位置说成多种缺价', () => {
+  const message = '参考公式计价单位与本次采购单位不一致，请核实换算依据'
+  const items = ['FZ2', 'FZ1', 'FZ2'].map(code => ({ materialNo: 'DRAW-P:EBV05H-001-' + code, message }))
+  const hint = technicalPriceCorrectionHint(items)
+  assert.match(hint, /EBV05H-001-FZ2、EBV05H-001-FZ1/)
+  assert.equal(hint.split('FZ2').length, 2)
+  assert.match(hint, /采购单位不一致.*财务.*价格源维护/)
+  assert.equal(technicalPriceCorrectionHint([]), '')
+  assert.equal(technicalPriceCorrectionHint(undefined), '')
+})
+
+test('不同原因分别对应物料，未收到单位异常时不推断换算问题', () => {
+  const hint = technicalPriceCorrectionHint([{ materialNo: 'A', message: '缺少影响因素' }, { materialNo: 'B', message: '公式无效' }])
+  assert.match(hint, /A.*缺少影响因素.*B.*公式无效/)
+  assert.doesNotMatch(hint, /单位|换算/)
+})
+test('两种物料三处缺价分开计数，只把普通缺价明细带到本单对应的公式', () => {
+  const reasons = new Map([['FZ1', '单位不一致'], ['FZ2', '缺少影响因素']])
+  const rows = ['FZ2', 'FZ1', 'FZ2'].map(gapMaterialCode => ({ gapType: 'MISSING_PRICE', reasonCode: 'MISSING', gapMaterialCode }))
+  assert.match(priceGapLabel(2, [], reasons), /2 种物料/)
+  assert.match(priceGapLabel(3, rows, reasons), /2 种物料，3 条明细/)
+  assert.equal(technicalFormulaReason(rows[0], reasons), '缺少影响因素')
+  assert.equal(priceGapLabel(4, rows, reasons), '价格缺口 4 项')
+  for (const other of [{ isGapContext: true }, { gapType: 'MISSING_SCRAP_MAPPING' }, { priceType: 'FIXED' },
+    { reasonCode: 'SUPPLIER_RATIO_REVIEW_REQUIRED' }, { displayReasonCode: 'SUPPLIER_RATIO_REVIEW_REQUIRED' },
+    { gapMaterialCode: 'FZ3' }, { gapType: 'PRICE_SOURCE_ERROR' }]) {
+    const row = { ...rows[0], ...other }
+    assert.equal(technicalFormulaReason(row, reasons), '')
+    assert.equal(priceGapLabel(1, [row], reasons), '价格缺口 1 项')
+  }
 })

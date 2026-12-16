@@ -83,6 +83,26 @@ describe('报价价格缺口分类', () => {
     assert.equal(scrap[0].children[0].gapMaterialCode, 'SCRAP')
   })
 
+  it('同料两次缺价与两个母件不会交叉展开成四行，其他料号和不同原因仍逐项保留', () => {
+    const fz2 = { gapMaterialCode: 'FZ2', gapType: 'MISSING_PRICE', reasonCode: 'MISSING', id: null }
+    const gaps = [fz2, { ...fz2, gapMaterialCode: 'FZ1' }, { ...fz2 }]
+    const bom = [
+      { nodeKey: 'a', materialCode: 'P1', children: [{ materialCode: 'FZ2' }] },
+      { nodeKey: 'b', materialCode: 'P2', children: [{ materialCode: 'FZ2' }, { materialCode: 'FZ1' }] },
+    ]
+    const tree = buildPriceSourceGapTree(gaps, bom)
+    assert.deepEqual(tree.map(row => row.children.map(child => child.gapMaterialCode)), [['FZ2'], ['FZ2', 'FZ1']])
+    assert.equal(summarizePriceSourceGaps(gaps).total, 3)
+    for (const another of [{ ...fz2, id: 33 }, { ...fz2, message: '价格来源不同' },
+      { ...fz2, financeMaterial: { organization: '其他组织' } }]) {
+      const distinct = buildPriceSourceGapTree([fz2, another], bom)
+      assert.deepEqual(distinct.map(parent => parent.children.length), [2, 2])
+    }
+    assert.equal(buildPriceSourceGapTree(gaps, []).length, 3)
+    const sameParent = [{ nodeKey: 'a', materialCode: 'P', children: [{ materialCode: 'FZ2' }, { materialCode: 'FZ2' }] }]
+    assert.equal(buildPriceSourceGapTree([fz2, { ...fz2 }], sameParent)[0].children.length, 2)
+  })
+
   it('价格类型明确时才归入固定价、结算固定价或区间价缺口', () => {
     const result = summarizePriceSourceGaps([
       { priceType: 'FIXED' },

@@ -8,7 +8,8 @@ const api = readFileSync(new URL('../src/api/productProperties.js', import.meta.
 test('产品属性页面以年度业务清单和独立上浮规则为准', () => {
   assert.match(page, /当前业务单元、年度和料号/)
   assert.match(page, /系数 = 1 \+ 年度上浮比例/)
-  assert.match(page, /板换产品保留原属性，系数统一为 1\.0/)
+  assert.match(page, /板换统一按标准品核算，系数为 1\.0/)
+  assert.match(page, /特殊型号配置，再查 U9 料品档案/)
   assert.match(page, /预计年用量达到 10 万只时按标准品核算，系数为 1/)
   assert.match(page, /预计年用量（万只）/)
   assert.match(page, /非标品.*标准品.*定制品.*OEM/s)

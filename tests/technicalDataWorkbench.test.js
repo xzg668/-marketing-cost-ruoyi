@@ -226,3 +226,83 @@ test('填写包装费总额后，已保存或已提交的摘要不再提示子�
   product.modules[0].itemCount = 2
   assert.equal(technicalModuleSummary(product, 'PACKAGE'), '包装子件 2 项 · 按用量和单价汇总')
 })
+
+test('继续补录优先纠正可编辑的旧图号，不向价格页发送无效用料，改正后恢复正常检查', () => {
+  const row = { parentMaterialNo: '203860045', rawMaterialNo: 'PEVS-1101',
+    evidence: { parentDrawingNo: 'PEVS-1101', materialBasis: 'SPEC' } }
+  const part = { moduleType: 'MANUFACTURING', required: true, moduleStatus: 'READY', requirementReasonCode: 'DRAWING_SUPPLY_NEEDED' }
+  const product = { modules: [part,
+    { moduleType: 'PRICE', required: true, moduleStatus: 'PENDING', requirementReasonCode: 'TECHNICAL_BOM_PRICE_FAILED' }],
+    supplementContent: { manufacturing: { items: [row] } } }
+  const workflow = { editableModules: ['MANUFACTURING', 'PRICE'] }
+  for (const [code, basis] of [['PEVS-1101', 'SPEC'], [' pevs-1101 ', 'CODE'], ['203860045', 'CODE'], ['00Cr13Si2S', 'SPEC']]) {
+    row.rawMaterialNo = code
+    row.evidence.materialBasis = basis
+    assert.equal(nextTechnicalModule(product, workflow), 'MANUFACTURING')
+    assert.equal(needsBomPriceCheck(product, workflow.editableModules), false)
+    assert.equal(nextTechnicalModule(product, { editableModules: ['PRICE'] }), 'PRICE')
+    assert.equal(nextTechnicalModule(product, workflow, null, ['PRICE']), 'PRICE')
+  }
+  part.moduleStatus = 'SUBMITTED'
+  assert.equal(nextTechnicalModule(product, workflow), 'PRICE')
+  part.moduleStatus = 'READY'
+  product.supplementContent.technicalBom = { mode: 'REFERENCE' }
+  assert.equal(nextTechnicalModule(product, workflow), 'PRICE')
+  assert.equal(needsBomPriceCheck(product, workflow.editableModules), true)
+  delete product.supplementContent.technicalBom
+  part.requirementReasonCode = 'TECH_BOM_COVERED'
+  assert.equal(nextTechnicalModule(product, workflow), 'PRICE')
+  part.requirementReasonCode = 'DRAWING_SUPPLY_NEEDED'
+  row.rawMaterialNo = '301220161'
+  row.evidence.materialBasis = 'CODE'
+  assert.equal(nextTechnicalModule(product, workflow), 'PRICE')
+  assert.equal(needsBomPriceCheck(product, workflow.editableModules), true)
+})
+
+test('本人退回价依赖焊料等已改资料时，恢复检查且不代查他人、已送审或未齐的资料', () => {
+  const price = { moduleType: 'PRICE', moduleStatus: 'RETURNED', required: true, currentVersionId: 13,
+    requirementReasonCode: 'TECHNICAL_BOM_PRICE_CHECKED' }
+  const solder = { moduleType: 'SOLDER', moduleStatus: 'READY', required: true, currentVersionId: 13 }
+  const raw = { moduleType: 'MANUFACTURING', moduleStatus: 'RETURNED', required: true, currentVersionId: 13 }
+  const product = { modules: [price, solder, raw] }
+  const owned = ['PRICE', 'MANUFACTURING', 'SOLDER']
+  assert.equal(needsBomPriceCheck(product, owned), true)
+  assert.equal(needsBomPriceCheck(product, ['SOLDER']), false)
+  assert.equal(needsBomPriceCheck(product, []), false)
+  raw.moduleStatus = 'EDITING'
+  assert.equal(needsBomPriceCheck(product, owned), false)
+  raw.moduleStatus = 'RETURNED'
+  solder.moduleStatus = 'RETURNED'
+  assert.equal(needsBomPriceCheck(product, owned), false)
+  raw.moduleStatus = 'READY'
+  assert.equal(needsBomPriceCheck(product, owned), true)
+  price.moduleStatus = 'SUBMITTED'
+  assert.equal(needsBomPriceCheck(product, owned), false)
+  price.moduleStatus = 'READY'
+  assert.equal(needsBomPriceCheck(product, owned), false)
+})
+
+test('024 的价格未分派且上次检查失败，只改其他资料也会用原先保存的用料重新检查', () => {
+  const raw = { moduleType: 'MANUFACTURING', moduleStatus: 'RETURNED', required: true, currentVersionId: 235 }
+  const price = { moduleType: 'PRICE', moduleStatus: 'PENDING', required: false, requirementReasonCode: 'TECHNICAL_BOM_PRICE_FAILED' }
+  const product = { modules: [raw, price, { ...raw, moduleType: 'PACKAGE' }, { ...raw, moduleType: 'SOLDER' }] }
+  const scope = ['PROFILE', 'MANUFACTURING', 'PACKAGE', 'SOLDER']
+  assert.equal(needsBomPriceCheck(product, scope), true)
+  assert.equal(needsBomPriceCheck(product, ['PROFILE']), false)
+  raw.moduleStatus = 'EDITING'
+  assert.equal(needsBomPriceCheck(product, scope), false)
+  raw.moduleStatus = 'RETURNED'
+  raw.currentVersionId = null
+  assert.equal(needsBomPriceCheck(product, scope), false)
+  raw.currentVersionId = 235
+  price.moduleStatus = 'NOT_REQUIRED'
+  price.requirementReasonCode = 'TECHNICAL_BOM_PRICE_CHECKED'
+  assert.equal(needsBomPriceCheck(product, scope), false)
+  price.moduleStatus = 'PENDING'
+  price.requirementReasonCode = 'TECHNICAL_BOM_PRICE_WAITING'
+  product.supplementContent = { technicalBom: { mode: 'UPLOAD' } }
+  product.modules.push({ ...raw, moduleType: 'DRAWING_BOM' }, { ...raw, moduleType: 'AUXILIARY' })
+  assert.equal(needsBomPriceCheck(product, ['AUXILIARY']), true)
+  product.modules.at(-1).moduleStatus = 'EDITING'
+  assert.equal(needsBomPriceCheck(product, ['AUXILIARY']), false)
+})

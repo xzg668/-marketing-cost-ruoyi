@@ -5,6 +5,7 @@ import { parse, babelParse, compileScript } from '@vue/compiler-sfc'
 import * as Vue from 'vue'
 import { findModule, isTechnicalModuleStatusOnly } from '../src/utils/technicalDataWorkbench.js'
 import { bomEntryModule } from '../src/utils/technicalBomWorkbench.js'
+import * as tree from '../src/utils/technicalBomTree.js'
 import { technicalBomQuantity } from '../src/utils/technicalBomQuantity.js'
 
 const entry = parse(readFileSync(new URL('../src/views/technical-data/tasks/index.vue', import.meta.url), 'utf8')).descriptor.scriptSetup.content
@@ -63,7 +64,7 @@ const script = compileScript(descriptor, { id: 'complete-bom-preview' }).content
 const renderer = Vue.createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode: () => null, nextSibling: () => null })
 function mount(props, responses = {}) {
   const calls = []
-  const deps = { ...Vue, technicalBomQuantity, TechnicalWorkbookActions: {}, ElMessage: { success() {} }, ElMessageBox: { confirm: async () => {} } }
+  const deps = { ...Vue, ...tree, TechnicalBomDecisionDialog: {}, TechnicalBomTreeTable: {}, technicalBomQuantity, TechnicalWorkbookActions: {}, ElMessage: { success() {} }, ElMessageBox: { confirm: async () => {} } }
   for (const name of ['discardTemporaryTechnicalAttachment', 'searchTechnicalBomReferences', 'fetchTechnicalBomReference', 'checkTechnicalBomReference', 'searchTechnicalBomReplacements', 'searchQuoteBomPreviewReplacements', 'searchQuoteBomPreviewReferences', 'fetchQuoteBomPreviewReference', 'checkQuoteBomPreviewReference', 'uploadQuoteBomPreview', 'downloadQuoteBomPreviewTemplate', 'previewTechnicalBomUpload', 'saveTechnicalBom', 'downloadTechnicalBom']) {
     deps[name] = async (...args) => { calls.push({ name, args }); return typeof responses[name] === 'function' ? responses[name](...args) : responses[name] ?? { ...props.state, rowVersion: 2 } }
   }
@@ -83,7 +84,8 @@ test('read-only BOM preview switches both modes, shows the actual target and can
     assert.equal(h.state.mode, 'UPLOAD')
     await h.state.choose('REFERENCE')
     assert.equal(h.state.mode, 'REFERENCE')
-    assert.equal(h.state.columns.length, 11)
+    assert.deepEqual(h.state.rows, [])
+    assert.equal(h.state.canFillInputs, false)
     assert.equal(await h.state.save(), false)
     assert.deepEqual(h.calls, [])
   } finally { h.app.unmount() }
@@ -196,6 +198,9 @@ test('exact model replacement refreshes the affected branch and saves its edited
   } }, allowed: true }, {
     searchTechnicalBomReplacements: [{ code: 'NEW', model: 'NEW-MODEL' }],
     checkTechnicalBomReference: { product: target, reference, rows: [newRoot, newChild], issues: [] },
+    saveTechnicalBom: (id, body) => ({ rowVersion: body.expectedVersion + 1, versionId: 2,
+      bom: { entryMode: 'REFERENCE', reference, product: target, replacements: body.replacements,
+        nodes: [newRoot, newChild].map(input => ({ input: { ...input, quantity: body.quantities[input.hierarchy] } })) } }),
   })
   try {
     h.state.openReplacement(h.state.rows[0])
@@ -203,10 +208,14 @@ test('exact model replacement refreshes the affected branch and saves its edited
     await h.state.searchReplacement()
     assert.deepEqual(h.state.rows.map(row => row.materialCode), ['NEW', 'NEW-CHILD'])
     assert.deepEqual(h.calls[1].args[1].quantities, { 1: '2' })
-    h.state.rows[1].quantity = '5'
-    assert.equal(await h.state.save(), true)
-    assert.deepEqual(h.calls[2].args[1].quantities, { 1: '2', '1.1': '5' })
-    assert.deepEqual(h.calls[2].args[1].replacements, { 1: 'NEW' })
+    assert.equal(h.state.saved, true)
+    assert.equal(h.calls[2].name, 'saveTechnicalBom')
+    assert.deepEqual(h.calls[2].args[1].quantities, { 1: '2', '1.1': '3' })
+    h.state.editQuantity(h.state.rows[1], '5')
+    await h.state.saveQuantity()
+    assert.deepEqual(h.calls[3].args[1].quantities, { 1: '2', '1.1': '5' })
+    assert.deepEqual(h.calls[3].args[1].replacements, { 1: 'NEW' })
+    assert.equal(h.calls[3].args[1].expectedVersion, 2)
   } finally { h.app.unmount() }
 })
 
@@ -229,6 +238,8 @@ test('successful replacement cleans only the old temporary file and explicit can
   const old = 'a'.repeat(64), next = 'b'.repeat(64)
   const h = mount({ productId: 34, allowed: true, state: { editable: true, rowVersion: 1, target } }, {
     previewTechnicalBomUpload: { product: target, rows: [{ hierarchy: '1', quantity: '4' }], upload: { sha256: next }, issues: [] },
+    saveTechnicalBom: { rowVersion: 2, bom: { entryMode: 'UPLOAD', upload: { sha256: next },
+      nodes: [{ input: { hierarchy: '1', quantity: '4' } }] } },
   })
   try {
     h.state.mode = 'UPLOAD'; h.state.file = { sha256: old }; h.state.rows = [{ hierarchy: '1', quantity: '3' }]
@@ -236,7 +247,10 @@ test('successful replacement cleans only the old temporary file and explicit can
     assert.equal(h.state.file.sha256, next)
     assert.deepEqual(h.calls.filter(call => call.name === 'discardTemporaryTechnicalAttachment').map(call => call.args), [[34, old]])
     await h.state.choose('REFERENCE')
-    assert.deepEqual(h.calls.at(-1), { name: 'discardTemporaryTechnicalAttachment', args: [34, next] })
+    assert.equal(h.calls.at(-1).name, 'saveTechnicalBom')
+    await h.state.choose('UPLOAD')
+    assert.equal(h.state.file.sha256, next)
+    assert.equal(h.state.saved, true)
   } finally { h.app.unmount() }
   const saved = mount({ productId: 34, allowed: true, state: { editable: true, rowVersion: 1, target,
     bom: { entryMode: 'UPLOAD', upload: { sha256: old }, nodes: [{ input: { hierarchy: '1', quantity: '2' } }] } } })
@@ -246,7 +260,7 @@ test('successful replacement cleans only the old temporary file and explicit can
 test('save network failure retains the complete editable input for an explicit retry', async () => {
   let attempts = 0
   const h = mount({ productId: 34, allowed: true, state: { editable: true, rowVersion: 7, target } }, {
-    saveTechnicalBom: () => { if (++attempts === 1) throw new Error('网络中断'); return { rowVersion: 8 } },
+    saveTechnicalBom: () => { if (++attempts === 1) throw new Error('网络中断'); return { rowVersion: 8, bom: { entryMode: 'UPLOAD', upload: { sha256: 'c'.repeat(64) }, nodes: [{ input: { hierarchy: '1', quantity: '8' } }] } } },
   })
   try {
     h.state.mode = 'UPLOAD'; h.state.file = { sha256: 'c'.repeat(64) }; h.state.rows = [{ hierarchy: '1', quantity: '8' }]
@@ -255,5 +269,62 @@ test('save network failure retains the complete editable input for an explicit r
     assert.match(h.state.error, /网络中断/)
     assert.equal(await h.state.save(), true)
     assert.deepEqual(h.calls[0].args, h.calls[1].args)
+  } finally { h.app.unmount() }
+})
+
+test('技术上传成功即保存，重传只用当前版本，错误文件不覆盖，未提交不显示为审批通过', async () => {
+  const draft = { editable: true, rowVersion: 1, target }
+  let attempts = 0
+  const h = mount({ productId: 34, allowed: true, state: draft }, {
+    previewTechnicalBomUpload: (id, file) => file === 'bad' ? { issues: [{ message: '格式错误' }] }
+      : { product: target, rows: [{ hierarchy: '1', quantity: '2' }], upload: { sha256: file }, issues: [] },
+    saveTechnicalBom: (id, body) => ({
+      ...draft, rowVersion: ++attempts + 1, versionId: 7,
+      bom: { entryMode: 'UPLOAD', upload: { sha256: body.fileSha256 }, product: target,
+        nodes: [{ input: { hierarchy: '1', name: '钢球', quantity: '2' }, pending: { kind: 'MATERIAL' } }] },
+    }),
+  })
+  try {
+    await h.state.choose('UPLOAD')
+    for (const file of ['A','bad','B']) {
+      await h.state.upload({ target: { files: [file] } })
+      assert.equal(h.state.saved, true)
+      assert.equal(h.state.file.sha256, file === 'bad' ? 'A' : file)
+      assert.deepEqual(h.state.getPreviewInputs(), {})
+    }
+    await h.state.acceptDecision({ path: '1', selection: { materialCode: '100' } })
+    assert.deepEqual(h.calls.filter(c => c.name === 'saveTechnicalBom').map(c => c.args[1]), [
+      { expectedVersion: 1, entryMode: 'UPLOAD', fileSha256: 'A' },
+      { expectedVersion: 2, entryMode: 'UPLOAD', fileSha256: 'B' },
+      { expectedVersion: 3, entryMode: 'UPLOAD', fileSha256: 'B', selections: { 1: { materialCode: '100' } } },
+    ])
+  } finally { h.app.unmount() }
+})
+
+test('技术引用、改量、补料都即时更新同份草稿，换件后按预览给出的新下级保存', async () => {
+  const reference = { productCode: 'REF', fingerprint: 'f' }
+  const response = { reference, product: target, rows: [{ hierarchy: '1', quantity: '2', materialCode: 'M' }] }
+  let version = 20
+  const h = mount({ productId: 10, allowed: true, state: { editable: true, target, rowVersion: version } }, {
+    fetchTechnicalBomReference: response,
+    saveTechnicalBom: (id, body) => ({ editable: true, target, rowVersion: ++version, versionId: 7,
+      bom: { reference, entryMode: 'REFERENCE', product: target, nodes: [
+        { input: { ...response.rows[0], quantity: body.quantities[1] }, pending: { kind: 'RAW' } },
+      ] } }),
+  })
+  try {
+    await h.state.choose('REFERENCE')
+    await h.state.selectReference({ code: 'REF' })
+    assert.equal(h.state.saved, true)
+    h.state.rows[0].quantity = '4'
+    h.state.changed()
+    await h.state.saveQuantity()
+    const material = { processType: '原材料加工', grossWeightKg: '0.04' }
+    await h.state.acceptDecision({ path: '1', material })
+    const saves = h.calls.filter(c => c.name === 'saveTechnicalBom').map(c => c.args[1])
+    assert.deepEqual(saves.map(s => [s.expectedVersion, s.quantities]), [[20, { 1: '2' }],[21, { 1: '4' }],[22, { 1: '4' }]])
+    assert.deepEqual(saves[2].materials, { 1: material })
+    await h.state.save(true)
+    assert.equal(h.calls.filter(c => c.name === 'saveTechnicalBom').length, 3)
   } finally { h.app.unmount() }
 })

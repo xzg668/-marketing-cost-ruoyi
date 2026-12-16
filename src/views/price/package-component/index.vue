@@ -400,6 +400,7 @@
 </template>
 
 <script setup>
+import { businessPricingMonth } from '../../../utils/businessTime.js'
 import '../../../styles/priceSources.css'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -506,11 +507,7 @@ const activeLoading = computed(() => {
   return priceLoading.value
 })
 
-const currentMonthText = () => {
-  const date = new Date()
-  const month = `${date.getMonth() + 1}`.padStart(2, '0')
-  return `${date.getFullYear()}-${month}`
-}
+const currentMonthText = businessPricingMonth
 
 const buildPriceParams = () => ({
   ...priceFilters,

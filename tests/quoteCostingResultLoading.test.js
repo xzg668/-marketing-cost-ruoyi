@@ -1,3 +1,4 @@
+import { canPrepareTechnicalBom } from '../src/utils/quoteEffectiveBom.js'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
@@ -84,6 +85,7 @@ function harness(overrides = {}) {
   const calls = []
   const record = name => async () => { calls.push(name) }
   const deps = {
+    canPrepareTechnicalBom, effectiveBomPreviewActive: ref(false), materialDisabled: ref(false),
     oaNo: ref('OA-1'), itemId: ref('1'), loading: ref(false), readingProductBom: ref(false), keepingDisplayedBom: ref(false), priceTypeDeferred: ref(false),
     workbench: ref({ item: { id: 1 }, periodMonth: '2026-10' }),
     workbenchLoadError: ref(''), inputTabsNeedRefresh: ref(false),
@@ -440,6 +442,7 @@ test('仅有报价查看权限时显示已保存的价格，不调用要求核�
   let requests = 0
   const saved = { readiness: { status: 'READY' } }
   const deps = {
+    currentTechnicalTree: ref(false),
     canCheckGapMaterials: ref(false), priceSourceAutoCheckKey: () => 'OA-R|3|2026-12', historyViewMode: ref(false), pricePrepareActionLoading: ref(false), autoPriceSourceChecking: ref(false),
     priceSourceCheckError: ref(''), pricePrepare: ref(saved), oaNo: ref('OA-R'), itemId: ref('3'),
     workbench: ref({ periodMonth: '2026-12' }), ElMessage: { success() {} },
@@ -514,4 +517,21 @@ test('图库回执与刚读到的成本使用同一版时只更新回执，其�
   assert.deepEqual(await read(), ['accept'])
   for (const options of [{ sourceVersionId: 129 }, { batch: null }, { state: 'WAIT_BOM' }, { month: '2026-11' }, { tab: 'PRODUCT_DETAIL' }, { deferred: false }])
     assert.deepEqual(await read(options), ['accept', 'refresh'])
+})
+
+test('审批后只触发报价物料准备，已有工作区、只读、预览或 OA 未就绪均不自动准备', async () => {
+  const tree = { state: 'DRAFT', nodes: [{ sourceBomType: 'TECH_REFERENCE' }], oaFormItemId: 1, costPeriodMonth: '2026-10' }
+  for (const [settings, allowed] of [
+    [{}, true], [{ canPrepareModel: ref(false) }, false], [{ materialDisabled: ref(true) }, false],
+    [{ effectiveBomPreviewActive: ref(true) }, false],
+    [{ effectiveBom: ref({ ...tree, state: 'BLOCKED' }) }, false],
+  ]) {
+    const saved = []
+    const h = harness({ canPrepareModel: ref(true), effectiveBom: ref(tree), ...settings,
+      prepareQuoteEffectiveBomCosting: async (no, id) => saved.push([no, id]),
+      prepareAndReload: async action => action() })
+    await h.load({ resetTab: true })
+    assert.deepEqual(saved, allowed ? [['OA-1', '1']] : [])
+    assert.equal(h.calls.includes('error'), false)
+  }
 })

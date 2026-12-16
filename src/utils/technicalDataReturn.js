@@ -4,8 +4,8 @@ export const canReviseReturnReason = (result, userId) => Boolean(result?.canRetr
   && ['RETURN_FAILED', 'REJECT_READY'].includes(result.status)
   && Number(result.actorId) === Number(userId)
 
-export function buildReturnReasons(rows) {
-  const selected = rows.filter(row => row.selected)
+export function buildReturnReasons(rows, additions = [], reason = '') {
+  const selected = rows.filter(row => row.selected).concat(additions.map(row => ({ ...row, reason })))
   if (!selected.length) throw new Error('请选择需要退回的产品')
   return selected.map(row => {
     const reason = row.reason?.trim()
@@ -29,15 +29,74 @@ export function returnMessage(result) {
   return `${result.status === 'NOT_SENT' ? '退回未发送' : 'OA 未同意退回'}：${result.oaResult?.message || '请核实接口结果'}${code ? `（${code}）` : ''}`
 }
 
-export function buildReturnRequest(rows, requestKey) {
-  if (!rows.length || new Set(rows.map(row => row.formId)).size !== 1) throw new Error('请选择同一张 OA 单的产品')
+export function groupReturnModules(modules) {
+  const grouped = new Map()
+  for (const { employeeNo, assigneeName, label } of modules) {
+    if (!grouped.has(employeeNo)) grouped.set(employeeNo, { employeeNo, assigneeName, labels: [] })
+    grouped.get(employeeNo).labels.push(label)
+  }
+  return [...grouped.values()]
+}
+
+// 技术员只能来自这次打开的原办理记录。按工号合并一人负责的多个产品，保留对应的提交版本。
+export function returnOwners(rows) {
   const selected = rows.filter(row => row.selected)
-  if (!selected.length) throw new Error('请选择需要退回的产品')
+  const owners = new Map()
+  for (const row of selected.length ? selected : rows) {
+    for (const module of row.modules) {
+      if (!module.recipientId || !module.submissionId || !module.employeeNo) continue
+      if (!owners.has(module.employeeNo)) owners.set(module.employeeNo, module)
+    }
+  }
+  return [...owners.values()]
+}
+
+export async function loadReturnProducts(rows, fetchPage, canDispatch, currentRequest = () => true) {
+  const { oaNo, accountingMonth } = rows[0] || {}
+  if (!oaNo || !accountingMonth || rows.some(row => row.oaNo !== oaNo || row.accountingMonth !== accountingMonth)
+      || !returnOwners(rows).length) return []
+  const products = new Map()
+  const size = 100
+  for (let current = 1; ; current++) {
+    const page = await fetchPage({ current, size, oaNo, accountingMonth, taskStatus: 'UNASSIGNED' })
+    if (!currentRequest()) return []
+    for (const row of page.records) {
+      if (row.oaNo !== oaNo || row.accountingMonth !== accountingMonth || row.taskStatus !== 'UNASSIGNED'
+          || row.assigneeUserId || !row.product?.oaFormItemId || !canDispatch(row)) continue
+      const product = row.product
+      products.set(product.oaFormItemId, {
+        itemId: product.oaFormItemId, productNo: product.materialNo || product.sourceModel || product.sourceSpec,
+        name: product.productName, model: product.sourceModel,
+        modules: product.modules.filter(module => module.required).map(module => module.moduleType),
+        selected: false,
+      })
+    }
+    if (current * (page.size || size) >= page.total || !page.records.length) break
+  }
+  return [...products.values()]
+}
+
+export function buildReturnRequest(rows, requestKey, addition = null) {
+  if (!rows.length || new Set(rows.map(row => row.formId)).size !== 1) throw new Error('请选择同一张 OA 单的产品')
+  if (new Set(rows.map(row => row.accountingMonth)).size !== 1) throw new Error('请选择同一核算月份的产品')
+  const selected = rows.filter(row => row.selected)
+  if (!selected.length && !addition) throw new Error('请选择需要退回或追加的产品')
+  if (selected.length > 100 || new Set(selected.map(row => row.taskId)).size !== selected.length) throw new Error('一次最多退回 100 个产品，产品不能重复')
   const targets = selected.map(row => {
     if (!row.reason?.trim()) throw new Error(`请填写产品 ${row.productNo} 的退回原因`)
     const modules = [...new Set(row.modules.map(module => module.moduleType))]
     if (!modules.length) throw new Error('产品退回范围已变化，请重新打开确认框')
     return { taskId: row.taskId, expectedTaskVersion: row.taskVersion, modules, reason: row.reason.trim() }
   })
-  return { requestKey, targets }
+  if (!addition) return { requestKey, targets }
+  const { owner, products, reason } = addition
+  const owners = returnOwners(rows)
+  if (!owner || !owners.some(person => person.recipientId === owner.recipientId && person.submissionId === owner.submissionId)
+      || (selected.length && owners.length !== 1)) throw new Error('请确认本次追加给哪位原技术员')
+  if (!reason?.trim() || reason.trim().length > 500) throw new Error('请填写退回原因，最多 500 字')
+  if (!products.length || products.length + targets.length > 100) throw new Error('请一次选择 1 至 100 个产品')
+  if (new Set(products.map(row => row.itemId)).size !== products.length) throw new Error('追加产品不能重复')
+  const checkFingerprints = Object.fromEntries(products.map(row => [row.itemId, row.fingerprint]))
+  return { requestKey, targets, addition: { recipientId: owner.recipientId, submissionId: owner.submissionId,
+    checkFingerprints, reason: reason.trim() } }
 }

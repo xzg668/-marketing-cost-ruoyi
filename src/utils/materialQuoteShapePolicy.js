@@ -1,3 +1,4 @@
+import { businessPricingMonth } from './businessTime.js'
 export const POLICY_MODE_FIXED = 'FIXED'
 export const POLICY_MODE_SUPPLIER_RATIO = 'SUPPLIER_RATIO'
 
@@ -48,8 +49,7 @@ const parseObject = (value, fieldName) => {
 }
 
 export function nextMonthValue(reference = new Date()) {
-  const year = reference.getFullYear()
-  const month = reference.getMonth() + 1
+  const [year, month] = businessPricingMonth(reference).split('-').map(Number)
   const next = month === 12 ? { year: year + 1, month: 1 } : { year, month: month + 1 }
   return `${next.year}-${String(next.month).padStart(2, '0')}`
 }

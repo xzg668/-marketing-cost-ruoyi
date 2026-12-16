@@ -40,6 +40,12 @@ export function findModule(product, moduleType) {
   return product?.modules?.find((module) => module.moduleType === moduleType) || null
 }
 
+export function compressorPriceOnly(product) {
+  return product?.modules?.some(row => row.requirementReasonCode === 'OEM_COMPRESSOR'
+    || row.requirementReasonCode?.startsWith('OEM_COMPRESSOR_PRICE_'))
+    && product.modules.every(row => row.moduleType === 'PRICE' || !row.required)
+}
+
 export function moduleName(code) {
   return TECHNICAL_DATA_MODULES.find(module => module.code === code)?.label || code
 }
@@ -122,6 +128,7 @@ export function technicalModuleSummary(product, code) {
     return '包装费 · 直接填写单件总额'
   }
   const count = module.itemCount > 0 ? ` ${module.itemCount} 项` : ''
+  if (code === 'PRICE' && compressorPriceOnly(product)) return '整机固定不含税单价'
   const plateSummary = plateMaterialSummary(product?.profile?.plateMaterial)
   return ({ PROFILE: ['产品属性与单件费用', plateSummary].filter(Boolean).join(' · '), DRAWING_BOM: 'BOM资料待处理，查看当前来源',
     MANUFACTURING: `制造件${count} · 原材料、净长、毛重`, PACKAGE: `包装子件${count} · 按用量和单价汇总`,
@@ -136,13 +143,42 @@ export function technicalEntryProgress(product, scope) {
   return { total: modules.length, complete, remaining: modules.length - complete }
 }
 
+const rawPrompt = '请填写实际原材料料号并确认回收废料'
+export function drawingRawIssue(node, code, basis) {
+  const identity = value => String(value ?? '').trim().toUpperCase()
+  const raw = identity(code)
+  const name = node.name || node.evidence?.parentName || '自制件'
+  const drawing = node.drawingNo || node.evidence?.parentDrawingNo
+  if (raw && raw === identity(drawing)) return `${drawing} 是${name}的图号，${rawPrompt}`
+  if (raw && raw === identity(node.parentMaterialNo)) return `${code} 是${name}自身料号，${rawPrompt}`
+  if (basis === 'SPEC') return `${name}尚未指定原材料，${rawPrompt}`
+  return ''
+}
+
+// 仅去重已在零件行展示的同一条文字。其他零件和合并的提示仍要展示。
+export function isDrawingRawAlert(message, row) {
+  return Boolean(message?.endsWith(rawPrompt) && message.indexOf(rawPrompt) === message.length - rawPrompt.length
+    && message.includes(`（${row?.parentMaterialNo}）`)
+    && row && drawingRawIssue(row, row.rawMaterialNo, row.evidence?.materialBasis))
+}
+
+// 旧版把图号或规格当作原料保存后，制造件仍会标为 READY。先让本人更正用料。
+function needsDrawingRawCorrection(product) {
+  const content = product?.supplementContent
+  const part = findModule(product, 'MANUFACTURING')
+  return part?.required && part.moduleStatus === 'READY' && !isCompleteBomCovered(part)
+    && !content?.technicalBom && !part.sourceReference?.startsWith('TECH_SHARED:')
+    && content?.manufacturing?.items?.some(row => row && drawingRawIssue(row, row.rawMaterialNo, row.evidence?.materialBasis))
+}
+
 // 顺序只来自九模块定义；本人权限和本次实际缺口均由服务端返回。
 export function nextTechnicalModule(product, workflow, currentCode = null, scope = workflow?.editableModules || []) {
   const candidates = TECHNICAL_DATA_MODULES.filter(({ code }) => {
     const module = findModule(product, code)
     return module?.required && scope.includes(code)
       && canEditTechnicalModule(workflow, code, module.moduleStatus)
-      && ['PENDING', 'EDITING', 'RETURNED'].includes(module.moduleStatus)
+      && (['PENDING', 'EDITING', 'RETURNED'].includes(module.moduleStatus)
+        || code === 'MANUFACTURING' && needsDrawingRawCorrection(product))
   })
   const currentIndex = TECHNICAL_DATA_MODULES.findIndex(module => module.code === currentCode)
   return candidates.find(module => TECHNICAL_DATA_MODULES.indexOf(module) > currentIndex)?.code
@@ -183,7 +219,7 @@ export function workbenchRowKey(row) {
 }
 
 export function canDispatchWorkbenchRow(row) {
-  if (!row) return false
+  if (!row || row.sourceSystem === 'QUOTE_ADMIN_DIRECT') return false
   const shared = new Set((row.sourceCheck?.sharedModules || [])
     .filter(module => ['SUBMITTED', 'APPROVED', 'ERROR', 'SOURCE_CHANGED'].includes(module.status))
     .map(module => module.moduleType))
@@ -199,6 +235,38 @@ export function canDispatchWorkbenchRow(row) {
 const isAdditionalDispatchModule = module => module.required && module.assigneeUserId == null
   && module.currentVersionId == null && module.moduleStatus === 'PENDING'
   && module.sourceAvailability === 'MISSING'
+
+export function canReturnRow(row) {
+  if (row.sourceSystem === 'QUOTE_ADMIN_DIRECT') return false
+  return Boolean(row.taskId && (['RETURN_PENDING', 'PARTIALLY_RETURNED'].includes(row.taskStatus)
+    || row.product.modules.some(module => module.required && ['SUBMITTED', 'APPROVED'].includes(module.moduleStatus))))
+}
+
+// 只有整批都能办理时，才提供普通分派或普通退回。混选用原任务退回，未分派产品按报价明细追加。
+export function workbenchBatch(rows) {
+  const returns = rows.filter(canReturnRow)
+  if (rows.every(canDispatchWorkbenchRow)) {
+    return { mode: 'dispatch', dispatch: rows, returns: returns.length === rows.length ? returns : [], additions: [] }
+  }
+  if (returns.length === rows.length) return { mode: 'return', dispatch: [], returns, additions: [] }
+
+  const additions = rows.filter(row => !canReturnRow(row))
+  let issue = ''
+  if (rows.some(row => !row.oaNo || row.oaNo !== rows[0].oaNo)) issue = '退回和追加须在同一张 OA 单上办理，请按单据分别勾选。'
+  else if (rows.some(row => !row.accountingMonth || row.accountingMonth !== rows[0].accountingMonth)) issue = '核算月份不同，请按月份分别勾选。'
+  else if (!returns.length || additions.some(row => row.taskStatus !== 'UNASSIGNED' || row.assigneeUserId
+    || !row.product.oaFormItemId || !canDispatchWorkbenchRow(row))) {
+    issue = '只能追加未分派且仍有缺口的产品。请刷新后将已分派产品分开办理。'
+  }
+  return { mode: 'mixed', dispatch: [], returns, additions, issue }
+}
+
+export function dispatchFailureMessage(result) {
+  if (result?.status === 'REJECTED' && String(result.errorCode) === '1200504') {
+    return `${result.message || 'OA 拒绝分派'}（1200504）。请先核对 OA 当前节点和办理人，勿重复提交。给原技术员补派漏选产品时，可勾选其已提交的产品，点「退回选中资料」后选「只追加产品」。`
+  }
+  return result?.message || 'OA 分派结果尚未确认，请核实原流程。'
+}
 
 export function dispatchPreviewModules(row) {
   return (row.check?.modules || []).filter(module => module.required
@@ -219,11 +287,30 @@ export function workbenchDispatchRow(row) {
 
 // 制造件或包装已填好的旧任务或失败检查，在打开时检查一次；成功结果不随普通刷新重算。
 export function needsBomPriceCheck(product, editableModules = []) {
+  if (editableModules.includes('MANUFACTURING') && needsDrawingRawCorrection(product)) return false
   const price = findModule(product, 'PRICE')
+  const technicalBom = product?.supplementContent?.technicalBom
+  const sources = ['DRAWING_BOM', 'MANUFACTURING', 'PACKAGE', 'SOLDER']
+  if (technicalBom) sources.push('AUXILIARY')
+  const inputs = (product?.modules || []).filter(row => row.required && sources.includes(row.moduleType))
+  const saved = inputs.every(row => row.currentVersionId != null
+    && ['READY', 'RETURNED', 'FROZEN', 'SUBMITTED', 'APPROVED'].includes(row.moduleStatus))
+  if (price?.sourceReference?.startsWith('TECH_SHARED:')) return false
+  // 旧待办改过用料，价格仍停在上次退回。未动用料时不替办理人确认原价。
+  if (price?.moduleStatus === 'RETURNED' && price.required) {
+    return editableModules.includes('PRICE') && price.currentVersionId != null
+      && saved && inputs.some(row => row.moduleStatus === 'READY')
+  }
+  if (!['PENDING', 'NOT_REQUIRED', 'EDITING', 'READY'].includes(price?.moduleStatus)
+      || !['PRICE_BOM_NOT_READY', 'MANUFACTURING_PRICE_MISSING', 'TECHNICAL_BOM_PRICE_FAILED',
+        'TECHNICAL_BOM_PRICE_WAITING'].includes(price.requirementReasonCode)) return false
+  // 即使本次只改产品资料，仍可用原先已保存的退回用料恢复失败的查价。
+  if (inputs.some(row => row.moduleStatus === 'RETURNED') || price.requirementReasonCode === 'TECHNICAL_BOM_PRICE_WAITING') {
+    return saved && inputs.some(row => editableModules.includes(row.moduleType)
+      && (row.moduleType !== 'DRAWING_BOM' || technicalBom))
+  }
   const ready = editableModules.includes('PACKAGE') && findModule(product, 'PACKAGE')?.moduleStatus === 'READY'
     || editableModules.includes('MANUFACTURING') && findModule(product, 'MANUFACTURING')?.moduleStatus === 'READY'
     || editableModules.includes('DRAWING_BOM') && product?.supplementContent?.technicalBom && findModule(product, 'DRAWING_BOM')?.moduleStatus === 'READY'
   return Boolean(ready)
-    && ['PRICE_BOM_NOT_READY', 'MANUFACTURING_PRICE_MISSING', 'TECHNICAL_BOM_PRICE_FAILED'].includes(price?.requirementReasonCode)
-    && ['PENDING', 'NOT_REQUIRED', 'EDITING', 'READY', 'RETURNED'].includes(price?.moduleStatus)
 }

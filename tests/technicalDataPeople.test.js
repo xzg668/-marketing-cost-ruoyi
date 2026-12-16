@@ -1,6 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildTechnicalDataPeopleTree, technicalDataPersonLabel } from '../src/utils/technicalDataPeople.js'
+import { buildTechnicalDataPeopleTree, selectedTechnicalPeople, technicalDataPersonLabel } from '../src/utils/technicalDataPeople.js'
+
+test('多选跨搜索保留工号，人员去重，可移除和清空，部门不能被当作人提交', () => {
+  const a = { userId: 12, name: '同名', employeeNo: 'A' }
+  const b = { userId: 43, name: '同名', employeeNo: 'B' }
+  assert.deepEqual(selectedTechnicalPeople([12, 43, 43], [a], [b]), [a, b])
+  assert.deepEqual(selectedTechnicalPeople(['division:1'], [a, b], []), [a, b])
+  assert.deepEqual(selectedTechnicalPeople([12], [a, b], []), [a])
+  assert.deepEqual(selectedTechnicalPeople([], [a, b], []), [])
+})
 
 test('选中后的标签保留姓名工号，不将长部门路径塞入输入框', () => {
   const label = technicalDataPersonLabel({

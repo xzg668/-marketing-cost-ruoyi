@@ -274,6 +274,7 @@
 </template>
 
 <script setup>
+import { businessYear } from '../utils/businessTime.js'
 import { nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -289,7 +290,7 @@ import {
 import { cmsSourcePeriods, displayNullable } from '../utils/cmsCostSourceDisplay'
 
 const router = useRouter()
-const currentYear = new Date().getFullYear()
+const currentYear = businessYear()
 const costYearOptions = Array.from({ length: 9 }, (_, index) => currentYear + 1 - index)
 
 const filters = reactive({

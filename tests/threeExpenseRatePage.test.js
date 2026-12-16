@@ -1,3 +1,4 @@
+import { businessYear } from '../src/utils/businessTime.js'
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -23,7 +24,7 @@ describe('ThreeExpenseRatePage', () => {
       const calls = []
       const messages = []
       const bindings = {
-        Vue, WorkbookActions: {},
+        businessYear, Vue, WorkbookActions: {}, CompressorOemRate: {},
         ElMessage: { success() {}, error: text => messages.push(text), warning: text => messages.push(text) },
         ElMessageBox: {},
         fetchThreeExpenseRates: async () => ({ list: [] }),

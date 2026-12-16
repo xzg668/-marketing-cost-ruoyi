@@ -93,6 +93,7 @@
 </template>
 
 <script setup>
+import { businessYear } from '../utils/businessTime.js'
 import WorkbookActions from '../components/WorkbookActions.vue'
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -116,7 +117,7 @@ const importing = ref(false)
 const dialogVisible = ref(false)
 const editingId = ref(null)
 
-const currentYear = new Date().getFullYear()
+const currentYear = businessYear()
 
 const filters = ref({
   businessUnit: '',

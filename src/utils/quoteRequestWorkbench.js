@@ -217,11 +217,18 @@ export function quoteRequestCompletionTagType(row) {
   return QUOTE_REQUEST_COMPLETION_OPTIONS.find((item) => item.value === value)?.type || 'warning'
 }
 
+// 旧工作区的提示可能仍指向已停用的按料号配置入口。只更新当前操作指引。
+export function oemRateGapMessage(workspace) {
+  if (workspace?.workspaceStatus !== 'WAIT_PRICE' || workspace.lastErrorCode !== 'OEM_RATE_MISSING') return ''
+  const message = workspace.lastErrorMessage
+  return message && !message.includes('或三项费用率表') ? message : '请在三项费用率表补齐本单对应的 OEM 费用率后重新核算'
+}
+
 // 已冻结的旧成功结果可供查询；当前核算的缺口不能被旧版本成功状态覆盖。
-export const currentCostingBlockLabel = ({ historyView = false, workspaceStatus, overallStatus } = {}) => {
+export const currentCostingBlockLabel = ({ historyView = false, workspaceStatus, overallStatus, oemRateGap } = {}) => {
   if (historyView || workspaceStatus === 'RUNNING') return ''
   const labels = {
-    WAIT_PRICE: '缺少价格，待重新核算',
+    WAIT_PRICE: oemRateGap ? '缺少 OEM 费率，待重新核算' : '缺少价格，待重新核算',
     WAIT_BOM: '缺少 BOM，待重新核算',
     WAIT_PRICE_TYPE: '待按当前顺序重新检查价格',
     STALE: '当前输入或核算规则已变化，需重新核算；已保存结果仍可查看',

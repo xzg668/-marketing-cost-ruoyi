@@ -8,12 +8,7 @@ const PRICE_TYPES = {
 
 export const priceTypeLabel = type => ({ ODS_ORDER: '订单价', ODS_TIER: '阶梯价', INVOICE: '发票价', INQUIRY: '询价' }[type] || PRICE_TYPES[type] || type)
 
-export function businessPricingMonth(date = new Date()) {
-  const parts = new Intl.DateTimeFormat('en', {
-    timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit',
-  }).formatToParts(date)
-  return `${parts.find(part => part.type === 'year').value}-${parts.find(part => part.type === 'month').value}`
-}
+export { businessPricingMonth } from '../utils/businessTime.js'
 
 export const priceTypeOptions = Object.entries(PRICE_TYPES).map(([value, label]) => ({ value, label }))
 

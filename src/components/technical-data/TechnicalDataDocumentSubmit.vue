@@ -3,7 +3,11 @@
     <div class="submission-row">
       <div>
         <el-button link type="primary" :disabled="busy" @click="$emit('open-document', document.formId)">{{ document.oaNo }}</el-button>
-        <span>本人产品已补齐 {{ document.completedProducts }} / {{ document.tasks.length }}</span>
+        <span v-if="document.progress?.totalProducts">
+          本轮已补齐 <strong>{{ document.progress.readyTaskIds.length }} / {{ document.progress.totalProducts }}</strong>，还剩 {{ document.progress.totalProducts - document.progress.readyTaskIds.length }} 款
+        </span>
+        <span v-else-if="returnPending">{{ returnPending }} 款退回待确认</span>
+        <span v-else>本人产品已补齐 {{ document.completedProducts }} / {{ document.tasks.length }}</span>
       </div>
       <div>
         <el-button v-if="pendingRequest && !document.canSubmit" :loading="busy" :disabled="disabled" @click="submit(true)">查询本次提交结果</el-button>
@@ -29,6 +33,7 @@ const emit = defineEmits(['busy', 'open-document'])
 const user = useTechnicalDataIdentity(), busy = ref(false), pendingRequest = ref(null)
 const keyName = computed(() => `technical-document-submit:${user.userId}:${props.document.formId}`)
 const message = computed(() => technicalSubmissionMessage(props.document, user.userId))
+const returnPending = computed(() => props.document.tasks.filter(task => task.taskStatus === 'RETURN_PENDING').length)
 const terminal = status => ['SUCCESS', 'RETURNED', 'REJECTED', 'NOT_SENT'].includes(status)
 
 function clearPending() { sessionStorage.removeItem(keyName.value); pendingRequest.value = null }
@@ -44,10 +49,12 @@ async function submit(replay) {
   busy.value = true; emit('busy', true)
   try {
     if (!replay) {
+      const fingerprint = props.document.fingerprint
       try {
-        await ElMessageBox.confirm(`将 ${props.document.oaNo} 中本人负责的 ${personalPendingProductCount(props.document, user.userId)} 个待提交产品统一提交审批？`, '确认提交', { confirmButtonText: '确认提交', cancelButtonText: '继续检查', closeOnClickModal: false })
+        await ElMessageBox.confirm(`确认提交 ${props.document.oaNo} 中本轮由你负责的 ${personalPendingProductCount(props.document, user.userId)} 款产品？`, '确认提交', { confirmButtonText: '确认提交', cancelButtonText: '继续检查', closeOnClickModal: false })
       } catch { return }
-      if (!pendingRequest.value) pendingRequest.value = { idempotencyKey: browserKey(), fingerprint: props.document.fingerprint }
+      if (pendingRequest.value && pendingRequest.value.fingerprint !== fingerprint) clearPending()
+      if (!pendingRequest.value) pendingRequest.value = { idempotencyKey: browserKey(), fingerprint }
       sessionStorage.setItem(keyName.value, JSON.stringify(pendingRequest.value))
     }
     if (!pendingRequest.value) return

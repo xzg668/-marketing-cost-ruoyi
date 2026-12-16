@@ -78,6 +78,9 @@
         </el-table-column>
         <el-table-column prop="specModel" label="规格 / 型号" min-width="210" class-name="price-wrap-cell" />
         <el-table-column prop="unit" label="单位" width="65" />
+        <el-table-column prop="netWeight" label="净重（克）" width="115" align="right">
+          <template #default="{ row }">{{ row.netWeight ?? '—' }}</template>
+        </el-table-column>
         <el-table-column label="原稿未税单价" width="135" align="right">
           <template #default="{ row }">{{ priceText(row.sourceTaxExcludedPrice) }}</template>
         </el-table-column>
@@ -89,9 +92,11 @@
         </el-table-column>
         <el-table-column prop="pricingMonth" label="原稿月份" width="110" />
         <el-table-column label="财务来源月" width="110"><template #default="{ row }">{{ rowTraceMap[row.id]?.financeMonth || '—' }}</template></el-table-column>
-        <el-table-column label="操作" width="155" fixed="right">
+        <el-table-column label="操作" width="205" fixed="right">
           <template #default="{ row }">
             <el-button v-hasPermi="['price:linked-item:list']" link type="primary" @click="openImportBasis(row)">详情</el-button>
+            <el-button v-if="row.expressionVersion === 'ORIGINAL_V1'" v-hasPermi="['price:linked-item:edit']"
+              link type="primary" @click="editNetWeight(row)">修改净重</el-button>
             <el-popover v-if="row.expressionVersion !== 'ORIGINAL_V1'" placement="bottom" trigger="click" width="210">
               <template #reference><el-button link>维护</el-button></template>
               <div class="legacy-actions">
@@ -579,6 +584,7 @@ import {
   fetchLinkedItemsPage,
   createLinkedItem,
   updateLinkedItem,
+  updateLinkedNetWeight,
   deleteLinkedItem,
   importLinkedItemsExcel,
   previewLinkedItemsExcel,
@@ -839,6 +845,35 @@ const fetchList = async () => {
   if (current !== listRequest) return
   // 批量读取已保存的有效价，旧查询不得覆盖新月份。
   loadRowTraces()
+}
+
+const editNetWeight = async (row) => {
+  const unit = filters.value.businessUnitType
+  const identity = [row.pricingMonth, row.orgCode, row.materialCode, row.supplierName, row.supplierCode, row.specModel].filter(Boolean).join(' / ')
+  try {
+    const { value } = await ElMessageBox.prompt(
+      `${identity}。当前净重${row.netWeight == null ? '未填写' : row.netWeight + ' 克'}。重新核算时用新净重作投料毛重，单价、原稿和历史成本保持不变。`,
+      '修改净重（克）',
+      {
+        inputValue: row.netWeight == null ? '' : String(row.netWeight),
+        inputPlaceholder: '请输入净重，单位为克',
+        inputValidator: (input) => /^\d{1,12}(?:\.\d{1,6})?$/.test(input?.trim()) && Number(input) > 0
+          || '请输入大于 0 的克数，最多 6 位小数',
+        confirmButtonText: '保存',
+        cancelButtonText: '取消',
+        closeOnClickModal: false,
+      },
+    )
+    const netWeight = value.trim()
+    if (row.netWeight != null && Number(netWeight) === Number(row.netWeight)) return
+    await updateLinkedNetWeight(row.id, { businessUnitType: unit, expectedNetWeight: row.netWeight ?? null, netWeight })
+    ElMessage.success('净重已保存，重新核算后生效')
+    await fetchList()
+  } catch (error) {
+    if (error === 'cancel' || error === 'close') return
+    ElMessage.error(error?.message || '保存净重失败，请刷新后重试')
+    await fetchList()
+  }
 }
 
 const loadRowTraces = async () => {

@@ -83,6 +83,7 @@
   </div>
 </template>
 <script setup>
+import { businessPricingMonth } from '../utils/businessTime.js'
 import '../styles/priceSources.css'
 import WorkbookActions from '../components/WorkbookActions.vue'
 import PriceRowVoidButton from '../components/PriceRowVoidButton.vue'
@@ -98,8 +99,7 @@ const canImportFile = computed(() => allowed('import') || allowed('upload'))
 const route = useRoute()
 const gapMonth = typeof route.query.gapMonth === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(route.query.gapMonth)
   ? route.query.gapMonth : ''
-const today = new Date()
-const priceMonth = ref(gapMonth || `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`), keyword = ref(''), mode = ref('current'), page = ref(1)
+const priceMonth = ref(gapMonth || businessPricingMonth()), keyword = ref(''), mode = ref('current'), page = ref(1)
 const model = ref('')
 const rows = ref([]), total = ref(0), error = ref(''), loading = ref(false)
 const importOpen = ref(false), fileKey = ref(0), detailOpen = ref(false), detailId = ref(null), details = ref([]), detailError = ref(''), detailLoading = ref(false)

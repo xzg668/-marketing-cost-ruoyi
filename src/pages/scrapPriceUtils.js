@@ -8,10 +8,7 @@ export const scrapFactors = [
 export const typeLabel = (type) => ({ FIXED: '固定价', LINKED: '联动价' }[type] || type)
 export const calcStatusLabel = (status) => ({ READY: '已就绪', WAITING_BASE: '待基价', ERROR: '计算错误' }[status] || '状态异常')
 export const actionLabel = (action) => ({ INSERT: '新增', UPDATE: '更新', UNCHANGED: '未变' }[action] || action)
-export const currentPriceMonth = () => {
-  const date = new Date()
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
-}
+export { businessPricingMonth as currentPriceMonth } from '../utils/businessTime.js'
 
 export const importCanConfirm = (preview, file, month, busy) => Boolean(
   !busy && file && preview?.canConfirm && preview.previewFingerprint

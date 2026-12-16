@@ -9,6 +9,19 @@ const apiContent = fs.readFileSync(API_FILE, 'utf-8')
 const pageContent = fs.readFileSync(PAGE_FILE, 'utf-8')
 
 describe('QEB-14 核算工作台最终有效 BOM 接入', () => {
+  it('补录和审批中的 BOM 显示办理状态，其他错误和历史树仍按原流程', async () => {
+    const { technicalBomWait } = await import('../src/utils/quoteEffectiveBom.js')
+    const tree = issueCode => ({ nodes: [], blockIssues: [{ issueCode }] })
+    const approval = technicalBomWait(tree('TECHNICAL_BOM_WAIT_APPROVAL'))
+    assert.equal(approval.label, '待领导审批')
+    assert.match(approval.message, /审批通过后/)
+    assert.equal(technicalBomWait(tree('TECHNICAL_BOM_NOT_SUBMITTED')).label, '待技术补录')
+    assert.equal(technicalBomWait(tree('SYSTEM_FAILED')), null)
+    assert.equal(technicalBomWait({ ...tree('TECHNICAL_BOM_WAIT_APPROVAL'), nodes: [{}] }), null)
+    assert.equal(technicalBomWait({ blockIssues: [{ issueCode: 'TECHNICAL_BOM_WAIT_APPROVAL' },
+      { issueCode: 'MALFORMED_BOM' }] }), null)
+  })
+
   it('查询和进入第 2 步的自动生成接口全部限定到当前 OA 产品行', () => {
     assert.match(apiContent, /fetchQuoteEffectiveBom/)
     assert.match(apiContent, /prepareQuoteEffectiveBomCosting/)
@@ -70,5 +83,25 @@ describe('QEB-14 核算工作台最终有效 BOM 接入', () => {
     assert.doesNotMatch(pageContent, /getBomHierarchy|旧版原始 BOM|最终有效 BOM 当前未启用/)
     assert.match(pageContent, /function beforeWorkbenchTabLeave\(\)[\s\S]*return true/)
     assert.match(pageContent, /await loadEffectiveBom\(\)/)
+  })
+})
+
+describe('已生效的补录 BOM 首次进入前五步', () => {
+  it('只能为当前月份已生效的补录树准备明细，不动已有成本、既有明细或其他来源', async () => {
+    const { canPrepareTechnicalBom, usesTechnicalBom } = await import('../src/utils/quoteEffectiveBom.js')
+    const page = { periodMonth: '2026-12', item: { id: '100' }, costingWorkspace: { workspaceStatus: 'WAIT_BOM' } }
+    for (const sourceBomType of ['TECH_UPLOAD', 'TECH_REFERENCE']) {
+      const tree = { state: 'DRAFT', oaFormItemId: 100, costPeriodMonth: '2026-12', nodes: [{ sourceBomType }] }
+      assert.equal(usesTechnicalBom(tree, page), true)
+      assert.equal(canPrepareTechnicalBom(tree, page), true)
+      for (const patch of [{ state: 'BLOCKED' }, { blockIssues: [{ issueCode: 'TECHNICAL_BOM_WAIT_APPROVAL' }] },
+        { nodes: [{ sourceBomType: 'E_DRAWING' }] }, { nodes: [{ sourceBomType: 'U9' }] },
+        { oaFormItemId: 101 }, { costPeriodMonth: '2026-11' }]) {
+        assert.equal(canPrepareTechnicalBom({ ...tree, ...patch }, page), false)
+      }
+      for (const patch of [{ buildBatchId: 'loaded' }, { latestCostRun: { id: 31 } },
+        { costingWorkspace: { currentCostVersionId: 1 } }, { costingWorkspace: { currentBomBuildBatchId: 'used' } },
+        { quotationBlockedByReprice: true }]) assert.equal(canPrepareTechnicalBom(tree, { ...page, ...patch }), false)
+    }
   })
 })

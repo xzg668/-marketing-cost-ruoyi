@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
 import { parse, babelParse } from '@vue/compiler-sfc'
 import { isBomModule } from '../src/utils/technicalBomWorkbench.js'
-import { isTechnicalDataAdmin } from '../src/utils/technicalDataWorkbench.js'
+import { isTechnicalDataAdmin, canDispatchWorkbenchRow, canReturnRow } from '../src/utils/technicalDataWorkbench.js'
 const ref = value => ({ value })
 function functions(path, names) {
   const source = parse(readFileSync(new URL(path, import.meta.url), 'utf8')).descriptor.scriptSetup.content
@@ -21,6 +21,19 @@ function startHarness(allowed = true, overrides = {}) {
 }
 const product = { taskId: null, taskStatus: 'UNASSIGNED', product: { oaFormItemId: 10,
   modules: [{ moduleType: 'PROFILE', required: true }] }, accountingMonth: '2026-10' }
+test('direct admin can open only new gaps without sending or returning an OA task', () => {
+  const funcs = functions('../src/views/technical-data/tasks/index.vue', ['productAction'])
+  const productAction = new Function(funcs + ';return productAction')()
+  const row = { taskId: 99, taskStatus: 'PENDING', sourceSystem: 'QUOTE_ADMIN_DIRECT', editableModules: ['SOLDER'],
+    product: { modules: [{ moduleType: 'PROFILE', required: true, moduleStatus: 'SUBMITTED' },
+      { moduleType: 'SOLDER', required: true, moduleStatus: 'PENDING' }] } }
+  assert.equal(canDispatchWorkbenchRow(row), false)
+  assert.equal(canReturnRow(row), false)
+  assert.equal(productAction(row), '补录新增项')
+  assert.equal(productAction({ ...row, editableModules: [] }), '查看资料')
+  assert.equal(canReturnRow({ ...row, sourceSystem: 'QUOTE' }), true)
+})
+
 test('admin directly starts an unassigned product, with no switch or OA dispatch', async () => {
   const h = startHarness(); await h.start(product)
   assert.deepEqual(h.calls, [['start', 10, '2026-10'], ['open', 25]])
@@ -111,7 +124,7 @@ test('继续办理已保存的板块时复用草稿检查，只有新输入才�
 })
 function saveHarness(direct, result, overrides = {}) {
   const calls = [], validation = ref(null)
-  const deps = { generation: 1, lastInputKey: '', sourceRefresh: { check: async () => {} }, dirty: ref(true), load: async () => {}, emit: (...args) => calls.push(args),
+  const deps = { readOnly: ref(false), editableScope: ref([]), needsBomPriceCheck: () => false, findModule: () => null, generation: 1, lastInputKey: '', sourceRefresh: { check: async () => {} }, dirty: ref(true), load: async () => {}, emit: (...args) => calls.push(args),
     task: ref({ id: 25 }), product: ref({ rowVersion: 3 }), nextModule: ref(null), activeModule: ref('MANUFACTURING'),
     props: { adminDirect: direct }, directEntry: ref(direct), adminDraftEntry: ref(false), validation, confirmationReady: ref(false),
     saveAdminTechnicalDataForQuote: async (...args) => { calls.push(['direct', ...args]); return result },
@@ -204,4 +217,36 @@ test('viewing shared data stays in the current signed-in workbench', async () =>
   const open = new Function(...Object.keys(deps), `${body}; return open`)(...Object.values(deps))
   await open({ product: {} }, 'PROFILE')
   assert.deepEqual(calls, [{ query: { oaNo: 'QUOTE-1', supplement: '42', module: 'PROFILE' } }])
+})
+
+test('退回后检查资料先核对价格，缺价或失败不能提示补齐', async () => {
+  for (const result of [{ checked: true, missing: 1 }, { checked: false, issues: ['来源需核实'] }, { checked: true, missing: 0 }]) {
+    const calls = [], activeModule = ref('SOLDER')
+    const h = saveHarness(false, {}, {
+      product: ref({ id: 15, rowVersion: 3 }), activeModule, editableScope: ref(['SOLDER', 'PRICE']),
+      loading: ref(false), revision: ref(1), findModule: () => ({ moduleStatus: 'RETURNED' }),
+      needsBomPriceCheck: () => true, checkTechnicalDataBomPrices: async id => { calls.push(id); return result },
+      ElMessage: { success: () => {}, warning: message => calls.push(message) }
+    })
+    await h.save({ next: true })
+    assert.equal(calls[0], 15)
+    assert.equal(h.calls.some(([type]) => type === 'validate-normal'), result.checked && !result.missing)
+    assert.equal(h.calls.some(([type]) => type === 'close'), result.checked && !result.missing)
+    if (result.missing) assert.equal(activeModule.value, 'PRICE')
+  }
+})
+
+test('只改产品资料也能经过完整的退回 BOM，待补节点仍停在本页', async () => {
+  for (const [moduleStatus, currentVersionId, next] of [
+    ['RETURNED', 235, true], ['READY', 235, true], ['RETURNED', null, false], ['EDITING', 235, false]
+  ]) {
+    const activeModule = ref('BOM'), info = []
+    const h = saveHarness(false, null, { activeModule, nextModule: ref('PACKAGE'),
+      editableScope: ref(['PROFILE', 'MANUFACTURING', 'PACKAGE']), isBomModule: code => code === 'MANUFACTURING',
+      findModule: () => ({ moduleStatus, currentVersionId }), queueInputCheck() {}, refreshSources() {},
+      ElMessage: { info: msg => info.push(msg) } })
+    await h.save({ next: true })
+    assert.equal(activeModule.value, next ? 'PACKAGE' : 'BOM')
+    assert.equal(info.length, next ? 0 : 1)
+  }
 })
