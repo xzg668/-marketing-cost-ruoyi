@@ -4,6 +4,18 @@ import { withQuoteItemWorkflow, hasQuoteItemCostingGap } from '../src/utils/quot
 import { technicalFormulaReason, priceGapLabel, technicalPriceCorrectionHint, currentPriceGaps, currentPriceGapCount, currentSupplementWorkspace, productSupplement } from '../src/utils/technicalDataGaps.js'
 import { modulePresentation } from '../src/utils/technicalDataWorkbench.js'
 
+test('同一物料跨组件只提示一次补录联动价格表，其他缺口和分页不能被覆盖', () => {
+  const gap = { gapType: 'MISSING_PRICE', reasonCode: 'MATERIAL_LINKED_REQUIRED', priceType: 'LINKED',
+    gapMaterialCode: 'M1', materialName: '铜带', displayMessage: '铜带（M1）未采用联动价。请财务补录联动价格表后重新核算。' }
+  const rows = [{ ...gap, materialCode: 'A' }, { ...gap, materialCode: 'B' }]
+  assert.equal(priceGapLabel(2, rows, new Map()), gap.displayMessage)
+  assert.equal(priceGapLabel(3, rows, new Map()), '价格缺口 3 项')
+  assert.equal(priceGapLabel(2, [gap, { reasonCode: 'MISSING' }], new Map()), '价格缺口 2 项')
+  assert.equal(priceGapLabel(2, [gap, { ...gap, gapMaterialCode: 'M2', materialName: '导线' }], new Map()),
+    '铜带（M1）、导线（M2）未采用联动价。请财务补录联动价格表后重新核算。')
+  assert.equal(technicalFormulaReason(gap, new Map([['M1', '检查技术公式']])), '')
+})
+
 test('original admin sees only the new module and can locate it from the reason', () => {
   const pendingAction = '焊料待确认，请原管理员进入“技术补录”，点击“补录新增项”'
   const view = currentSupplementWorkspace({}, { status: 'PENDING', pendingModules: ['SOLDER'], pendingAction })

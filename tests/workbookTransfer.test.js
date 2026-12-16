@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as XLSX from 'xlsx'
 import { collectExportRows, createWorkbook, excelCell, writeWorkbook } from '../src/utils/workbookTransfer.js'
-import { workbookDefinitions as definitions } from '../src/utils/workbookCatalog.js'
+import { financeLinkedWorkbook, workbookDefinitions as definitions } from '../src/utils/workbookCatalog.js'
 import { parseManufactureRateRows } from '../src/pages/manufactureRateImportUtils.js'
 import { parseDepartmentFundRateRows } from '../src/pages/departmentFundRateImportUtils.js'
 import { parseThreeExpenseRateRows } from '../src/pages/threeExpenseRateImportUtils.js'
@@ -131,6 +131,28 @@ test('linked-price template visibly marks required headers without changing the 
  assert.deepEqual(yellowHeaders(book.Sheets.影响因素10), ['C1', 'D1', 'E1', 'F1'])
  assert.match(book.Sheets.填写说明.B4.v, /供应商名称（C列）和代码（D列）至少填一项/)
  assert.deepEqual(yellowHeaders(read(false).Sheets.ImportData), [])
+})
+test('财务联动价逐行填写红星来源，月度文件夹模板和数据导出保留原表头', () => {
+ const bytes = writeWorkbook(XLSX, createWorkbook(XLSX, financeLinkedWorkbook, [], true))
+ const book = XLSX.read(bytes, { cellStyles: true })
+ const sheet = book.Sheets.ImportData
+ const old = XLSX.read(writeWorkbook(XLSX, createWorkbook(XLSX, definitions.linked, [], true)))
+ assert.equal(old.Sheets.ImportData.B1.v, '来源')
+ assert.deepEqual(rows(book)[0], rows(old)[0].map((label, i) => i === 1 ? '* 来源' : label))
+ assert.equal(sheet.B1.s.fgColor.rgb, 'FFEB9C')
+ assert.deepEqual([sheet.B2.v, sheet.B3.v], ['', ''])
+ assert.equal(sheet.O2.f, old.Sheets.ImportData.O2.f)
+ assert.equal(sheet.O3.f, old.Sheets.ImportData.O3.f)
+ const zip = XLSX.CFB ?? XLSX.default.CFB
+ const xml = new TextDecoder().decode(zip.find(zip.read(new Uint8Array(bytes), { type: 'array' }),
+   '/xl/worksheets/sheet1.xml').content)
+ assert.match(xml, /<c r="B1"[^>]*><is><r><rPr><color rgb="FFCC0000"\/><\/rPr><t>\*<\/t>/)
+ assert.match(XLSX.utils.sheet_to_csv(book.Sheets.填写说明), /来源.*逐行.*用途/)
+ const output = XLSX.read(writeWorkbook(XLSX, createWorkbook(XLSX, financeLinkedWorkbook,
+   [{ materialCode: '0098811001', sourceName: '017报价单补价' }, { materialCode: '0098811002', sourceName: '新品报价' }])))
+ const [headers, first, second] = rows(output)
+ const index = headers.indexOf('来源')
+ assert.deepEqual([first[index], second[index]], ['017报价单补价', '新品报价'])
 })
 test('product property workbook includes each row year and annual usage in ten thousands', () => {
  const data = [

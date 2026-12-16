@@ -23,8 +23,8 @@ function harness(focus, overrides = {}) {
   const calls = [], deps = { sourceRefresh: { check: async () => {} }, generation: 0, loading: ref(false), accessDenied: ref(false), documentError: ref(''), persistState() {},
     route: { params: {} }, productFeeReturn: ref(null), fixedSubmission: ref(''), isEntry: ref(false), scopedOaNo: ref(focus ? 'OA-1' : ''),
     scopedItemId: ref(focus ? '19' : ''), scopedMonth: ref(focus ? '2026-11' : ''), fixedMonth: ref(focus ? '2026-11' : ''),
-    filters: { taskStatus: '', accountingMonth: '2026-10', keyword: '', current: 1 },
-    workbenchTable: ref(null), records: ref([]), total: ref(0), summary: ref({}), canViewSupplementOverview: ref(false), selected: ref([]), personalDocuments: ref([]),
+    filters: { taskStatus: '', accountingMonth: '2026-10', keyword: '', current: 1 }, completeDispatchList: ref(false),
+    workbenchTable: ref(null), clearPlan() {}, records: ref([]), total: ref(0), summary: ref({}), canViewSupplementOverview: ref(false), selected: ref([]), personalDocuments: ref([]),
     fetchTechnicalDataProducts: async params => { calls.push(params); return { records: [{ product: { oaFormItemId: 19 } }], total: 1, summary: { total: 1 }, canViewSupplementOverview: true } },
     showErrorOnce: failure => { throw failure }, emptySummary: () => ({}), ...overrides }
   const load = new Function(...Object.keys(deps), `${functions('../src/views/technical-data/tasks/index.vue', ['clearSelection', 'load'])};return load`)(...Object.values(deps))
@@ -42,20 +42,66 @@ test('从产品核算返回号发起的工作台查询没有产品过滤，锁�
   assert.equal(h.calls[0].oaNo, 'OA-1')
   assert.equal(h.calls[0].accountingMonth, '2026-11')
 })
+test('只有旧核算页头的三参数地址主动请求整单，专用入口和个人任务始终按产品查询', async () => {
+  const query = { oaNo: 'OA-1', oaFormItemId: '19', accountingMonth: '2026-11' }
+  for (const extra of [{}, { focusModule: 'PRICE' }, { focusModule: 'BOM' }, { productFeeCode: 'TOOL' }, { supplement: '8' }]) {
+    const h = harness(true, { route: { path: '/collaboration/tasks', params: {}, query: { ...query, ...extra } } })
+    await h.load()
+    assert.equal(h.calls[0].oaFormItemId, '19')
+    assert.equal(Boolean(h.calls[0].fromCosting), Object.keys(extra).length === 0)
+  }
+  const personal = harness(true, { route: { path: '/collaboration/technical-data/forms/8', params: {}, query } })
+  await personal.load()
+  assert.equal(personal.calls[0].fromCosting, undefined)
+})
+test('旧核算链接由服务端核对归属后改成整单地址，返回仍定位原产品', async () => {
+  const replaced = []
+  const h = harness(true, {
+    router: { replace: target => replaced.push(target) },
+    route: { path: '/collaboration/tasks', params: {}, query: { oaNo: 'OA-1', oaFormItemId: '19', accountingMonth: '2026-11' } },
+    fetchTechnicalDataProducts: async () => ({
+      canViewSupplementOverview: true, returnItemId: 19, records: [], total: 0, summary: {},
+    }),
+  })
+  await h.load()
+  assert.deepEqual(replaced, [{ path: '/collaboration/tasks', query: {
+    oaNo: 'OA-1', accountingMonth: '2026-11', returnItemId: '19', returnTab: 'PRODUCT_DETAIL',
+  } }])
+})
+
 test('ordinary workbench keeps all-products behavior and its selected month', async () => {
   const h = harness(false); await h.load()
   assert.equal(h.calls[0].oaFormItemId, undefined); assert.equal(h.calls[0].oaNo, undefined); assert.equal(h.calls[0].accountingMonth, '2026-10')
 })
 
-test('翻页保留已勾选的产品，工作台刷新清空旧选择', async () => {
-  let clears = 0
-  const h = harness(false, { selected: ref([{ taskId: 3 }]), workbenchTable: ref({ clearSelection() { clears++ } }) })
+test('分派提醒跟随已查询的清单，手动删掉关键词还未查询时不能把筛选结果当成整单', async () => {
+  const h = harness(false)
+  const { filters, completeDispatchList } = h.deps
+  filters.keyword = '产品甲'
+  const filtered = h.load()
+  filters.keyword = ''
+  await filtered
+  assert.equal(h.calls[0].keyword, '产品甲')
+  assert.equal(completeDispatchList.value, false)
+  await h.load()
+  assert.equal(completeDispatchList.value, true)
+  const focused = harness(true)
+  await focused.load()
+  assert.equal(focused.deps.completeDispatchList.value, false)
+})
+
+test('翻页保留已勾选的产品和分工，工作台刷新一起清空', async () => {
+  let clears = 0, planClears = 0
+  const h = harness(false, { selected: ref([{ taskId: 3 }]), workbenchTable: ref({ clearSelection() { clears++ } }),
+    clearPlan() { planClears++ } })
   h.deps.filters.current = 2
   await h.load(true, true)
   assert.deepEqual(h.deps.selected.value, [{ taskId: 3 }])
   assert.equal(clears, 0)
+  assert.equal(planClears, 0)
   await h.load()
   assert.equal(clears, 1)
+  assert.equal(planClears, 1)
   assert.deepEqual(h.deps.selected.value, [])
 })
 

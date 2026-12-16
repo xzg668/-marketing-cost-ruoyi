@@ -142,25 +142,34 @@
           <el-table-column label="三花型号" min-width="114">
             <template #default="{ row }">{{ row.sunlModel || row.spec || '未填写' }}</template>
           </el-table-column>
-          <el-table-column label="是否 OEM" width="94" align="center">
+          <el-table-column label="是否 OEM" :width="filteredProductRows.some(item => item.oem) ? 134 : 94" align="center">
             <template #default="{ row }">
               <div class="oem-cell" :title="row.oem ? '压缩机按专用费率计算营业费用，其他 OEM 产品取三项费用率表中的 OEM 费用率' : undefined">
                 <el-select v-if="canEditOem" :model-value="Boolean(row.oem)" aria-label="是否 OEM" size="small"
                   :disabled="batchRun?.active || oemSavingId !== '' || Boolean(actionLoadingId)"
-                  @change="saveOemSelection(row, $event)">
+                  @change="saveOemSelection(row, { oem: $event })">
                   <el-option label="否" :value="false" />
                   <el-option label="是" :value="true" />
                 </el-select>
                 <span v-else>{{ row.oem ? '是' : '否' }}</span>
-                <template v-if="row.oem && !row.oemCompressor">
+                <template v-if="row.oem">
                   <span class="oem-aux-label">是否需要辅料</span>
                   <el-select v-if="canEditOem" :model-value="Boolean(row.oemAuxiliaryRequired)" aria-label="是否需要辅料" size="small"
                     :disabled="batchRun?.active || oemSavingId !== '' || Boolean(actionLoadingId)"
-                    @change="saveOemSelection(row, true, $event)">
+                    @change="saveOemSelection(row, { auxiliaryRequired: $event })">
                     <el-option label="否" :value="false" />
                     <el-option label="是" :value="true" />
                   </el-select>
                   <span v-else>{{ row.oemAuxiliaryRequired ? '是' : '否' }}</span>
+                  <span class="oem-aux-label" title="选否后，大修费和工装零星修理费均按 0 元计入">是否含有工装大修费</span>
+                  <el-select v-if="canEditOem" :model-value="row.oemToolingOverhaulIncluded !== false"
+                    aria-label="是否含有工装大修费" size="small"
+                    :disabled="batchRun?.active || oemSavingId !== '' || Boolean(actionLoadingId)"
+                    @change="saveOemSelection(row, { toolingOverhaulIncluded: $event })">
+                    <el-option label="是" :value="true" />
+                    <el-option label="否" :value="false" />
+                  </el-select>
+                  <span v-else>{{ row.oemToolingOverhaulIncluded === false ? '否' : '是' }}</span>
                 </template>
               </div>
             </template>
@@ -534,21 +543,31 @@ const productRows = computed(() => withQuoteItemWorkflow(detail.value, drawingSt
 const productSearch = ref('')
 const filteredProductRows = computed(() => filterQuoteProducts(productRows.value, productSearch.value))
 
-async function saveOemSelection(row, enabled, auxiliary = false) {
-  const expectedAuxiliary = Boolean(row.oemAuxiliaryRequired)
-  if (oemSavingId.value || (enabled === Boolean(row.oem) && auxiliary === expectedAuxiliary)) return
+async function saveOemSelection(row, change) {
+  if (oemSavingId.value || batchRun.value?.active || actionLoadingId.value || !canEditOem.value) return
   const scope = captureScope()
   oemSavingId.value = String(row.id)
   try {
-    const saved = await updateQuoteItemOem(scope.oaNo, row.id, enabled, Boolean(row.oem), auxiliary, expectedAuxiliary)
-    if (!scope.isCurrent()) return
-    const item = detail.value.items?.find(item => item.id === row.id)
-    if (item) Object.assign(item, { oem: saved, oemAuxiliaryRequired: saved && auxiliary })
-    await refreshQuoteState(false)
+    await updateQuoteItemOem(scope.oaNo, row.id, {
+      oem: Boolean(row.oem), ...change,
+      expectedOem: Boolean(row.oem),
+      expectedAuxiliaryRequired: Boolean(row.oemAuxiliaryRequired),
+      expectedToolingOverhaulIncluded: row.oemToolingOverhaulIncluded !== false,
+      expectedProductRevision: row.oemProductRevision ?? 0,
+    })
+    if (scope.isCurrent()) {
+      ElMessage.success(row.oemProductReusable
+        ? '已保存，同业务单元后续新报价将按料号带出'
+        : '已保存到本行，没有有效料号的产品不跨单带出')
+    }
   } catch (error) {
-    if (scope.isCurrent() && !error?.userNotified) ElMessage.error(error?.message || '保存 OEM 标记失败')
+    if (scope.isCurrent() && !error?.userNotified) ElMessage.error(error?.message || '保存 OEM 选择失败')
   } finally {
-    if (scope.isCurrent()) oemSavingId.value = ''
+    try {
+      if (scope.isCurrent()) await refreshQuoteState(false)
+    } finally {
+      if (scope.isCurrent()) oemSavingId.value = ''
+    }
   }
 }
 

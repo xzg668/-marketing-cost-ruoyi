@@ -64,7 +64,7 @@ test('真实工作台的旧未生成兜底只在本次未消费且明细已核�
   assert.equal(drawingPreparationIssues({ drawing: verified(), effectiveBom: { ...bom, state: 'ERROR' } }).length, 1)
 })
 
-test('已接收图纸明确缺图号时提示财务核对原图，真正的读取故障仍显示异常', () => {
+test('旧版因缺图号中断的已接收图纸可继续处理，读取失败、历史和未核实的明细保持原状态', () => {
   const errorMessage = '图号 CDF3T01-MX 第 25 行图号未填写'
   const rows = Array.from({ length: 28 }, (_, i) => i === 24
     ? { name: '横接管焊料', code: '' } : { name: '示例物料', code: 'PART' })
@@ -75,9 +75,11 @@ test('已接收图纸明确缺图号时提示财务核对原图，真正的读�
   const bom = { state: 'BLOCKED', nodes: [], blockIssues: [monthlyIssue, { issueCode: 'SOURCE_INVALID', message: errorMessage }] }
   const view = drawingPreparationView({ drawing, effectiveBom: bom })
   assert.equal(view.type, 'warning')
-  assert.equal(view.title, '电子图库明细格式待检查')
+  assert.equal(view.title, '图库明细待继续处理')
   assert.deepEqual(view.issues.map(issue => issue.message), ['第 25 行「横接管焊料」缺少图号。'])
-  assert.match(view.message, /联系技术人员核对原图/)
+  assert.match(view.message, /继续处理.*跳过无图号行/)
+  assert.doesNotMatch(view.message, /更新后再核算/)
+  assert.equal(rows.length, 28)
   assert.equal(view.pendingImport, true)
   assert.equal(effectiveBomCanPrepare(bom), false)
   assert.equal(drawingPreparationView({ drawing, effectiveBom: bom, readError: '资料读取超时' }).type, 'error')
@@ -86,18 +88,33 @@ test('已接收图纸明确缺图号时提示财务核对原图，真正的读�
   assert.equal(drawingPreparationView({ drawing, effectiveBom: bom, historyView: true }).dataIssue, undefined)
 })
 
+test('全部明细缺图号时说明无法组树，保留原始明细', () => {
+  const drawingNo = 'PRODUCT-MX'
+  const rows = [{ code: null }, { code: '　\\n \r' }]
+  for (const errorMessage of ['图号 PRODUCT-MX 的明细均无图号，无法生成计价树', '图号 PRODUCT-MX 第 1 行图号未填写']) {
+    const drawing = { ...verified(), current: { ...verified().current, errorMessage, receivedDetailCount: 2 },
+      sourceReceipt: { drawingNo, rows } }
+    const view = drawingPreparationView({ drawing, effectiveBom: { state: 'BLOCKED', nodes: [] } })
+    assert.equal(view.title, '图库明细均无图号')
+    assert.match(view.issues[0].message, /无法生成计价树/)
+    assert.match(view.message, /核对原图/)
+    assert.equal(rows.length, 2)
+  }
+})
+
 test('电子图库层级序号重复时指出图号、序号和原始行，不撤销其他读取异常', () => {
   const drawingNo = 'YCQB1L814-MX'
   const errorMessage = `图号 ${drawingNo} 的层级序号重复：5`
-  const drawing = { ...verified(), current: { ...verified().current, drawingNo, errorMessage, receivedDetailCount: 3 },
-    sourceReceipt: { drawingNo, rows: [{ no: '1.1' }, { no: '5', name: '转接线', code: 'YCQB2-029001' },
+  const drawing = { ...verified(), current: { ...verified().current, drawingNo, errorMessage, receivedDetailCount: 4 },
+    sourceReceipt: { drawingNo, rows: [{ no: '1.1', code: 'PART' }, { no: '5', name: '转接线', code: 'YCQB2-029001' },
+      { no: '5', name: '不计价', code: ' \\n ' },
       { no: ' 5 ', name: '接插口组件', code: 'YCQB2-033004' }] } }
   const bom = { state: 'BLOCKED', nodes: [], blockIssues: [{ issueCode: 'MONTHLY_BOM_NOT_READY',
     message: '系统未能从已有原始BOM生成本次计价BOM，请联系管理员检查数据' }] }
   const view = drawingPreparationView({ drawing, effectiveBom: bom })
   assert.equal(view.title, '电子图库层级序号重复')
   assert.equal(view.type, 'warning')
-  assert.equal(view.issues[0].message, '图号 YCQB1L814-MX 的层级序号 5 重复，涉及第 2 行（转接线 YCQB2-029001）、第 3 行（接插口组件 YCQB2-033004）。')
+  assert.equal(view.issues[0].message, '图号 YCQB1L814-MX 的层级序号 5 重复，涉及第 2 行（转接线 YCQB2-029001）、第 4 行（接插口组件 YCQB2-033004）。')
   assert.equal(drawingPreparationView({ drawing, effectiveBom: bom, readError: '图库明细读取失败' }).type, 'error')
   assert.equal(drawingPreparationView({ drawing: { ...drawing, sourceReceipt: { ...drawing.sourceReceipt, drawingNo: 'OTHER' } },
     effectiveBom: bom }).type, 'error')

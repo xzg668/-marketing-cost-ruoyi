@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import * as Vue from 'vue'
 import { parse, compileScript } from '@vue/compiler-sfc'
 import * as workbook from '../src/utils/technicalMaterialWorkbook.js'
+import { packageCostSummary } from '../src/utils/technicalPackageCost.js'
 import * as packaging from '../src/utils/technicalDataPackage.js'
 
 const source = fs.readFileSync(new URL('../src/components/technical-data/TechnicalDataPackageForm.vue', import.meta.url), 'utf8')
@@ -31,7 +32,7 @@ async function mount(components, options = {}) {
   const sent = [], messages = [], priceCalls = []
   const workspace = { editable: true, expectedVersion: 1, packaging: null, items: [], issues: [] }
   const dependencies = {
-    ...Vue, ...packaging, ...workbook, TechnicalMaterialUpload: {},
+    ...Vue, ...packaging, ...workbook, packageCostSummary, TechnicalMaterialUpload: {},
     ElMessage: { warning: text => messages.push(text), success: text => messages.push(text) },
     showErrorOnce: error => messages.push(error.message),
     fetchTechnicalDataPackage: async () => workspace,
@@ -215,5 +216,60 @@ test('来源缺少底数时保留空值，仍允许技术员核实填写；手�
     await screen.state.save(false)
     assert.equal(screen.sent[1].payload.entryMode, 'MANUAL')
     assert.equal(screen.sent[1].payload.referenceParentNodeId, null)
+  } finally { screen.app.unmount() }
+})
+
+test('017 包装逐行区分系统价、缺价、价格草稿和选供，系统价恢复时移除旧手填价', async () => {
+  const rows = ['BOX', 'PAD', 'PAPER', 'TAPE'].map(code => packaging.packageRow({
+    componentModel: code, componentName: code, quantity: 1, unit: '只',
+  }))
+  const inspection = Vue.reactive({ pending: false, checking: false, error: '', demands: rows.map((row, i) => ({
+    input: { purpose: 'PACKAGE', materialCode: row.componentModel, unit: '只' },
+    status: ['AVAILABLE', 'MISSING', 'INPUT_COMPLETE', 'WAIT_FINANCE_RATIO'][i],
+    unitPrice: [10, null, 3, null][i],
+  })) })
+  const screen = await mount([], { priceInspection: inspection })
+  try {
+    const state = screen.state
+    state.mode = 'UPLOAD'
+    state.form.parentBaseQuantity = '10'
+    state.form.items = rows
+    assert.deepEqual(state.costs.rows.map(r => r.canEnter), [false, true, true, false])
+    assert.deepEqual(state.costs.rows.map(r => r.price), [10, undefined, 3, undefined])
+    state.form.items[1].confirmedUnitPrice = '2'
+    state.form.items[2].confirmedUnitPrice = '4'
+    inspection.demands[1].status = 'INPUT_COMPLETE'
+    inspection.demands[1].reason = 'PACKAGE_PRICE_ENTERED'
+    assert.equal(state.costs.rows[1].canEnter, true)
+    assert.equal(state.costs.rows[1].amount, 0.2)
+    Object.assign(inspection.demands[1], { status: 'AVAILABLE', unitPrice: 5, reason: 'PRICE_AVAILABLE' })
+    assert.equal(state.costs.rows[1].price, 5)
+    assert.equal(state.costs.rows[1].canEnter, false)
+    await state.save(false)
+    assert.deepEqual(screen.sent[0].payload.items.map(row => row.confirmedUnitPrice), [undefined, undefined, '4', undefined])
+  } finally { screen.app.unmount() }
+})
+
+test('补小数单价时可以停在 0 继续输入，试算忽略未填完的单价且保存仍校验', async () => {
+  const screen = await mount([], { priceInspection: { demands: [{
+    input: { purpose: 'PACKAGE', materialCode: 'PAD', unit: '只' }, status: 'MISSING',
+  }] } })
+  try {
+    const state = screen.state
+    state.mode = 'UPLOAD'
+    state.form.parentBaseQuantity = '10'
+    state.form.items = [packaging.packageRow({ componentModel: 'PAD', componentName: '垫板', quantity: 1, unit: '只' })]
+    const row = state.form.items[0]
+    for (const invalid of ['0', '0.', '0.123456789']) {
+      row.confirmedUnitPrice = invalid
+      assert.equal(state.costs.invalid, 1)
+      assert.equal(state.payload.items[0].confirmedUnitPrice, undefined)
+      assert.equal(row.confirmedUnitPrice, invalid)
+      await state.save(false)
+      assert.equal(screen.sent.length, 0)
+    }
+    row.confirmedUnitPrice = '0.0446'
+    assert.equal(state.payload.items[0].confirmedUnitPrice, '0.0446')
+    assert.equal(state.costs.total, 0.00446)
   } finally { screen.app.unmount() }
 })

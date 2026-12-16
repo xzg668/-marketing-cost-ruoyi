@@ -8,6 +8,16 @@ const gap = (code, category) => ({ materialCode: 'parent', gapMaterialCode: code
   financeMaterial: { category, model: 'M01', material: '铜', reason: '请确认来源', organization: 'COMMERCIAL', unit: '件' } })
 const data = [gap('001', '缺价格'), gap('001', '缺价格'), gap('002', '缺供货比率'),
   gap('003', '其他缺项'), gap('004', '缺废料映射')]
+
+test('联动价格缺口按组织和原料合并，保留补录说明和处理动作', () => {
+  const raw = gap('M01', '未采用联动价')
+  raw.financeMaterial.reason = '测试件（M01）未采用联动价。请财务补录联动价格表后重新核算。'
+  raw.displayAction = '补录联动价格表'
+  const book = buildOtherGapWorkbook(XLSX, [...data, raw, { ...raw, materialCode: 'B' }], '未采用联动价')
+  const rows = XLSX.utils.sheet_to_json(book.Sheets['未采用联动价'], { header: 1 })
+  assert.equal(rows.length, 2)
+  assert.deepEqual(rows[1], ['M01', 'M01', '测试件', '铜', raw.financeMaterial.reason, raw.displayAction])
+})
 const reopen = book => XLSX.read(XLSX.write(book, { type: 'buffer', bookType: 'xlsx' }), { type: 'buffer' })
 test('缺价格文件兼容询价列，只带缺价子件和本月导入链接', () => {
   const url = 'http://localhost/price/inquiry?gapMonth=2026-12'

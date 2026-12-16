@@ -77,8 +77,8 @@ export const checkTechnicalDataSources = (itemId, accountingMonth) =>
     method: 'POST', params: { accountingMonth }, suppressErrorToast: true,
   })
 
-export const fetchTechnicalDataAssignees = (keyword = '', limit = 50) =>
-  request('/api/v2/technical-data/assignees', { params: { keyword, limit } })
+export const fetchTechnicalDataAssignees = (keyword = '', limit = 50, offset = 0) =>
+  request('/api/v2/technical-data/assignees', { params: { keyword, limit, offset } })
 
 export const fetchTechnicalDataProducts = ({
   current = 1,
@@ -88,8 +88,10 @@ export const fetchTechnicalDataProducts = ({
   keyword,
   oaNo,
   oaFormItemId,
+  fromCosting,
 } = {}) => request('/api/v2/technical-data/products', {
-  params: { current, size, taskStatus, accountingMonth, keyword, oaNo, oaFormItemId },
+  params: { current, size, taskStatus, accountingMonth, keyword, oaNo, oaFormItemId,
+    ...(fromCosting ? { fromCosting: true } : {}) },
   suppressErrorToast: true,
 })
 

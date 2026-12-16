@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { salaryReferencePayload, salaryUploadPayload, salaryTotal } from '../src/utils/technicalDataSalary.js'
+import { salaryReferencePayload, salaryUploadPayload, salaryManualPayload, salaryTotal } from '../src/utils/technicalDataSalary.js'
 
 const source = () => ({ materialNo: 'REF-A', fingerprint: 'fingerprint-a',
   direct: { amountYuan: '4.050877', sourcePeriod: '2026-11' },
@@ -38,4 +38,34 @@ test('上传的元金额不再除以100，仅提交文件摘要和辅助工资�
   assert.deepEqual(salaryUploadPayload(upload, null, 9, false), {
     entryMode: 'UPLOAD', expectedVersion: 9, fileSha256: 'file-a', hasIndirectSalary: false,
   })
+})
+
+test('直接人工参考料号时默认跟随，单独手填辅助工资保留直接人工料号、指纹及调整', () => {
+  const reference = source()
+  const adjustment = { mode: 'FACTOR', value: '1.1' }
+  const original = salaryReferencePayload(reference, 8, adjustment)
+  const indirectManual = { amount: '0.123456', note: '试制辅助工时' }
+  assert.deepEqual(salaryReferencePayload(reference, 8, adjustment, indirectManual), { ...original, indirectManual })
+  assert.deepEqual(salaryReferencePayload(reference, 8, adjustment, null), original)
+  assert.equal(salaryReferencePayload({ ...reference, indirect: null }, 8, null, indirectManual).indirectManual.amount, '0.123456')
+  assert.throws(() => salaryReferencePayload(null, 8, null, indirectManual), /直接人工/)
+})
+
+test('工时表和手填直接工资均可独立填写辅助工资，显式零和无辅助工资区分', () => {
+  const upload = { fileSha256: 'wage-file', amountYuan: '0.52603400', items: [{}], issues: [] }
+  const indirectManual = { amount: '0', note: '工序核定' }
+  assert.deepEqual(salaryUploadPayload(upload, null, 1, true, indirectManual), {
+    entryMode: 'UPLOAD', fileSha256: 'wage-file', expectedVersion: 1, hasIndirectSalary: true, indirectManual,
+  })
+  assert.deepEqual(salaryManualPayload('1.25', '组装', null, 2, true, indirectManual), {
+    entryMode: 'MANUAL', manual: { amount: '1.25', note: '组装' }, expectedVersion: 2, hasIndirectSalary: true, indirectManual,
+  })
+  assert.throws(() => salaryUploadPayload(upload, null, 1, false, indirectManual), /辅助/)
+  assert.throws(() => salaryManualPayload('1', '组装', { ...source(), direct: null }, 1, true, indirectManual), /辅助/)
+  for (const amount of ['', ' ', '-1', '1.0000001', '1e3', '1000000000000', null]) {
+    assert.throws(() => salaryReferencePayload(source(), 1, null, { ...indirectManual, amount }), /辅助/)
+  }
+  for (const note of [' ', '字'.repeat(501)]) {
+    assert.throws(() => salaryUploadPayload(upload, null, 1, true, { amount: '0.1', note }), /辅助/)
+  }
 })

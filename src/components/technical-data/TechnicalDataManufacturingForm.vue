@@ -6,7 +6,7 @@
     <template v-else-if="state">
       <template v-for="row in visibleSupplies" :key="row.sourceNodeId">
       <p v-if="state.historical && row.quantityPerParent != null">
-        {{ row.drawingNo }} · {{ row.catalogMatched ? row.itemNo : '按型号' }} · 每份配方 {{ row.quantityPerParent }} {{ row.unit }}
+        {{ row.drawingNo }} · {{ row.catalogMatched ? row.itemNo : '按型号' }} · 实际用量 {{ row.quantityPerParent }} {{ row.unit }}
       </p>
       <TechnicalDrawingRecipeForm v-else-if="row.recipeComponents?.length" :ref="instance => registerSupply(row, instance)"
         :row="row" :state="state" :product-id="productId" :editable="canFill" :trial="trial"

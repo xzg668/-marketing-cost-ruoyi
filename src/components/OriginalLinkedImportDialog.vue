@@ -2,7 +2,10 @@
   <el-dialog :model-value="modelValue" title="导入联动原稿" width="1100px" destroy-on-close
     :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy"
     @update:model-value="$emit('update:modelValue', $event)">
-    <WorkbookActions kind="linked" />
+    <div class="template-row">
+      <WorkbookActions kind="linked" :definition="financeLinkedWorkbook" />
+      <span><strong class="required-star">*</strong> 来源必填。请在模板 B 列逐行填写料号用途，例如「017 报价单补价」。</span>
+    </div>
     <div class="import-context">
       <span>{{ pricingMonth }} · {{ businessUnitLabel(businessUnitType) }}</span>
       <el-select v-model="priceOrgCode" aria-label="原稿未列组织时的适用组织" :disabled="busy" style="width: 230px" @change="previewFile">
@@ -48,6 +51,9 @@
                 </template>
               </el-table-column>
               <el-table-column prop="materialCode" label="料号" min-width="145" />
+              <el-table-column prop="sourceName" min-width="165" show-overflow-tooltip>
+                <template #header><strong class="required-star">*</strong> 来源</template>
+              </el-table-column>
               <el-table-column prop="supplierName" label="供应商" min-width="170" show-overflow-tooltip />
               <el-table-column prop="unit" label="单位" width="65" />
               <el-table-column label="原稿未税单价" min-width="145" align="right"><template #default="{ row }">{{ priceText(row.excelTaxExcludedPrice) }}</template></el-table-column>
@@ -65,7 +71,7 @@
           </el-tab-pane>
         </el-tabs>
       </template>
-      <p v-else-if="!error && !previewing" class="empty-hint">选择供管部原稿，系统会按财务基价复算。</p>
+      <p v-else-if="!error && !previewing" class="empty-hint">选择联动价原稿后，系统会按财务基价复算。</p>
     </div>
     <LinkedImportedFiles v-if="modelValue" :pricing-month="pricingMonth" :business-unit-type="businessUnitType"
       :disabled="previewing || publishing" @voiding-change="voiding = $event" @voided="onVoided" />
@@ -78,6 +84,7 @@
 
 <script setup>
 import WorkbookActions from './WorkbookActions.vue'
+import { financeLinkedWorkbook } from '../utils/workbookCatalog'
 import { computed, ref, watch } from 'vue'
 import { ElMessage, genFileId } from 'element-plus'
 import LinkedImportedFiles from './LinkedImportedFiles.vue'
@@ -140,6 +147,8 @@ const publish = async () => {
 </script>
 
 <style scoped>
+.template-row { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
+.required-star { color: #c5221f; }
 .import-context { display: flex; align-items: flex-start; gap: 18px; }
 .import-context > span { padding-top: 8px; white-space: nowrap; }
 .preview-body { min-height: 100px; margin-top: 16px; }

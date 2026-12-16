@@ -15,9 +15,9 @@
         <div class="costing-status" role="status">
           <span :class="{ 'costing-status--blocked': costingIssueVisible }">{{ costingStatusSummary }}</span>
           <el-button v-if="costingIssueVisible" link type="primary" @click="viewCostingIssue">
-            {{ previousPriceIssueResolved ? '查看说明' : hasPriceGaps ? '查看缺口' : '查看原因' }}
+            {{ previousIssueResolved ? '查看说明' : hasPriceGaps ? '查看缺口' : '查看原因' }}
           </el-button>
-          <el-button v-if="!historyViewMode && (materialState?.hasSupplement || technicalBlockMessage)" link type="primary" @click="openProductSupplement">
+          <el-button v-if="!historyViewMode && (materialState?.hasOrderSupplement || materialState?.hasSupplement || technicalBlockMessage)" link type="primary" @click="openProductSupplement">
             技术补录
           </el-button>
         </div>
@@ -148,7 +148,7 @@
       </section>
     </el-drawer>
 
-    <el-dialog v-model="costingIssueDetailsVisible" :title="previousPriceIssueResolved ? '核算状态说明' : '核算未完成'" width="min(720px, 90vw)">
+    <el-dialog v-model="costingIssueDetailsVisible" :title="previousIssueResolved ? '核算状态说明' : '核算未完成'" width="min(720px, 90vw)">
       <p class="costing-issue-detail">{{ costingIssueDetail }}</p>
       <details v-if="drawingPreparation.applies && localWorkflowGuideText.includes('\n')" class="previous-costing-issue">
         <summary>本次核算缺项</summary>
@@ -394,7 +394,11 @@
 
                       <span class="node-code">{{ materialIdentityLabel(data) }}</span>
                       <span class="node-name">{{ data.materialName || '' }}</span>
-                      <span v-if="!isStructureRootNode(data) && data.qtyPerParent != null" class="node-qty">× {{ data.qtyPerParent }}</span>
+                      <span v-if="data.drawingUsage" class="node-qty drawing-amount">
+                        图库数量 {{ data.drawingUsage.count }} × 单件计价用量 {{ data.drawingUsage.perPiece }} {{ data.drawingUsage.unit }}
+                        <strong>= {{ data.qtyPerParent }} {{ data.drawingUsage.unit }}</strong>
+                      </span>
+                      <span v-else-if="!isStructureRootNode(data) && data.qtyPerParent != null" class="node-qty">× {{ data.qtyPerParent }}</span>
                       <el-tag
                         v-if="!isStructureRootNode(data)"
                         class="effective-shape-tag"
@@ -1384,11 +1388,11 @@ import FinanceDirectWageEditor from '../components/FinanceDirectWageEditor.vue'
 import { costingGapMessage, takeQuoteGap } from '../utils/quoteCostingGapEntry'
 import { checkTechnicalDataSources } from '../api/technicalDataTasks'
 import { fetchQuoteCostingPreparation, prepareQuoteCosting, fetchDrawingVerificationWorkspace, fetchElectronicDrawingMaterialResolution } from '../api/quoteRequests'
-import { acceptedDrawingInputs, checkedDrawingSteps, drawingFormatNotice, drawingPreparationView, currentDrawingPublished, hasCurrentDrawingSource } from '../utils/drawingPreparation'
+import { acceptedDrawingInputs, checkedDrawingSteps, drawingCodeIssueResolved, drawingFormatNotice, drawingPreparationView, currentDrawingPublished, hasCurrentDrawingSource } from '../utils/drawingPreparation'
 import { drawingColumns, drawingText } from '../utils/drawingVerification'
 import { useDrawingCostingContinuation } from '../composables/useDrawingCostingContinuation'
 import { useQuoteCostingPreparation } from '../composables/useQuoteCostingPreparation'
-import { currentSupplementWorkspace, productSupplement, currentPriceGaps, currentPriceGapCount, technicalPriceCorrectionHint, technicalFormulaReason, priceGapLabel } from '../utils/technicalDataGaps'
+import { currentSupplementWorkspace, productSupplement, currentPriceGaps, currentPriceGapCount, technicalPriceCorrectionHint, technicalFormulaReason, priceGapLabel, isMaterialLinkageGap } from '../utils/technicalDataGaps'
 import TechnicalCmsProductChoice from '../components/technical-data/TechnicalCmsProductChoice.vue'
 import AuxiliaryClassificationPanel from '../components/technical-data/AuxiliaryClassificationPanel.vue'
 import DrawingVerificationPanel from '../components/quotation/DrawingVerificationPanel.vue'
@@ -1931,6 +1935,9 @@ const checkedCurrentPrices = computed(() => !historyViewMode.value
 // 价格源检查不校验三项费用率，不能据此清除 OEM 费率缺口。
 const previousPriceIssueResolved = computed(() => checkedCurrentPrices.value
   && costingWorkspace.value.workspaceStatus === 'WAIT_PRICE' && !oemRateGap.value)
+const previousDrawingIssueResolved = computed(() => composedDrawingAwaitingRows.value
+  && effectiveBomCanPrepare(effectiveBom.value) && drawingCodeIssueResolved(costingWorkspace.value, currentDrawingWorkspace.value))
+const previousIssueResolved = computed(() => previousPriceIssueResolved.value || previousDrawingIssueResolved.value)
 const costRunRepriceLocked = computed(() => workbench.value.quotationBlockedByReprice === true)
 const quotationWritesAllowed = computed(() => !historyViewMode.value && !workbenchLoadError.value
   && workbench.value.header?.oaNo === oaNo.value && String(workbench.value.item?.id) === itemId.value
@@ -1997,6 +2004,7 @@ const technicalBomSteps = computed(() => {
 const currentCostingBlockText = computed(() => acceptedDrawingReady.value || approvedBomReady.value
   || costingWorkspace.value.canRecheckSupplement ? '' : checkingBomSources.value ? '正在读取 BOM 来源…' : previousPriceIssueResolved.value
   ? `当前价格源已齐全，可${currentSuccessVersion.value?.id ? '重新' : '继续'}核算`
+  : previousDrawingIssueResolved.value ? '图库 BOM 已组好，待重新核算'
   : pendingTechnicalBom.value?.summary || currentCostingBlockLabel({
   historyView: historyViewMode.value,
   workspaceStatus: costingWorkspace.value.workspaceStatus,
@@ -2178,7 +2186,8 @@ const costingIssueVisible = computed(() => !historyViewMode.value && Boolean(
   || materialState.value?.canCost === false,
 ))
 const hasPriceGaps = computed(() => !materialError.value && !historyViewMode.value && !oemRateGap.value
-  && ['WAIT_PRICE', 'PRICE_BLOCKED', 'PRICE_ERROR'].includes(costingWorkspace.value.workspaceStatus)
+  && (['WAIT_PRICE', 'PRICE_BLOCKED', 'PRICE_ERROR'].includes(costingWorkspace.value.workspaceStatus)
+    || (costingWorkspace.value.workspaceStatus === 'STALE' && pricePrepareGaps.value.some(isMaterialLinkageGap)))
   && currentPriceSourceGapCount() > 0)
 const costingStatusSummary = computed(() => {
   if (historyViewMode.value) return `${historyResultLabel.value} · 只读`
@@ -2219,12 +2228,12 @@ const costingNextAction = computed(() => {
   if (pendingImport) return '请在电子图库查看明细处理进度。'
   return issues.length ? '请处理下方 BOM 中的待办。' : ''
 })
-const costingPreviousIssueDetail = computed(() => previousPriceIssueResolved.value
+const costingPreviousIssueDetail = computed(() => previousIssueResolved.value
   ? costingWorkspace.value.lastErrorMessage || localWorkflowGuideText.value : '')
 const costingIssueDetail = computed(() => drawingPreparation.value.applies
   && (drawingPreparation.value.phase || drawingPreparation.value.pendingImport || drawingPreparation.value.issues.length)
   ? [drawingPreparation.value.message, ...drawingPreparation.value.issues.map(issue => [issue.title, issue.materialCode, issue.message].filter(Boolean).join(' · '))].join('\n')
-  : previousPriceIssueResolved.value
+  : previousIssueResolved.value
   ? `${currentCostingBlockText.value}。${currentSuccessVersion.value?.id ? '已有历史成功结果，本次尚未更新成本。' : '本次尚未生成成功成本。'}`
   : materialError.value
   || (materialState.value?.canCost === false ? materialState.value.message : '')
@@ -2250,6 +2259,7 @@ const inputGapGuideText = computed(() => {
     return costingWorkspace.value.lastErrorMessage || '当前月份缺少已审核生效的技术资料，请由产品技术处理后重新核算'
   }
   if (workspaceStatus === 'WAIT_BOM' || blockedStep === 'QUOTE_BOM') {
+    if (previousDrawingIssueResolved.value) return currentCostingBlockText.value
     if (drawingPreparation.value.applies && (drawingPreparation.value.pendingImport || drawingPreparation.value.issues.length)) return drawingPreparation.value.message
     return storedCostingWorkspace.value.lastErrorMessage || '当前产品缺少可核算 BOM，请由产品技术补录后重新核算本产品'
   }
@@ -2282,7 +2292,7 @@ function financeGapLabel(row) {
 const financeGapGroups = computed(() => {
   if (!exportablePriceGaps.value) return []
   const groups = []
-  for (const label of ['缺价格', '缺废料关系', '缺供货比率', '其他待处理']) {
+  for (const label of ['缺价格', '未采用联动价', '缺废料关系', '缺供货比率', '其他待处理']) {
     const rows = pricePrepareGaps.value.filter(row => financeGapLabel(row) === label
       && !(label === '缺废料关系' && isNoScrapConfirmed(row)))
     if (rows.length) {
@@ -2308,7 +2318,7 @@ async function exportPriceGaps(group) {
     let book
     if (group.label === '缺价格') book = buildQuoteGapWorkbook(XLSX, group.rows, link(gapInquiryRoute()))
     else if (group.label === '缺废料关系') book = buildScrapGapWorkbook(XLSX, group.rows, link({ path: '/base/cms-cost/material-scrap-refs' }))
-    else book = buildOtherGapWorkbook(XLSX, group.rows)
+    else book = buildOtherGapWorkbook(XLSX, group.rows, group.label)
     saveWorkbook(XLSX, book, `${group.label}_${oaNo.value}_${itemId.value}_${result.periodMonth}.xlsx`)
   } catch (error) { if (isCurrent()) ElMessage.error(error.message || '缺项物料导出失败') }
   finally { exportingGaps.value = false }
@@ -3463,6 +3473,9 @@ function priceSourceSupplementText(tab) {
   if (pricePrepareGaps.value.some(isProcessingFeeConfirmationGap)) {
     return '委外加工费有多个可用来源，请财务在「取价来源」确认后再核算。'
   }
+  if (pricePrepareGaps.value.some(isMaterialLinkageGap)) {
+    return '请财务补录联动价格表。已补录仍提示时，请核对该物料的已采用月价。'
+  }
   if (priceSourceGapSummary.value.total > 0) {
     return '请根据缺口行的价格类型维护对应价格源'
   }
@@ -3477,6 +3490,7 @@ function priceSourceSupplementText(tab) {
 
 function priceSourceGapTypeText(row) {
   const type = row?.priceType
+  if (isMaterialLinkageGap(row)) return '联动价'
   if (isMissingScrapMappingGap(row)) return '废料映射'
   if (priceSourceGapKind(row) === 'RAW_PRICE') return '原材料'
   if (priceSourceGapKind(row) === 'SCRAP_PRICE') return '废料'
@@ -5197,6 +5211,11 @@ onMounted(async () => {
   color: #606266;
 }
 
+.drawing-amount.node-qty {
+  color: #52667e;
+  font-variant-numeric: tabular-nums;
+}
+.drawing-amount strong { color: #24578a; font-weight: 600; }
 .node-qty {
   font-size: 12px;
   color: #909399;

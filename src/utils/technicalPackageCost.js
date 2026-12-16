@@ -33,8 +33,10 @@ export function packageCostSummary(form, lookup) {
   let total = BigInt(0), missing = 0, invalid = 0
   const rows = form.items.map(row => {
     const automatic = lookup(row)
-    const edited = row.confirmedUnitPrice != null && row.confirmedUnitPrice !== ''
-    const price = edited ? row.confirmedUnitPrice : automatic.unitPrice
+    const systemPrice = automatic.unitPrice != null
+    const canEnter = !systemPrice && automatic.canEnter === true
+    const edited = !systemPrice && row.confirmedUnitPrice != null && row.confirmedUnitPrice !== ''
+    const price = automatic.unitPrice ?? (edited ? row.confirmedUnitPrice : automatic.draftPrice)
     const perProduct = usage(row.quantity, form.parentBaseQuantity)
     const p = decimal(price)
     const badInput = !validPackageNumber(form.parentBaseQuantity) || !validPackageNumber(row.quantity) || !perProduct
@@ -47,7 +49,7 @@ export function packageCostSummary(form, lookup) {
       total += micros
       amount = Number(micros) / 1e6
     }
-    return { row, automatic, price, edited, badInput, amount, perProduct: perProduct == null ? null : Number(perProduct) / 1e8 }
+    return { row, automatic, price, systemPrice, canEnter, edited, badInput, amount, perProduct: perProduct == null ? null : Number(perProduct) / 1e8 }
   })
   return { rows, missing, invalid, total: !rows.length || missing || invalid ? null : Number(total) / 1e6 }
 }

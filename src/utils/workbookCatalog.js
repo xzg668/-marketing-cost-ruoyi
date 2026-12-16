@@ -310,6 +310,22 @@ workbookDefinitions.linked.columns.push(...columns([
   ['pricingMonth','价格月份'],['ruleRevision','原稿版本'],['sourceFormulaExpr','原稿Excel公式'],['sourceName','来源'],['effectiveFrom','生效日期'],['effectiveTo','失效日期'],
 ]))
 
+// 月度调价文件夹继续使用供管部原模板，只有联动价格表的单独上传要求逐行填写来源。
+const linked = workbookDefinitions.linked
+export const financeLinkedWorkbook = {
+  ...linked,
+  templateRequiredFields: ['sourceName'],
+  templateRequiredHeaders: { ...linked.templateRequiredHeaders, ImportData: [...linked.templateRequiredHeaders.ImportData, 'B1'] },
+  templateNotes: [
+    ...linked.templateNotes,
+    ['红色 * 来源（B 列）', '联动价格表单独导入时，逐行填写该料号的用途，最多 64 个字。例如「017 报价单补价」。月度调价上传文件夹无需填写。'],
+  ],
+  customizeTemplate(book, XLSX) {
+    linked.customizeTemplate(book, XLSX)
+    book.Sheets.ImportData['!cols'][1].wch = 32
+  },
+}
+
 for (const [kind, entries] of [
   ['property',[['upliftRate','上浮比例','percent'],['coefficient','系数','number']]],
   ['manufacture',[['rateYear','年度'],['businessUnitType','业务单元']]],

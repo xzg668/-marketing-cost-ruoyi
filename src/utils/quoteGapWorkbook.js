@@ -70,11 +70,13 @@ export function buildScrapGapWorkbook(XLSX, gaps, importUrl) {
   return book
 }
 
-export function buildOtherGapWorkbook(XLSX, gaps) {
+export function buildOtherGapWorkbook(XLSX, gaps, label = '其他待处理') {
   const rows = new Map()
   for (const gap of gaps) {
     const info = gap.financeMaterial
-    if (info?.category !== '其他缺项' && !(info?.category === '缺废料映射' && !gap.actionMaterialNo && !gap.gapMaterialCode)) continue
+    if (label === '未采用联动价') {
+      if (info?.category !== label) continue
+    } else if (info?.category !== '其他缺项' && !(info?.category === '缺废料映射' && !gap.actionMaterialNo && !gap.gapMaterialCode)) continue
     const row = [gap.gapMaterialCode || gap.materialCode || '', info.model || '', gap.materialName || '',
       info.material || '', info.reason || gap.message || '', gap.displayAction || gap.suggestedAction || '']
     rows.set(JSON.stringify([info.organization, ...row]), row)
@@ -82,6 +84,6 @@ export function buildOtherGapWorkbook(XLSX, gaps) {
   const book = XLSX.utils.book_new()
   const sheet = XLSX.utils.aoa_to_sheet([['料号', '型号', '品名', '材质', '待处理原因', '建议处理'], ...rows.values()])
   sheet['!cols'] = [22, 28, 32, 24, 75, 65].map(wch => ({ wch }))
-  XLSX.utils.book_append_sheet(book, sheet, '其他待处理')
+  XLSX.utils.book_append_sheet(book, sheet, label)
   return book
 }

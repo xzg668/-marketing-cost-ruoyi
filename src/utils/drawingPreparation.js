@@ -22,6 +22,15 @@ export function resolvedDrawingMismatch(task) {
 }
 
 const drawingFormatError = '电子图库协议错误：'
+const missingCodeLine = /^第 ([1-9][0-9]*) 行图号未填写$/
+
+export function drawingCodeIssueResolved(workspace, drawing) {
+  if (workspace?.workspaceStatus !== 'WAIT_BOM' || workspace.lastErrorCode !== 'BOM_MISSING'
+      || !hasCurrentDrawingSource(drawing) || drawing.current.consumptionState !== 'COMPLETE') return false
+  const prefix = `图号 ${drawing.current.drawingNo} `
+  return workspace.lastErrorMessage?.startsWith(prefix)
+    && missingCodeLine.test(workspace.lastErrorMessage.slice(prefix.length))
+}
 
 export function drawingFormatNotice(message) {
   return message?.startsWith(drawingFormatError) ? '接入的图库格式与标准格式不一致' : ''
@@ -53,10 +62,12 @@ export function drawingDataIssue(drawing) {
   const detail = task.errorMessage.slice(prefix.length)
   const duplicate = /^的层级序号重复：([0-9]+(?:\.[0-9]+)*)$/.exec(detail)
   const guidance = '请联系技术人员核对原图，图库明细更新后再核算。'
+  // 原始行不删减。按本次参与组树的行说明重复序号，仍展示图库原行号。
+  const hasCode = row => Boolean(row.code?.replace(/\\[rn]|\s/g, ''))
   if (duplicate) {
     const number = duplicate[1]
     const matchingRows = receipt.rows.flatMap((row, index) => {
-      if (row.no?.replace(/\\[rn]|\s/g, '') !== number) return []
+      if (!hasCode(row) || row.no?.replace(/\\[rn]|\s/g, '') !== number) return []
       const part = [row.name?.trim(), row.code?.trim()].filter(Boolean).join(' ')
       return [`第 ${index + 1} 行${part ? `（${part}）` : ''}`]
     })
@@ -68,17 +79,24 @@ export function drawingDataIssue(drawing) {
       guidance,
     }
   }
-  const match = /^第 ([1-9][0-9]*) 行图号未填写$/.exec(detail)
-  if (!match) return null
-  const row = receipt.rows[Number(match[1]) - 1]
-  if (!row || row.code?.trim()) return null
+  // 旧版因单行缺图号中断的结果可从原任务重试，无需重新取图。
+  const match = missingCodeLine.exec(detail)
+  if (!match && detail !== '的明细均无图号，无法生成计价树') return null
+  if (!receipt.rows.some(hasCode)) return {
+    code: 'DRAWING_NO_CODED_ROWS', kind: 'DRAWING_DETAIL',
+    noticeTitle: '图库明细均无图号',
+    message: '已接收的明细中没有可用于计价的图号，无法生成计价树。',
+    guidance,
+  }
+  const row = match && receipt.rows[Number(match[1]) - 1]
+  if (!row || hasCode(row)) return null
   const name = row.name?.replace(/\s+/g, ' ').trim()
   return {
     code: 'DRAWING_CODE_MISSING',
     kind: 'DRAWING_DETAIL',
-    noticeTitle: '电子图库明细格式待检查',
+    noticeTitle: '图库明细待继续处理',
     message: `第 ${match[1]} 行${name ? `「${name}」` : ''}缺少图号。`,
-    guidance: '请检查该行图号，并联系技术人员核对原图。图库明细更新后再核算。',
+    guidance: '请在电子图库栏点击“继续处理”。系统会跳过无图号行，用其余明细生成计价树。',
   }
 }
 

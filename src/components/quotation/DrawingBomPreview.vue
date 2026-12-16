@@ -27,7 +27,12 @@
               <span v-if="!data.isProductRoot && data.quantity != null" class="node-qty"
                 :title="quantityLabel(data)">× {{ data.quantity }} {{ data.nodeOrigin !== 'DRAWING' ? data.resolvedUnit : (data.quantityUnit || '') }}<template v-if="data.nodeOrigin !== 'DRAWING' && data.parentBaseQty != null && Number(data.parentBaseQty) !== 1"> / 母件底数 {{ data.parentBaseQty }}</template></span>
               <span v-if="data.nodeOrigin === 'DRAWING' && !data.quantityUnit && data.pricingUsage?.quantity != null"
-                class="node-qty">计价用量 {{ data.pricingUsage.quantity }} {{ data.pricingUsage.unit }}</span>
+                class="node-qty">
+                <template v-if="Number(data.quantity) > 0 && Number(data.pricingUsage.quantity) !== Number(data.quantity)">
+                  单件计价用量 {{ perPieceAmount(data.pricingUsage.quantity, data.quantity) }} {{ data.pricingUsage.unit }} ·
+                </template>
+                实际用量 {{ data.pricingUsage.quantity }} {{ data.pricingUsage.unit }}
+              </span>
               <el-tag v-if="data.nodeOrigin === 'U9'" type="info" size="small">U9 子 BOM</el-tag>
               <el-tag v-if="data.nodeOrigin === 'TECH_RAW'" type="success" size="small">补录原料</el-tag>
               <el-tag v-if="data.quantityUnit" class="finance-correction-tag" type="warning" size="small">财务修正</el-tag>
@@ -93,6 +98,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { perPieceAmount } from '../../utils/drawingPurchaseQuantity'
 import { fetchElectronicDrawingMaterialResolution } from '../../api/quoteRequests'
 import { buildDrawingSourceTree, isTechnicalSupply, drawingSupplyStatus } from '../../utils/electronicDrawingMaterialResolution'
 import { drawingIssueKind, hasMultipleDrawingMaterials } from '../../utils/drawingPreparation'

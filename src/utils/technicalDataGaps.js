@@ -57,11 +57,23 @@ export function technicalFormulaReason(row, reasons) {
 }
 
 export function priceGapLabel(count, rows, reasons) {
+  // 同一原料可能用于多个组件。只合并完整的联动缺口，保留每个组件的明细。
+  if (count && rows.length === count && rows.every(isMaterialLinkageGap)) {
+    const names = new Map(rows.map(row => [row.gapMaterialCode,
+      row.materialName ? `${row.materialName}（${row.gapMaterialCode}）` : row.gapMaterialCode]))
+    if (names.size === 1 && rows[0].displayMessage) return rows[0].displayMessage
+    const materials = [...names.values()].slice(0, 3).join('、') + (names.size > 3 ? `等${names.size}种物料` : '')
+    return `${materials}未采用联动价。请财务补录联动价格表后重新核算。`
+  }
   if (count && rows.length === count && rows.every(row => technicalFormulaReason(row, reasons))) {
     return `价格缺口 · ${new Set(rows.map(row => row.gapMaterialCode)).size} 种物料，${count} 条明细`
   }
   if (!rows.length && count === reasons.size && count) return `价格缺口 · ${count} 种物料的补录公式待核对`
   return `价格缺口 ${count} 项`
+}
+
+export function isMaterialLinkageGap(row) {
+  return row?.reasonCode === 'MATERIAL_LINKED_REQUIRED' && Boolean(row.gapMaterialCode)
 }
 
 // 一个物料可能用于多处。按实际原因合并提示，明细和计价仍逐项处理。

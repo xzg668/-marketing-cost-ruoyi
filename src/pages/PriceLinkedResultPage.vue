@@ -19,7 +19,7 @@
           <el-button v-if="pendingTotal > 0 || onlyBindingIssues" link type="warning" @click="openPendingList">{{ onlyBindingIssues ? '显示全部' : `本页异常 ${pendingTotal}` }}</el-button>
         </div>
         <div class="filter-actions">
-          <WorkbookActions kind="linked" :fetch-page="exportPricePage" :query="{ ...buildParams(), onlyBindingIssues }" :transform-rows="exportVisiblePriceRows" import-permission="price:linked-item:import" />
+          <WorkbookActions kind="linked" :definition="financeLinkedWorkbook" :fetch-page="exportPricePage" :query="{ ...buildParams(), onlyBindingIssues }" :transform-rows="exportVisiblePriceRows" import-permission="price:linked-item:import" />
           <el-button v-if="returnToWorkbenchVisible" @click="returnToWorkbench">
             返回核算工作台
           </el-button>
@@ -75,6 +75,9 @@
         <el-table-column prop="materialName" label="名称" min-width="125" class-name="price-wrap-cell" />
         <el-table-column label="供应商" min-width="230">
           <template #default="{ row }"><div class="price-cell-text">{{ row.supplierName || '—' }}</div><span class="price-secondary">{{ row.supplierCode }}</span></template>
+        </el-table-column>
+        <el-table-column prop="sourceName" label="来源" width="180" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.sourceName || '—' }}</template>
         </el-table-column>
         <el-table-column prop="specModel" label="规格 / 型号" min-width="210" class-name="price-wrap-cell" />
         <el-table-column prop="unit" label="单位" width="65" />
@@ -571,6 +574,7 @@ import PriceRowVoidButton from '../components/PriceRowVoidButton.vue'
 import '../styles/priceSources.css'
 import { priceExportPage } from '../utils/priceWorkbookExport'
 import WorkbookActions from '../components/WorkbookActions.vue'
+import { financeLinkedWorkbook } from '../utils/workbookCatalog'
 import OriginalLinkedImportDialog from '../components/OriginalLinkedImportDialog.vue'
 import OriginalPriceDetailDialog from '../components/OriginalPriceDetailDialog.vue'
 import { businessUnitLabel, priceText } from '../components/originalPriceDisplay'

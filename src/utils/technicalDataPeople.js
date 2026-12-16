@@ -1,11 +1,38 @@
 export function technicalDataPersonLabel(person) {
   if (!person) return ''
-  return person.employeeNo ? `${person.name}（${person.employeeNo}）` : person.name
+  const name = person.employeeNo ? `${person.name}（${person.employeeNo}）` : person.name
+  return person.departmentLabel ? `${name} · ${person.departmentLabel}` : name
+}
+
+// 部门归属是选人和分工的键，提交给 OA 的身份仍然是关联工号的 userId。
+export const technicalPersonKey = person => person.selectionId ?? person.userId
+
+export function technicalDataAffiliations(people) {
+  const entries = new Map()
+  for (const person of people || []) {
+    if (person.userId == null) continue
+    const departments = String(person.department || '').split('；')
+    const labels = departments.map(path => path.split('/').filter(Boolean).at(-1) || '')
+    departments.forEach((department, index) => {
+      const departmentId = person.departmentId || person.departmentIds?.[index] || department
+      const key = JSON.stringify([person.employeeNo || person.userId, departmentId])
+      if (entries.has(key)) return
+      if (person.selectionId != null || (departments.length === 1 && !person.departmentIds?.length)) {
+        entries.set(key, person)
+        return
+      }
+      const label = labels.indexOf(labels[index]) === labels.lastIndexOf(labels[index])
+        ? labels[index] : labels[index] + ' · 部门编号 ' + departmentId
+      entries.set(key, { ...person, selectionId: key, department, departmentId,
+        departmentLabel: departments.length > 1 ? label : '' })
+    })
+  }
+  return [...entries.values()]
 }
 
 // 远程搜索只返回当前关键词的人。保留已选记录，部门节点和不存在的人员不能进入分工。
 export function selectedTechnicalPeople(ids, previous, results) {
-  const people = new Map([...previous, ...results].map(person => [person.userId, person]))
+  const people = new Map([...previous, ...technicalDataAffiliations(results)].map(person => [technicalPersonKey(person), person]))
   const selection = [...new Set(ids || [])].map(id => people.get(id))
   return selection.every(Boolean) ? selection : previous
 }
@@ -15,7 +42,8 @@ const paths = value => String(value || '').split('；').map(path => path.split('
 function departmentLocation(person) {
   const targets = paths(person.targetDepartment)
   const departments = paths(person.department)
-  // 一人兼属多个部门时只出现一次；完整归属保留在人员提示中，人员值始终为系统 userId。
+  // 父子范围同时命中时只展示一条实际归属，优先放在更具体的部门下。
+  targets.sort((a, b) => b.length - a.length)
   for (const target of targets) {
     for (const department of departments) {
       const start = department.findIndex((_, index) => target.every((part, offset) => department[index + offset] === part))
@@ -35,10 +63,7 @@ function departmentLocation(person) {
 export function buildTechnicalDataPeopleTree(people) {
   const divisions = new Map()
   const departments = new Map()
-  const seen = new Set()
-  for (const person of people || []) {
-    if (person.userId == null || seen.has(String(person.userId))) continue
-    seen.add(String(person.userId))
+  for (const person of technicalDataAffiliations(people)) {
     const location = departmentLocation(person)
     let division = divisions.get(location.target)
     if (!division) {
@@ -58,7 +83,7 @@ export function buildTechnicalDataPeopleTree(people) {
       parent.count++
     }
     parent.children.push({
-      value: person.userId,
+      value: technicalPersonKey(person),
       label: technicalDataPersonLabel(person),
       kind: 'person',
       person,

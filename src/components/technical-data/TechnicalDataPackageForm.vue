@@ -17,7 +17,7 @@
       <template v-else>
         <div v-if="financeAdjustment && showCosts" class="finance-actions">
           <el-button :disabled="busy || costs.invalid > 0 || priceLoading" :loading="downloading" @click="downloadCosts">下载包装费用明细</el-button>
-          <span>清空单价可恢复系统取价。保存后仍由原办理人提交审批。</span>
+          <span>系统价只读。缺价时可在此补填，保存后无需在「价格」重复填写。仍由原办理人提交审批。</span>
           <label class="upload-base">母件底数
             <input v-model.trim="form.parentBaseQuantity" inputmode="decimal" aria-label="本次母件底数" :disabled="busy" /> 件
           </label>
@@ -32,7 +32,7 @@
             </label>
           </template>
           <template #instructions>
-            <template v-if="showCosts">修改用量或单价后即时试算，清空单价恢复系统取价。下载不保存修改。</template>
+            <template v-if="showCosts">系统价只读。缺价时可在此补填，保存后无需在「价格」重复填写。修改用量后自动试算，下载不保存修改。</template>
             <template v-else>首条明细填写母件底数，用量最多保留 8 位小数。未填料号时按型号／图号查价。</template>
           </template>
         </TechnicalMaterialUpload>
@@ -112,11 +112,17 @@
                 <td class="usage-column">{{ showCosts ? display(costs.rows[index].perProduct) : totalQuantity(row) }}</td>
                 <template v-if="showCosts">
                   <td class="price-column">
-                    <input :value="editing === row ? row.confirmedUnitPrice : costs.rows[index].price"
-                      inputmode="decimal" :aria-label="`第${index + 1}行本月单价`" :disabled="busy"
-                      :placeholder="costs.rows[index].automatic.message" :class="{ adjusted: costs.rows[index].edited }"
-                      @input="editing = row; row.confirmedUnitPrice = $event.target.value.trim()" @blur="editing = null" />
-                    <small v-if="costs.rows[index].edited && costs.rows[index].automatic.unitPrice != null" class="original-price">原价 {{ costs.rows[index].automatic.unitPrice }}</small>
+                    <div v-if="costs.rows[index].systemPrice" class="system-price">
+                      <span>系统价</span>
+                      <input readonly :value="costs.rows[index].price" :aria-label="`第${index + 1}行本月单价`" />
+                    </div>
+                    <template v-else>
+                      <input :value="editing === row ? row.confirmedUnitPrice : costs.rows[index].price"
+                        inputmode="decimal" :aria-label="`第${index + 1}行本月单价`" :disabled="busy || !costs.rows[index].canEnter"
+                        :placeholder="costs.rows[index].automatic.message" :class="{ adjusted: costs.rows[index].edited }"
+                        @input="editing = row; row.confirmedUnitPrice = $event.target.value.trim()" @blur="editing = null" />
+                      <small v-if="!costs.rows[index].edited && costs.rows[index].automatic.draftPrice != null" class="price-origin">价格模块已填</small>
+                    </template>
                   </td>
                   <td class="line-cost">
                     <span v-if="costs.rows[index].amount != null">{{ display(costs.rows[index].amount, 6) }}</span>
@@ -187,7 +193,6 @@ const legacyPackaging = computed(() => workspace.value?.packaging?.entryMode && 
 const canEdit = computed(() => !props.previewData && (props.trial && workspace.value && !workspace.value.historical || props.editable && workspace.value?.editable))
 const busy = computed(() => loading.value || saving.value || searching.value || searchingChildren.value)
 watch(busy, value => emit('busy', value))
-watch(inputKey, value => emit('dirty', value !== savedInput.value))
 
 const priceRows = ref(new Map()), priceIssues = ref([]), checkingPrices = ref(false)
 const hasSource = row => row.fromMaterialMaster || row.uploadedCode || row.sourceNodeId != null
@@ -236,14 +241,22 @@ function matchingPrice(row) {
 function automaticPrice(row) {
   if (props.priceInspection?.error || priceIssues.value.length) return { message: '查价失败' }
   const item = matchingPrice(row)
-  if (item?.unitPrice != null && ['AVAILABLE', 'INPUT_COMPLETE', 'WAIT_APPROVAL'].includes(item.status)) {
-    return { unitPrice: item.unitPrice, message: '系统取价' }
-  }
+  if (item?.status === 'AVAILABLE' && item.unitPrice != null) return { unitPrice: item.unitPrice, message: '系统价' }
   if (priceLoading.value && !item) return { message: '查价中' }
-  if (item?.reason === 'PACKAGE_PRICE_ENTERED') return { message: '待补价' }
-  return { message: item?.status === 'MISSING' ? '待补价' : item?.message || '待核实' }
+  if (item?.status === 'MISSING' || item?.reason === 'PACKAGE_PRICE_ENTERED') {
+    return { canEnter: true, message: '请补单价' }
+  }
+  if (item?.unitPrice != null && ['INPUT_COMPLETE', 'WAIT_APPROVAL'].includes(item.status)) {
+    return { draftPrice: item.unitPrice, canEnter: item.status === 'INPUT_COMPLETE', message: '价格模块已填' }
+  }
+  return { message: item?.message || '待核实' }
 }
 const costs = computed(() => packageCostSummary(form.value, automaticPrice))
+const payload = computed(() => packagePayload(mode.value, form.value, workspace.value.expectedVersion,
+  showCosts.value ? costs.value.rows : undefined))
+// 上次保存后系统价可能已补齐。试算和保存同时去掉旧手填价，查看和下载不写草稿。
+const hasReplacedPrice = computed(() => showCosts.value && costs.value.rows.some(item => item.systemPrice && item.row.confirmedUnitPrice))
+watch([inputKey, hasReplacedPrice], ([key, replaced]) => emit('dirty', replaced || key !== savedInput.value))
 async function downloadCosts() {
   if (downloading.value || !showCosts.value || costs.value.invalid || priceLoading.value) return
   downloading.value = true
@@ -388,7 +401,7 @@ async function save(next) {
       const failed = unresolved.find(row => !row.fromMaterialMaster)
       if (failed) throw new Error(failed.codeIssue || '请核实子件料号')
     }
-    const data = await saveTechnicalDataPackage(props.productId, packagePayload(mode.value, form.value, workspace.value.expectedVersion))
+    const data = await saveTechnicalDataPackage(props.productId, payload.value)
     restore(data)
     ElMessage.success(data.issues.length ? '草稿已保存，请补齐提示内容后提交' : '包装资料已保存')
     emit('saved', { next: next && !data.issues.length })
@@ -403,7 +416,7 @@ function totalQuantity(row) {
 }
 
 // The workbench owns the shared footer; validation and saving stay in this form.
-defineExpose({ showsPackageCosts: showCosts, getPreviewInputs: () => ({ packaging: packagePayload(mode.value, form.value, workspace.value.expectedVersion) }), save, canSave: computed(() => !props.trial && canEdit.value && !busy.value && (mode.value !== 'UPLOAD' || form.value.items.length > 0)) })
+defineExpose({ showsPackageCosts: showCosts, getPreviewInputs: () => ({ packaging: payload.value }), save, canSave: computed(() => !props.trial && canEdit.value && !busy.value && (mode.value !== 'UPLOAD' || form.value.items.length > 0)) })
 </script>
 
 <style scoped>
@@ -421,7 +434,10 @@ defineExpose({ showsPackageCosts: showCosts, getPreviewInputs: () => ({ packagin
 .upload-costs tbody tr:hover { background:#f7fafc }
 .package-form .upload-costs input { padding:7px 8px; background:white }
 .package-form .upload-costs .adjusted { color:#105e8e; border-color:#74abc9; background:#f4faff }
-.original-price { display:block; margin-top:4px; color:#42627d; font-size:12px }
+.system-price { display:flex; align-items:center; gap:5px; color:#466277 }
+.system-price span { flex:none; font-size:12px }
+.package-form .system-price input { min-width:0; padding:7px 0; border-color:transparent; background:transparent; color:#303b4b }
+.price-origin { display:block; margin-top:3px; color:#42627d; font-size:12px }
 .package-form input:focus { outline:2px solid #176895; outline-offset:1px }
 .line-cost { font-weight:600 }
 .upload-costs tfoot td { background:#edf5fa; padding:12px 10px; font-weight:600; text-align:right }

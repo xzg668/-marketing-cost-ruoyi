@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import * as Vue from 'vue'
 import { parse, compileScript } from '@vue/compiler-sfc'
 import { TECHNICAL_DATA_MODULES, dispatchPreviewModules, dispatchFailureMessage } from '../src/utils/technicalDataWorkbench.js'
-import { technicalDataPersonLabel } from '../src/utils/technicalDataPeople.js'
+import { technicalDataPersonLabel, technicalPersonKey } from '../src/utils/technicalDataPeople.js'
 
 const source = fs.readFileSync(new URL('../src/components/technical-data/TechnicalDataDispatchDialog.vue', import.meta.url), 'utf8')
 const { descriptor } = parse(source)
@@ -16,12 +16,12 @@ const renderer = Vue.createRenderer({
 })
 
 const a = { userId: 888, name: '甲', employeeNo: 'A' }, b = { userId: 777, name: '乙', employeeNo: 'B' }
-async function mount(publish, defaultPeople = [a], count = 1) {
+async function mount(publish, defaultPeople = [a], count = 1, defaultOwners = [], businessUnitType = 'HOUSEHOLD') {
   const events = [], sent = [], storage = new Map()
   const row = { id: 6, oaNo: 'FI-SC-006-20261029-002', materialNo: '1145100050625', costingWorkspace: { periodMonth: '2026-10' } }
   const dependencies = {
-    ...Vue, TECHNICAL_DATA_MODULES, dispatchPreviewModules, dispatchFailureMessage, technicalDataPersonLabel, TechnicalDataPersonSelect: {},
-    createUuid: () => 'dispatch-test-request', useUserStore: () => ({ userId: 1 }),
+    ...Vue, TECHNICAL_DATA_MODULES, dispatchPreviewModules, dispatchFailureMessage, technicalDataPersonLabel, technicalPersonKey, TechnicalDataPersonSelect: {},
+    createUuid: () => 'dispatch-test-request', useUserStore: () => ({ userId: 1, businessUnitType }),
     sessionStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) },
     ElMessage: { success: message => events.push(['message', message]) },
     checkTechnicalDataSources: async () => ({ accountingMonth: '2026-10', fingerprint: 'checked', modules: [
@@ -31,7 +31,7 @@ async function mount(publish, defaultPeople = [a], count = 1) {
   }
   const component = new Function(...Object.keys(dependencies), script)(...Object.values(dependencies))
   component.render = () => null
-  const rows = Array.from({ length: count }, (_, index) => ({ ...row, id: row.id + index }))
+  const rows = Array.from({ length: count }, (_, index) => ({ ...row, id: row.id + index, defaultOwner: defaultOwners[index] }))
   const app = renderer.createApp(component, { modelValue: false, rows, defaultPeople,
     'onUpdate:modelValue': value => events.push(['open', value]), onDispatched: () => events.push(['refresh']) })
   const instance = app.mount({}).$
@@ -39,6 +39,65 @@ async function mount(publish, defaultPeople = [a], count = 1) {
   await Vue.nextTick(); await Promise.resolve(); await Vue.nextTick()
   return { app, state: instance.setupState, events, sent, storage }
 }
+
+test('列表已分好的两款和一款直接确认，重查资料保留分工，有失效行不能少发', async () => {
+  const { app, state, sent } = await mount(async () => ({ oaResult: { status: 'SUCCESS' } }),
+    [a, b], 3, [a.userId, a.userId, b.userId])
+  try {
+    assert.equal(state.reviewing, true)
+    assert.equal(state.canPublish, true)
+    assert.equal(sent.length, 0)
+    state.previews[0].check.sharedModules = [{ moduleType: 'PRICE' }]
+    await state.publish()
+    assert.equal(sent.length, 0)
+    await state.refresh()
+    assert.equal(state.canPublish, true)
+    await state.publish()
+    assert.equal(sent.length, 1)
+    assert.deepEqual(sent[0].productAssignees, { 6: 888, 7: 888, 8: 777 })
+    assert.deepEqual(sent[0].assigneeUserIds, [777, 888])
+  } finally { app.unmount() }
+})
+
+test('商用单人只按产品分派，重查后也不会发送残留的模块分工', async () => {
+  const { app, state, sent } = await mount(async () => ({ oaResult: { status: 'SUCCESS' } }),
+    [a], 2, [a.userId, a.userId], 'COMMERCIAL')
+  try {
+    assert.deepEqual(state.assignableModules, [])
+    state.overrides.PRICE = b.userId
+    await state.refresh()
+    assert.deepEqual(state.assignableModules, [])
+    assert.equal(state.canPublish, true)
+    await state.publish()
+    assert.deepEqual(sent[0].oaFormItemIds, [6, 7])
+    assert.equal(sent[0].assigneeUserId, a.userId)
+    assert.deepEqual(sent[0].moduleAssignees, {})
+  } finally { app.unmount() }
+})
+
+test('商用仍能把不同产品分给不同技术员', async () => {
+  const { app, state, sent } = await mount(async () => ({ oaResult: { status: 'SUCCESS' } }),
+    [a, b], 3, [a.userId, a.userId, b.userId], 'COMMERCIAL')
+  try {
+    assert.deepEqual(state.assignableModules, [])
+    await state.publish()
+    assert.deepEqual(sent[0].productAssignees, { 6: 888, 7: 888, 8: 777 })
+    assert.equal(sent[0].moduleAssignees, undefined)
+  } finally { app.unmount() }
+})
+
+test('家用列表只有一人时保留单人请求及按模块指定人员的能力', async () => {
+  const { app, state, sent } = await mount(async () => ({ oaResult: { status: 'SUCCESS' } }),
+    [a], 2, [a.userId, a.userId])
+  try {
+    assert.equal(state.reviewing, true)
+    state.overrides.PRICE = b.userId
+    await state.publish()
+    assert.equal(sent[0].assigneeUserId, a.userId)
+    assert.deepEqual(sent[0].moduleAssignees, { PRICE: b.userId })
+    assert.equal(sent[0].productAssignees, undefined)
+  } finally { app.unmount() }
+})
 
 test('新单分派成功后关闭窗口并刷新工作台', async () => {
   const screen = await mount(async () => ({ oaResult: { status: 'SUCCESS' } }))
@@ -135,3 +194,33 @@ for (const result of [new Error('分派失败'), { oaResult: { status: 'REJECTED
     } finally { screen.app.unmount() }
   })
 }
+
+test('同一工号跨部门可独立选中、分产品和统计，派到 OA 按同一账号办理', async () => {
+  const one = { ...a, selectionId: 'A-market', departmentLabel: '市场部' }
+  const two = { ...a, selectionId: 'A-rd', departmentLabel: '研发部' }
+  const { app, state, sent } = await mount(async () => ({ oaResult: { status: 'SUCCESS' } }), [one, two, b], 4)
+  try {
+    state.assign(state.previews.slice(0, 2), one.selectionId)
+    state.assign([state.previews[2]], two.selectionId)
+    assert.deepEqual(state.counts.map(person => person.count), [2, 1, 0])
+    state.assign(state.unassigned, b.userId)
+    await state.publish()
+    assert.deepEqual(sent[0].assigneeUserIds, [777, 888])
+    assert.deepEqual(sent[0].productAssignees, { 6: 888, 7: 888, 8: 888, 9: 777 })
+  } finally { app.unmount() }
+})
+
+test('列表勾选的同工号两个部门进入核对，五款合并发给一个工号', async () => {
+  const one = { ...a, selectionId: 'market', departmentLabel: '市场部' }
+  const two = { ...a, selectionId: 'motor', departmentLabel: '动力装备部' }
+  const { app, state, sent } = await mount(async () => ({ oaResult: { status: 'SUCCESS' } }),
+    [one, two], 5, ['market', 'market', 'market', 'motor', 'motor'])
+  try {
+    assert.equal(state.reviewing, true)
+    assert.equal(state.sharedEmployee, true)
+    assert.deepEqual(state.counts.map(person => person.count), [3, 2])
+    await state.publish()
+    assert.deepEqual(sent[0].assigneeUserIds, [888])
+    assert.deepEqual(sent[0].productAssignees, { 6: 888, 7: 888, 8: 888, 9: 888, 10: 888 })
+  } finally { app.unmount() }
+})

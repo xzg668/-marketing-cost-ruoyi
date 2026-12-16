@@ -148,9 +148,9 @@ export function writeWorkbook(XLSX, book) {
     const sheetNumber = book.SheetNames.indexOf(sheetName) + 1
     const marked = new Set(addresses)
     updateXml(`/xl/worksheets/sheet${sheetNumber}.xml`, xml =>
-      xml.replace(/<c r="([A-Z]+\d+)" t="str"><v>([^<]*)<\/v><\/c>/g, (cell, address, label) => {
+      xml.replace(/<c r="([A-Z]+\d+)"( s="\d+")? t="str"><v>([^<]*)<\/v><\/c>/g, (cell, address, style, label) => {
         if (!marked.has(address)) return cell
-        return `<c r="${address}" t="inlineStr"><is><r><rPr><color rgb="FFCC0000"/></rPr><t>*</t></r><r><t xml:space="preserve"> ${label}</t></r></is></c>`
+        return `<c r="${address}"${style || ''} t="inlineStr"><is><r><rPr><color rgb="FFCC0000"/></rPr><t>*</t></r><r><t xml:space="preserve"> ${label}</t></r></is></c>`
       }))
   }
   return zip.write(archive, { type: 'array', fileType: 'zip', compression: true })

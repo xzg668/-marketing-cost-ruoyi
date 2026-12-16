@@ -120,6 +120,7 @@ const preparationLabel = computed(() => {
   if (receiptLoading.value) return '正在核对已接收明细'
   if (receiptError.value) return '明细读取失败，待重试'
   if (currentDrawingPublished(state.value)) return '图库 BOM 已发布'
+  if (dataIssue.value?.code === 'DRAWING_CODE_MISSING') return '可继续处理，跳过无图号行'
   if (dataIssue.value?.code === 'DRAWING_HIERARCHY_DUPLICATE') return '层级序号待核对'
   if (dataIssue.value) return '待技术核对图纸明细'
   if (current.value?.consumptionState === 'PENDING') return '正在准备'

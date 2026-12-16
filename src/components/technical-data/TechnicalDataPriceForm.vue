@@ -62,7 +62,7 @@
         <template v-else>
           <div v-if="draft.entryMode === 'REFERENCE'" class="reference-selection">
             <el-button v-if="itemEditable" :disabled="busy" @click="referenceOpen = true">选择参考公式</el-button>
-            <p v-if="draft.reference">参考：{{ draft.reference.materialNo }} {{ draft.reference.name }} · {{ draft.reference.month }}<br>原供应商：{{ draft.reference.supplierName || '未提供' }}（仅供核对）</p>
+            <p v-if="draft.reference">参考：{{ draft.reference.materialNo }} {{ draft.reference.name }} · {{ draft.reference.month }} · {{ draft.reference.unit }}<br>原供应商：{{ draft.reference.supplierName || '未提供' }}（仅供核对）</p>
             <p v-else class="hint">请选择参考公式，本次参数可以修改。</p>
           </div>
           <label>联动公式</label>
@@ -81,7 +81,8 @@
       <el-alert v-if="workspace.issues.length" type="warning" :closable="false" :title="workspace.issues.join('；')" />
       <el-dialog v-model="referenceOpen" title="参考联动公式" width="1000px" append-to-body>
         <div class="search-bar"><el-select v-model="searchBy" aria-label="查询方式"><el-option value="CODE" label="料号" /><el-option value="MODEL" label="型号" /></el-select><el-input v-model="keyword" aria-label="参考查询条件" placeholder="输入料号或型号" @keyup.enter="search" /><el-button :loading="searching" @click="search">查询</el-button></div>
-        <el-table :data="references" border><el-table-column prop="materialNo" label="料号" min-width="130" /><el-table-column prop="model" label="型号" min-width="130" /><el-table-column prop="supplierName" label="原供应商" min-width="140" /><el-table-column prop="month" label="月份" width="100" /><el-table-column label="公式" min-width="200"><template #default="{ row }">{{ row.formulaText || row.formula }}</template></el-table-column><el-table-column label="操作" width="75"><template #default="{ row }"><el-button link type="primary" @click="choose(row)">选择</el-button></template></el-table-column></el-table>
+        <p v-if="isDrawingPurchase" class="hint">当前按{{ selected.unit }}计价。请选用相同单位的公式，需调整单位时请回到 BOM 补录核对用量。</p>
+        <el-table :data="references" border><el-table-column prop="materialNo" label="料号" min-width="130" /><el-table-column prop="model" label="型号" min-width="130" /><el-table-column prop="supplierName" label="原供应商" min-width="140" /><el-table-column prop="month" label="月份" width="100" /><el-table-column prop="unit" label="计价单位" width="105" /><el-table-column label="公式" min-width="200"><template #default="{ row }">{{ row.formulaText || row.formula }}</template></el-table-column><el-table-column label="操作" width="75"><template #default="{ row }"><span v-if="isDrawingPurchase && !compatiblePurchaseUnit(selected.unit, row.unit)" class="hint">单位不符</span><el-button v-else link type="primary" @click="choose(row)">选择</el-button></template></el-table-column></el-table>
       </el-dialog>
     </template>
   </section>
@@ -93,6 +94,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { fetchTechnicalDataPrice, fetchTechnicalDataPriceReferences, saveTechnicalDataPrice, recheckTechnicalDataPrice } from '../../api/technicalDataTasks'
 import { fixedPriceOnly, drawingPriceLabel, incompletePriceRows, PRICE_MODES, priceDraft, pricePayload, switchPriceDraft } from '../../utils/technicalDataPrice'
+import { compatiblePurchaseUnit } from '../../utils/drawingPurchaseQuantity'
 import { showErrorOnce } from '../../utils/errorHandler'
 
 const props = defineProps({ productId: Number, editable: Boolean, trial: Boolean, versionId: Number, previewData: Object, priceInspection: Object })
@@ -183,6 +185,7 @@ async function search() {
   catch (error) { if (!disposed && searchGeneration === current) showErrorOnce(error, '参考公式查询失败') }
   finally { if (!disposed && searchGeneration === current) searching.value = false }
 }
+const isDrawingPurchase = computed(() => selected.value?.materialNo?.startsWith('DRAW-P'))
 function choose(reference) {
   if (!itemEditable.value) return
   drafts.value[selectedKey.value] = priceDraft({ entryMode: 'REFERENCE', formula: reference.formula, parameters: reference.parameters, reference, notes: draft.value.notes })

@@ -55,3 +55,25 @@ test('选择 OEM 后区分压缩机专用费率和三项费用率表，无需按
   assert.match(readOnly, /是否需要辅料.*<span>是<\/span>/)
   assert.doesNotMatch(readOnly, /<select|去配置 OEM/)
 })
+
+test('工装大修费仅 OEM 可见，缺少新字段的旧行按是显示，压缩机也能独立改选', async () => {
+  const row = { materialNo: '1001900000803', oem: false }
+  assert.doesNotMatch(await renderProductColumns(row), /是否含有工装大修费/)
+  row.oem = true
+  assert.match(await renderProductColumns(row), /是否含有工装大修费.*<select[^>]*>是<\/select>/)
+  row.oemToolingOverhaulIncluded = false
+  row.oemAuxiliaryRequired = true
+  const changed = await renderProductColumns(row)
+  assert.match(changed, /是否需要辅料.*<select[^>]*>是<\/select>/)
+  assert.match(changed, /是否含有工装大修费.*<select[^>]*>否<\/select>/)
+  for (const busy of [{ batchRun: { active: true } }, { oemSavingId: '7' }, { actionLoadingId: '5' }]) {
+    assert.match(await renderProductColumns(row, busy), /是否含有工装大修费.*<select[^>]*disabled/)
+  }
+  row.oemCompressor = true
+  const compressor = await renderProductColumns(row)
+  assert.match(compressor, /是否需要辅料.*<select[^>]*>是<\/select>/)
+  assert.match(compressor, /是否含有工装大修费.*<select[^>]*>否<\/select>/)
+  const readOnly = await renderProductColumns(row, { canEditOem: false })
+  assert.doesNotMatch(readOnly, /<select/)
+  assert.match(readOnly, /是否含有工装大修费.*<span>否<\/span>/)
+})

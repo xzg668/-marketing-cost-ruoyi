@@ -32,7 +32,7 @@ export function packageSourceRow(source, child) {
     evidence: { parentNodeId: source.parentNodeId, sourceNodeId: child.sourceNodeId, sourceFingerprint: source.fingerprint } })
 }
 
-export function packagePayload(mode, form, expectedVersion) {
+export function packagePayload(mode, form, expectedVersion, priceRows) {
   if (mode === 'DIRECT_AMOUNT') {
     return { expectedVersion, entryMode: mode, directAmount: form.directAmount === '' ? null : form.directAmount, items: [] }
   }
@@ -41,8 +41,10 @@ export function packagePayload(mode, form, expectedVersion) {
     parentBaseQuantity: form.parentBaseQuantity === '' ? null : form.parentBaseQuantity,
     referenceParentNodeId: mode === 'REFERENCE' ? form.source?.parentNodeId ?? null : null,
     referenceFingerprint: mode === 'REFERENCE' ? form.source?.fingerprint ?? null : null,
-    items: form.items.map(row => ({
-      ...(mode === 'UPLOAD' && row.confirmedUnitPrice ? { confirmedUnitPrice: row.confirmedUnitPrice } : {}),
+    items: form.items.map((row, index) => ({
+      // 输入 0. 等未完成单价时仍需查询该行缺价状态，保存前由表单校验。
+      ...(mode === 'UPLOAD' && row.confirmedUnitPrice && !priceRows?.[index].systemPrice && !priceRows?.[index].badInput
+        ? { confirmedUnitPrice: row.confirmedUnitPrice } : {}),
       ...(row.fromMaterialMaster || row.uploadedCode ? { componentMaterialNo: row.componentMaterialNo } : {}),
       sourceParentNodeId: row.sourceParentNodeId, sourceNodeId: row.sourceNodeId, sourceFingerprint: row.sourceFingerprint,
       componentModel: row.componentModel, componentName: row.componentName, componentSpec: row.componentSpec,

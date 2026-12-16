@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs'
 import { parse, babelParse } from '@vue/compiler-sfc'
 import { computed, ref } from 'vue'
 import { currentCostingBlockLabel, oemRateGapMessage } from '../src/utils/quoteRequestWorkbench.js'
-import { technicalBomWait } from '../src/utils/quoteEffectiveBom.js'
+import { effectiveBomCanPrepare, technicalBomWait } from '../src/utils/quoteEffectiveBom.js'
+import * as drawingRules from '../src/utils/drawingPreparation.js'
 
 const page = parse(readFileSync(new URL('../src/pages/QuoteProductCostingWorkbenchPage.vue', import.meta.url), 'utf8')).descriptor
 const source = page.scriptSetup.content
@@ -18,6 +19,8 @@ function harness() {
   const deps = {
     item: ref({}), pricePrepareGaps: ref([]), technicalBomWait, presentedEffectiveBom: ref({ nodes: [], blockIssues: [] }),
     drawingWorkspace: ref(null), drawingLoading: ref(false), oaNo: ref('TEST-006'), itemId: ref('12'),
+    effectiveBom: ref({ nodes: [] }), effectiveBomCanPrepare, effectiveBomPreviewActive: ref(false), bomRows: ref([]),
+    drawingCodeIssueResolved: drawingRules.drawingCodeIssueResolved,
     supplement: ref(null), technicalPricePreview: ref(false), costRunRepriceLocked: ref(false),
     acceptedDrawingReady: ref(false), acceptedDrawing: ref(false),
     historyViewMode: ref(false), priceSourceReady: ref(true), pricingBomReadyForNextStep: ref(true),
@@ -37,11 +40,14 @@ function harness() {
   }
   deps.oemRateGap = pageComputed('oemRateGap', { ...deps, oemRateGapMessage }, '')
   deps.currentDrawingWorkspace = pageComputed('currentDrawingWorkspace', deps)
+  deps.composedDrawingAwaitingRows = pageComputed('composedDrawingAwaitingRows', deps)
+  deps.previousDrawingIssueResolved = pageComputed('previousDrawingIssueResolved', deps, false)
   deps.pendingTechnicalBom = pageComputed('pendingTechnicalBom', deps)
   deps.checkingBomSources = pageComputed('checkingBomSources', deps, false)
   deps.checkedCurrentPrices = pageComputed('checkedCurrentPrices', deps, false)
   deps.approvedBomReady = pageComputed('approvedBomReady', deps, false)
   deps.previousPriceIssueResolved = pageComputed('previousPriceIssueResolved', deps, false)
+  deps.previousIssueResolved = pageComputed('previousIssueResolved', deps, false)
   deps.compressorPending = pageComputed('compressorPending', deps)
   deps.compressorGap = pageComputed('compressorGap', deps)
   deps.currentCostingBlockText = pageComputed('currentCostingBlockText', deps)
@@ -52,6 +58,32 @@ function harness() {
   deps.costingNextAction = pageComputed('costingNextAction', deps, '')
   return deps
 }
+
+test('旧版缺图号失败后仅在本单本月当前图库已组树时把上次提示移入核算记录', () => {
+  const h = harness()
+  const message = '图号 PRODUCT-MX 第 17 行图号未填写'
+  h.costingWorkspace.value = { workspaceStatus: 'WAIT_BOM', lastErrorCode: 'BOM_MISSING', lastErrorMessage: message }
+  h.drawingWorkspace.value = { oaNo: 'TEST-006', itemId: 12, accountingMonth: '2026-11', sourceVersionId: 9,
+    current: { drawingNo: 'PRODUCT-MX', taskState: 'RECEIVED', currentResultId: 8, consumedResultId: 8, consumptionState: 'COMPLETE' } }
+  h.effectiveBom.value = { state: 'DRAFT', nodes: [{ sourceBomType: 'E_DRAWING', sourceBomBatchId: 'ED_DRAFT:9:abc' }], blockIssues: [] }
+  assert.equal(h.costingStatusSummary.value, '图库 BOM 已组好，待重新核算')
+  assert.doesNotMatch(h.costingIssueDetail.value, /图号未填写/)
+  assert.equal(h.costingPreviousIssueDetail.value, message)
+  assert.equal(h.costingWorkspace.value.lastErrorMessage, message)
+  for (const [ref, field, value] of [
+    [h.drawingWorkspace.value, 'itemId', 11], [h.drawingWorkspace.value, 'accountingMonth', '2026-10'],
+    [h.drawingWorkspace.value, 'sourceVersionId', 10], [h.drawingWorkspace.value.current, 'drawingNo', 'OTHER'],
+    [h.drawingWorkspace.value.current, 'consumedResultId', 7], [h.drawingWorkspace.value.current, 'consumptionState', 'FAILED'],
+    [h.effectiveBom.value, 'blockIssues', [{ message: '缺少父项' }]], [h.effectiveBomPreviewActive, 'value', true],
+    [h.costingWorkspace.value, 'lastErrorMessage', '图号 PRODUCT-MX 的层级序号重复：5'], [h.historyViewMode, 'value', true],
+  ]) {
+    const original = ref[field]
+    ref[field] = value
+    assert.doesNotMatch(h.costingStatusSummary.value, /图库 BOM 已组好/, field)
+    assert.equal(h.costingPreviousIssueDetail.value, '', field)
+    ref[field] = original
+  }
+})
 
 test('物料价格已齐全仍须补齐 OEM 费用率，保留具体原因和历史结果', () => {
   const h = harness()

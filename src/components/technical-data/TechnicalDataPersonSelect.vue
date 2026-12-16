@@ -1,6 +1,6 @@
 <template>
   <el-tree-select
-    :model-value="multiple ? selectedIds : modelValue"
+    :model-value="multiple ? selectedIds : selectedIds[0]"
     :multiple="multiple"
     :reserve-keyword="false"
     :collapse-tags="multiple"
@@ -32,7 +32,7 @@
     <template #header>
       <div class="directory-heading">
         <div><strong>选择技术员</strong><span>按事业部 / 部门查找人员</span></div>
-        <span class="directory-result-count">{{ loading ? '搜索中…' : `本次 ${people.length} 人` }}</span>
+        <span class="directory-result-count">{{ loading ? '搜索中…' : `共 ${options.length} 条` }}</span>
       </div>
     </template>
     <template #default="{ data }">
@@ -45,6 +45,7 @@
         <span class="directory-avatar" aria-hidden="true">{{ Array.from(data.person.name || '?')[0] }}</span>
         <span class="directory-person-info">
           <span class="directory-person-name">{{ data.person.name }}</span>
+          <span v-if="data.person.departmentLabel" class="directory-membership">{{ data.person.departmentLabel }}</span>
           <span class="directory-person-detail"><span class="directory-employee-no">{{ data.person.employeeNo }}</span><span v-if="data.person.position" class="directory-position">{{ data.person.position }}</span></span>
         </span>
         <svg v-if="selectedIds.includes(data.value)" class="directory-selected-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-label="已选择"><path d="m5 12 4 4L19 6" stroke-linecap="round" stroke-linejoin="round" /></svg>
@@ -60,10 +61,12 @@
     </template>
     <template #footer>
       <div class="directory-footer" role="status">
-        <span v-if="people.length >= RESULT_LIMIT">当前展示前 {{ RESULT_LIMIT }} 人，请搜索缩小范围</span>
-        <span v-else-if="multiple">已选 {{ selectedIds.length }} 人 · 可继续搜索添加</span>
+        <span v-if="moreError">加载失败，请重试</span>
+        <span v-else-if="multiple">已选 {{ selectedIds.length }} 条 · 可继续搜索添加</span>
         <span v-else>展开部门选择人员 · 悬停查看完整归属</span>
-        <span class="directory-key-hint">↑ ↓ 选择</span>
+        <el-button v-if="more" type="primary" link :loading="loadingMore" @mousedown.prevent
+          @click.stop="search(keyword, true)">加载更多</el-button>
+        <span v-else class="directory-key-hint">↑ ↓ 选择</span>
       </div>
     </template>
   </el-tree-select>
@@ -72,7 +75,7 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { fetchTechnicalDataAssignees } from '../../api/technicalDataTasks'
-import { buildTechnicalDataPeopleTree, selectedTechnicalPeople, technicalDataPersonLabel } from '../../utils/technicalDataPeople'
+import { buildTechnicalDataPeopleTree, selectedTechnicalPeople, technicalDataPersonLabel, technicalDataAffiliations, technicalPersonKey } from '../../utils/technicalDataPeople'
 
 const props = defineProps({
   modelValue: [Number, Array],
@@ -81,16 +84,18 @@ const props = defineProps({
   clearable: { type: Boolean, default: true },
   ariaLabel: { type: String, default: '选择技术员' },
 })
-const emit = defineEmits(['update:modelValue', 'visible-change'])
+const emit = defineEmits(['update:modelValue', 'visible-change', 'picked'])
 const RESULT_LIMIT = 100
 const people = ref([]), loading = ref(false), error = ref(''), keyword = ref('')
 const selected = ref(null)
+const more = ref(false), loadingMore = ref(false), moreError = ref(false)
 let generation = 0
 
+const options = computed(() => technicalDataAffiliations(people.value))
 const tree = computed(() => buildTechnicalDataPeopleTree(people.value))
 const selection = computed(() => props.multiple ? (props.modelValue || []) : (selected.value ? [selected.value] : []))
-const selectedIds = computed(() => selection.value.map(person => person.userId))
-const selectedCache = computed(() => selection.value.map(person => ({ value: person.userId, label: technicalDataPersonLabel(person) })))
+const selectedIds = computed(() => selection.value.map(technicalPersonKey))
+const selectedCache = computed(() => selection.value.map(person => ({ value: technicalPersonKey(person), label: technicalDataPersonLabel(person) })))
 const expandedKeys = computed(() => tree.value.flatMap(division => [division.value, ...division.children.filter(node => node.kind === 'department').map(node => node.value)]))
 // 搜索已由接口按姓名、工号和完整部门执行，不再用节点短标签二次过滤。
 const keepRemoteResult = () => true
@@ -98,26 +103,33 @@ const keepRemoteResult = () => true
 watch(() => props.modelValue, () => {
   if (props.multiple) return
   if (props.modelValue == null) selected.value = null
-  else if (selected.value?.userId !== props.modelValue) selected.value = people.value.find(person => person.userId === props.modelValue) || null
+  else if (selected.value?.userId !== props.modelValue) selected.value = options.value.find(person => person.userId === props.modelValue) || null
 }, { immediate: true })
 
-async function search(query = '') {
+async function search(query = '', append = false) {
+  if (append && (loading.value || loadingMore.value)) return
   const request = ++generation
   keyword.value = String(query || '').trim()
-  loading.value = true
+  loading.value = !append
+  loadingMore.value = append
+  moreError.value = false
+  if (!append) more.value = false
   error.value = ''
   try {
-    const result = await fetchTechnicalDataAssignees(keyword.value, RESULT_LIMIT)
+    const result = await fetchTechnicalDataAssignees(keyword.value, RESULT_LIMIT, append ? people.value.length : 0)
     if (request !== generation) return
-    people.value = result
-    const current = result.find(person => person.userId === props.modelValue)
-    if (current) selected.value = current
+    people.value = append ? [...people.value, ...result] : result
+    more.value = result.length === RESULT_LIMIT
+    if (!props.multiple && selected.value?.userId !== props.modelValue) {
+      selected.value = options.value.find(person => person.userId === props.modelValue) || null
+    }
   } catch (cause) {
     if (request !== generation) return
+    if (append) { moreError.value = true; return }
     people.value = []
     error.value = cause.message || '请稍后重试'
   } finally {
-    if (request === generation) loading.value = false
+    if (request === generation) { loading.value = false; loadingMore.value = false }
   }
 }
 
@@ -126,17 +138,19 @@ function selectPerson(value) {
     emit('update:modelValue', selectedTechnicalPeople(value, selection.value, people.value))
     return
   }
-  const person = people.value.find(item => item.userId === value) || (selected.value?.userId === value ? selected.value : null)
+  const person = options.value.find(item => technicalPersonKey(item) === value) ||
+    (selected.value && technicalPersonKey(selected.value) === value ? selected.value : null)
   // 部门节点只用于展开，提交的身份必须来自实际人员记录。
   if (value != null && value !== '' && !person) return
   selected.value = person
   emit('update:modelValue', person?.userId ?? null)
+  if (person) emit('picked', person)
 }
 
 function onVisibleChange(open) {
   emit('visible-change', open)
   if (open) search(keyword.value)
-  else { generation++; loading.value = false; keyword.value = '' }
+  else { generation++; loading.value = false; loadingMore.value = false; keyword.value = '' }
 }
 onBeforeUnmount(() => { generation++ })
 </script>
@@ -186,6 +200,7 @@ onBeforeUnmount(() => { generation++ })
 .technical-person-directory .directory-branch--department { color: #65758b; font-size: 12px; }
 .technical-person-directory .directory-branch-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .technical-person-directory .directory-branch-count { margin-left: auto; padding-left: 8px; color: #97a4b6; font-size: 11px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.technical-person-directory .directory-membership { color: #476585; font-size: 12px; line-height: 18px; white-space: normal; overflow-wrap: anywhere; }
 .technical-person-directory .directory-person { display: flex; align-items: center; gap: 10px; min-height: 58px; padding: 7px 6px 7px 10px; box-sizing: border-box; }
 .technical-person-directory .directory-avatar { display: flex; align-items: center; justify-content: center; flex: 0 0 30px; height: 30px; border: 1px solid #e6ecf4; border-radius: 9px; background: #f1f5fa; color: #7187a3; font-size: 12px; font-weight: 500; }
 .technical-person-directory .directory-person-info { display: flex; flex-direction: column; gap: 5px; min-width: 0; }

@@ -70,10 +70,10 @@
           @saved="saved" @open-price="emit('open-price')" />
       </div>
     </section>
-    <section v-if="manufacturing?.historical && savedComponents.length" aria-label="已提交的配方用料">
-      <h3>已提交的配方用料</h3>
+    <section v-if="manufacturing?.historical && savedComponents.length" aria-label="已提交的采购用量">
+      <h3>已提交的采购用量</h3>
       <p v-for="part in savedComponents" :key="part.sourceNodeId">
-        {{ part.drawingNo }} · {{ part.catalogMatched ? part.itemNo : '按型号' }} · 每份配方 {{ part.quantityPerParent }} {{ part.unit }}
+        {{ part.drawingNo }} · {{ part.catalogMatched ? part.itemNo : '按型号' }} · 实际用量 {{ part.quantityPerParent }} {{ part.unit }}
       </p>
     </section>
     <p v-if="focusUnavailable" role="status">所选节点的图库版本或待补状态已变化，请核对当前明细。</p>
@@ -170,6 +170,7 @@ const completedRows = computed(() => {
     const id = String(node.sourceNodeId)
     const drawing = byId.get(id)
     const supply = supplies.get(id)
+    const direct = manufacturing.value?.source?.purchaseUsage?.[id]
     const parentKey = drawing?.parentItemKey || node.parentSourceSequence
     const parent = (drawing?.parentItemKey && byKey.get(drawing.parentItemKey))
       || (node.parentSourceSequence && bySequence.get(node.parentSourceSequence))
@@ -177,10 +178,10 @@ const completedRows = computed(() => {
     return {
       node, parentName: location?.path || parent?.name || (parentKey ? '下级零件' : '顶层零件'),
       position: location?.position || drawing?.itemKey,
-      specification: drawing?.specification, quantity: drawing?.quantityPerParent ?? node.quantityPerParent,
-      unit: drawing?.unit || supply?.unit || '',
+      specification: drawing?.specification, quantity: direct?.actual ?? supply?.quantityPerParent ?? drawing?.quantityPerParent ?? node.quantityPerParent,
+      unit: direct?.unit || (supply?.quantityPerParent != null ? supply.unit : drawing?.unit || supply?.unit || ''),
       supply: supplyLabels[supply?.mode || node.supplyMode || node.effectiveShape] || (node.recipeComponents?.length ? '配方用料' : '—'),
-      materialNo: [...(raw.get(id) || [])].join('、') || supply?.itemNo || node.itemNo || drawing?.materialNo,
+      materialNo: [...(raw.get(id) || [])].join('、') || direct?.materialNo || supply?.itemNo || node.itemNo || drawing?.materialNo,
     }
   })
 })

@@ -12,6 +12,7 @@ export const compositionColumns = Object.freeze([
   ['childAmount', '子件金额合计／分项小计'], ['coefficient', '包装系数'], ['coefficientBasis', '系数依据'],
   ['quantityBasis', '用量算法'], ['calculation', '代入计算'],
   ['workshopCode', '车间代码'], ['workshopName', '车间名称'],
+  ['toolingOverhaulIncluded', '是否含有工装大修费'],
   ['workingHours', 'CMS工时'], ['funding', 'CMS经费'],
   ['division', '事业部'], ['directLabor', '直接人工（元）'], ['indirectLabor', '辅助人工（元）'], ['laborTotal', '人工合计（元）'], ['manhourRate', '工时工资率'],
   ['baseAmount', '工时基数'], ['rate', '有效费率'], ['quoteRatio', '报价费率'],
