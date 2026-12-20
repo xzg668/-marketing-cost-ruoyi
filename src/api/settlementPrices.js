@@ -6,7 +6,16 @@ export const fetchSettlementEffectiveHistory = (id, priceMonth) => request(`${pr
 export const fetchSettlementImports = params => request(`${prices}/imports`, { params, suppressErrorToast: true })
 export const voidSettlementImport = id => request(`${prices}/imports/${id}/void`, { method: 'POST', suppressErrorToast: true })
 export const fetchSettlementHistory = (id) => request(`${prices}/${id}/history`)
-export const downloadSettlementOriginal = (row, options) => downloadAuthenticatedBlob(`${prices}/${row.id}/original`, row.sourceFileName || row.file_name, options)
+export const downloadSettlementTemplate = options => downloadAuthenticatedBlob(
+  `${prices}/template`, '家用结算价简版模板.xlsx', options)
+const referenceName = row => `结算价参考稿-${row.month || row.priceMonth}-${row.id}.xlsx`
+export const downloadSettlementReference = (row, options) => downloadAuthenticatedBlob(
+  `${prices}/${row.id}/reference`, referenceName(row), options)
+export const downloadSettlementRecord = (row, options) => downloadAuthenticatedBlob(
+  `${prices}/${row.id}/download`,
+  headers => headers.get('X-Settlement-Workbook') === 'reference'
+    ? referenceName(row) : row.sourceFileName || row.file_name,
+  options)
 const upload = (file, month, fingerprint) => {
   const body = new FormData()
   body.append('file', file); body.append('priceMonth', month)

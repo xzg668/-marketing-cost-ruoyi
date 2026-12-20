@@ -68,6 +68,7 @@ export function materialEditorState(state, path) {
   }
   return {
     editable: true, expectedVersion: state.rowVersion, issues: [],
+    adoptedNetWeightsG: state.adoptedNetWeightsG,
     source: { sourceVersionId: state.versionId, nodes: [sourceNode] },
     saved: { items: rawMaterial ? [rawMaterial] : [] },
   }

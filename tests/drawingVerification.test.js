@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { computed, effectScope, ref } from 'vue'
 import { useDrawingVerification } from '../src/composables/useDrawingVerification.js'
-import { drawingText, safeDrawingUrl, drawingTaskLabel, drawingConsumptionLabel, drawingEditUrl, drawingDetailGroups, drawingDateTime } from '../src/utils/drawingVerification.js'
+import { drawingText, safeDrawingUrl, drawingTaskLabel, drawingConsumptionLabel, drawingEditUrl, drawingDetailGroups, drawingDateTime, drawingRowsForDisplay } from '../src/utils/drawingVerification.js'
 
 const flush = () => new Promise(resolve => setImmediate(resolve))
 const pending = () => { let resolve; const promise = new Promise(r => { resolve = r }); return { promise, resolve } }
@@ -35,6 +35,21 @@ test('明细只展示当前任务图号，附带分组保留为来源且不能�
   assert.equal(drawingDetailGroups(data, '').current, null)
   assert.deepEqual(drawingDetailGroups(null, 'PRODUCT'), { current: null, additional: [] })
   assert.deepEqual(Object.keys(data), ['OTHER', 'PRODUCT'])
+})
+
+test('图库页面过滤无图号行，保留原行号、数量和可追溯原文', () => {
+  const rows = [{ no: '1', code: 'A', qty: '2.5000' }, { no: '1.1', code: '' },
+    { no: '1.2', code: null }, { no: '1.3', code: '　\\n\r ' },
+    { no: '1.4', code: 'B\\n-01', qty: '0.01' }]
+  const before = JSON.stringify(rows)
+  const { coded, original } = drawingRowsForDisplay(rows)
+  assert.deepEqual(coded, [{ row: rows[0], sourceRowNo: 1 }, { row: rows[4], sourceRowNo: 5 }])
+  assert.equal(original.length, 5)
+  assert.equal(original[1].sourceRowNo, 2)
+  assert.equal(original[1].row, rows[1])
+  assert.equal(JSON.stringify(rows), before)
+  assert.equal(drawingRowsForDisplay(rows.slice(1, 4)).coded.length, 0)
+  assert.deepEqual(drawingRowsForDisplay([]), { coded: [], original: [] })
 })
 
 test('毫秒时间戳与服务端业务时间统一按北京时间展示', () => {
@@ -80,6 +95,16 @@ test('等待时只轮询已保存状态，确认接收立即关链接，消费�
   assert.equal(drawingEditUrl(h.state.value.current), '')
   await [...callbacks.values()][0](); assert.equal(callbacks.size, 0)
   assert.equal(reads, 3); effect.stop()
+})
+
+test('沿用原确认后仍以最新重取请求防连点，不使用旧确认任务号', async () => {
+  const requests = []
+  const value = { current: { localTaskId: 364, taskState: 'RECEIVED' }, operationTaskId: 365 }
+  const h = harness({ fetch: async () => value, operate: async (...args) => { requests.push(args); return value } })
+  await flush()
+  await h.operate('RESTART', 'DRAW-01')
+  assert.equal(requests[0][3].expectedTaskId, 365)
+  h.effect.stop()
 })
 
 test('明确重新获取带本地旧任务条件，双击只提交一次', async () => {

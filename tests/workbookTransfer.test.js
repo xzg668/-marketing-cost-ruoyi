@@ -48,11 +48,18 @@ test('Excel preserves zero, percentages, identifiers, formula-like text and long
  const book=roundtrip(createWorkbook(XLSX,definition,[{code:'001234',price:'8.0821238905309735',ratio:0},{code:'=1+2',price:0,ratio:0.2}]))
  const s=book.Sheets.数据;assert.equal(s.A2.v,'001234');assert.equal(s.B2.v,'8.0821238905309735');assert.equal(s.C2.v,0);assert.equal(s.A3.v,'=1+2');assert.equal(s.A3.f,undefined);assert.equal(s.B3.v,0);assert.equal(s.C3.v,.2)
 })
-test('fill-in templates have examples and keep demo identities out of the import sheet',()=>{
+test('only the in-place inquiry examples repeat their model in the required material column',()=>{
  for(const [kind, definition] of Object.entries(definitions)){
   const book=roundtrip(createWorkbook(XLSX,definition,[],true));assert.ok(book.Sheets.填写说明,definition.title)
   const cols=definition.templateColumns||definition.columns,s=book.Sheets[book.SheetNames[0]],r=(definition.leadingRows?.length||0)+1
-  cols.forEach((c,index)=>{if(/material.?code|supplier.?code|product.?code|itemcode|parentcode/i.test(String(c.field)))assert.ok(!s[XLSX.utils.encode_cell({r,c:index})]?.v,definition.title)})
+  cols.forEach((c,index)=>{
+   if (!/material.?code|supplier.?code|product.?code|itemcode|parentcode/i.test(String(c.field))) return
+   const value=s[XLSX.utils.encode_cell({r,c:index})]?.v
+   if (kind === 'inquiry' && c.field === 'source.rule.materialCode') {
+    assert.ok(value)
+    assert.equal(value,s.C2.v)
+   } else assert.ok(!value,definition.title)
+  })
   // Linked already has an in-place formula example; part costs download the server template.
   if (kind === 'linked' || kind === 'partCosts') continue
   const sample = book.Sheets.填写示例

@@ -49,6 +49,9 @@ export function hasQuoteItemCostingGap(item) {
 /** The result column owns amounts; the status column owns the current business state. */
 export function quoteItemCostStatus(item, cost) {
   const workspace = item?.costingWorkspace
+  if (item?.workflow?.bomStatus === 'DRAWING_HIERARCHY_INVALID') {
+    return { code: item.workflow.currentStatus, label: item.workflow.currentStatusLabel }
+  }
   const hasCurrentBlock = ['WAIT_BOM', 'WAIT_TECH_DATA', 'WAIT_PRICE_TYPE', 'WAIT_PRICE', 'SYSTEM_FAILED', 'QUEUED', 'RUNNING']
     .includes(String(workspace?.workspaceStatus || '').toUpperCase())
   const workflow = hasCurrentBlock
@@ -112,7 +115,7 @@ export function quoteItemWorkflow(item, drawingWorkspace) {
     assigneeName: item?.technicianName || '',
   }
 
-  if ((workspace?.inputChanged || workspaceStatus === 'STALE')
+  if (drawing?.bomStatus !== 'DRAWING_HIERARCHY_INVALID' && (workspace?.inputChanged || workspaceStatus === 'STALE')
       && !['QUEUED', 'RUNNING', 'WAIT_BOM', 'WAIT_TECH_DATA', 'WAIT_PRICE_TYPE', 'WAIT_PRICE', 'SYSTEM_FAILED'].includes(workspaceStatus)) {
     return state(base, 'STALE', '核算输入已变化', 'STALE', '待重新核算',
       'RESTART_COSTING', '重新核算',
@@ -246,6 +249,10 @@ function drawingBomProgress(item, workspace) {
     return progress('BOM_IN_PROGRESS', '图库获取中', 'BOM_IN_PROGRESS', '图库获取中', '正在获取电子图库明细。')
   }
   if (current?.taskState === 'FAILED' && current.errorCode === 'PLM_NOT_FOUND') return null
+  if (current?.errorCode === 'DRAWING_HIERARCHY_INVALID') {
+    return progress(current.errorCode, '图库层级错误', 'E_DRAWING_FAILED', '待重传图库',
+      current.errorMessage, 'VIEW_COSTING_GAP', '查看缺口')
+  }
   if (current?.taskState === 'FAILED') {
     return progress('E_DRAWING_FAILED', '图库获取失败', 'E_DRAWING_FAILED', '图库获取失败',
       current.errorMessage || '电子图库获取失败，请在电子图库栏重新获取。')

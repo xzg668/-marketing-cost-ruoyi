@@ -32,8 +32,10 @@
         <p>保存的公式：{{ rule.expression }}</p>
       </template>
       <h3>原件与来源行</h3>
-      <el-button @click="download">下载原稿</el-button>
+      <el-button @click="download(false)">下载原稿</el-button>
+      <el-button @click="download(true)">下载本批参考稿</el-button>
       <p>{{ rule.sourceFileName }} · {{ rule.sourceSheet }}</p>
+      <p>原件缺失时，下载原稿会自动提供本批参考稿。</p>
       <el-table :data="rule.sourceRows || []" size="small" border>
         <el-table-column prop="row" label="Excel行" width="80" />
         <el-table-column label="原稿备注"><template #default="{ row }">{{ row.cells?.J?.text }} {{ row.cells?.M?.text }}</template></el-table-column>
@@ -62,7 +64,7 @@
 </template>
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { fetchSettlementHistory, fetchSettlementEffectiveHistory, downloadSettlementOriginal } from '../../api/settlementPrices'
+import { fetchSettlementHistory, fetchSettlementEffectiveHistory, downloadSettlementRecord, downloadSettlementReference } from '../../api/settlementPrices'
 import { displayDecimal, modeLabel, typeLabel, settlementFinanceScheme } from '../../pages/settlementPriceUtils'
 const visible = defineModel({ type: Boolean })
 const props = defineProps({ entry: Object, priceMonth: String })
@@ -78,6 +80,13 @@ watch(() => [visible.value, rule.value.id, props.priceMonth], async ([open, id])
   catch (e) { if (request === sequence) error.value = e.message }
   finally { if (request === sequence) loading.value = false }
 })
-async function download() { try { await downloadSettlementOriginal(rule.value) } catch (e) { error.value = e.message } }
+async function download(reference) {
+  const request = sequence
+  const isCurrent = () => visible.value && request === sequence
+  const fetchFile = reference ? downloadSettlementReference : downloadSettlementRecord
+  error.value = ''
+  try { await fetchFile(rule.value, { isCurrent }) }
+  catch (e) { if (isCurrent()) error.value = e.message }
+}
 </script>
 <style scoped>p { overflow-wrap: anywhere; line-height: 1.6; color: #606266; } h3 { margin-top: 24px; }</style>

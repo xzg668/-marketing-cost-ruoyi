@@ -29,6 +29,15 @@ export function validPackageNumber(value) {
   return !!v?.units && v.units < BigInt(1e12) * v.scale && (v.units * BigInt(1e8)) % v.scale === BigInt(0)
 }
 
+function priceOrigin(systemPrice, uploaded, revised, edited, price, canEnter) {
+  if (systemPrice && uploaded) return '上传价'
+  if (systemPrice && revised != null) return '补录价'
+  if (systemPrice) return '系统价'
+  if (edited) return '包装补价'
+  if (price != null) return '价格模块'
+  return canEnter ? '待补价' : '待核实'
+}
+
 export function packageCostSummary(form, lookup) {
   let total = BigInt(0), missing = 0, invalid = 0
   const rows = form.items.map(row => {
@@ -36,7 +45,9 @@ export function packageCostSummary(form, lookup) {
     const systemPrice = automatic.unitPrice != null
     const canEnter = !systemPrice && automatic.canEnter === true
     const edited = !systemPrice && row.confirmedUnitPrice != null && row.confirmedUnitPrice !== ''
-    const price = automatic.unitPrice ?? (edited ? row.confirmedUnitPrice : automatic.draftPrice)
+    const price = systemPrice ? row.uploadedUnitPrice || automatic.revisedUnitPrice || automatic.unitPrice
+      : edited ? row.confirmedUnitPrice : automatic.draftPrice
+    const origin = priceOrigin(systemPrice, row.uploadedUnitPrice, automatic.revisedUnitPrice, edited, price, canEnter)
     const perProduct = usage(row.quantity, form.parentBaseQuantity)
     const p = decimal(price)
     const badInput = !validPackageNumber(form.parentBaseQuantity) || !validPackageNumber(row.quantity) || !perProduct
@@ -49,7 +60,7 @@ export function packageCostSummary(form, lookup) {
       total += micros
       amount = Number(micros) / 1e6
     }
-    return { row, automatic, price, systemPrice, canEnter, edited, badInput, amount, perProduct: perProduct == null ? null : Number(perProduct) / 1e8 }
+    return { row, automatic, price, origin, systemPrice, canEnter, edited, badInput, amount, perProduct: perProduct == null ? null : Number(perProduct) / 1e8 }
   })
   return { rows, missing, invalid, total: !rows.length || missing || invalid ? null : Number(total) / 1e6 }
 }

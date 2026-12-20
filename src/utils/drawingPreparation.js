@@ -1,4 +1,4 @@
-import { drawingColumns, drawingDetailGroups } from './drawingVerification.js'
+import { isPublishedDrawingStage, drawingColumns, drawingDetailGroups, hasDrawingCode } from './drawingVerification.js'
 
 // 接收证据、当前资料缺项和上次处理结果分别投影；不改变核算工作区或BOM就绪条件。
 export function drawingReceipt(workspace, detail) {
@@ -63,11 +63,10 @@ export function drawingDataIssue(drawing) {
   const duplicate = /^的层级序号重复：([0-9]+(?:\.[0-9]+)*)$/.exec(detail)
   const guidance = '请联系技术人员核对原图，图库明细更新后再核算。'
   // 原始行不删减。按本次参与组树的行说明重复序号，仍展示图库原行号。
-  const hasCode = row => Boolean(row.code?.replace(/\\[rn]|\s/g, ''))
   if (duplicate) {
     const number = duplicate[1]
     const matchingRows = receipt.rows.flatMap((row, index) => {
-      if (!hasCode(row) || row.no?.replace(/\\[rn]|\s/g, '') !== number) return []
+      if (!hasDrawingCode(row.code) || row.no?.replace(/\\[rn]|\s/g, '') !== number) return []
       const part = [row.name?.trim(), row.code?.trim()].filter(Boolean).join(' ')
       return [`第 ${index + 1} 行${part ? `（${part}）` : ''}`]
     })
@@ -82,14 +81,14 @@ export function drawingDataIssue(drawing) {
   // 旧版因单行缺图号中断的结果可从原任务重试，无需重新取图。
   const match = missingCodeLine.exec(detail)
   if (!match && detail !== '的明细均无图号，无法生成计价树') return null
-  if (!receipt.rows.some(hasCode)) return {
+  if (!receipt.rows.some(row => hasDrawingCode(row.code))) return {
     code: 'DRAWING_NO_CODED_ROWS', kind: 'DRAWING_DETAIL',
     noticeTitle: '图库明细均无图号',
     message: '已接收的明细中没有可用于计价的图号，无法生成计价树。',
     guidance,
   }
   const row = match && receipt.rows[Number(match[1]) - 1]
-  if (!row || hasCode(row)) return null
+  if (!row || hasDrawingCode(row.code)) return null
   const name = row.name?.replace(/\s+/g, ' ').trim()
   return {
     code: 'DRAWING_CODE_MISSING',
@@ -124,7 +123,7 @@ export function hasCurrentDrawingSource(drawing) {
 
 export function currentDrawingPublished(drawing) {
   return hasCurrentDrawingSource(drawing) && drawing.current.consumptionState === 'COMPLETE'
-    && ['PUBLISHED', 'E_DRAWING_PUBLISHED'].includes(drawing.workflowStage)
+    && isPublishedDrawingStage(drawing.workflowStage)
 }
 
 const titles = {
@@ -144,9 +143,13 @@ function currentResolution(drawing, resolution) {
     && resolution?.accountingMonth === drawing.accountingMonth
 }
 
+export function drawingMaterialsConfirmed(drawing, resolution) {
+  return currentResolution(drawing, resolution) && resolution.complete === true
+}
+
 // 来源行均已判定时，办理人只需处理具体用量缺项或原有提交。
 function restoredRelations(drawing, resolution) {
-  if (!currentResolution(drawing, resolution) || !resolution.complete) return false
+  if (!drawingMaterialsConfirmed(drawing, resolution)) return false
   const rows = (resolution.items || []).filter(row => row.processingState !== 'EXCLUDED')
   return rows.length > 0 && rows.every(row => !row.requiresAction
     && ['PURCHASE', 'DRAWING_READY', 'U9_READY', 'TECH_READY'].includes(row.processingState)
@@ -170,7 +173,7 @@ function isPendingMaterialSelection(issue) {
 }
 
 function needsCalculation(drawing, resolution, effectiveBom) {
-  if (!currentResolution(drawing, resolution) || !resolution.complete || resolution.supplyStatus
+  if (!drawingMaterialsConfirmed(drawing, resolution) || resolution.supplyStatus
       || effectiveBom.state !== 'BLOCKED' || effectiveBom.nodes?.length
       || !effectiveBom.blockIssues?.some(issue => isMissingMonthlySnapshot(issue) || isPendingMaterialSelection(issue))) return false
   const rows = resolution.items || []

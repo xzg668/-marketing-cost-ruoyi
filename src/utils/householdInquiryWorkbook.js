@@ -1,4 +1,5 @@
-import { createWorkbook } from './workbookTransfer.js'
+import { inquiryMaterialValue, markInquiryMaterial } from './inquiryMaterial.js'
+import { createWorkbook, excelCell } from './workbookTransfer.js'
 
 function addIndex(XLSX, book, entries) {
   const index = XLSX.utils.aoa_to_sheet([['家用询价导出 V1', '料号', '规格', '来源版本ID', '格式'], ...entries])
@@ -15,9 +16,9 @@ function indexRow(sheet, price, mode) {
 // 已归档的原稿可能使用任意页签名。按填写模板的固定列定位表头，再保留原始行号和公式坐标。
 function detailHeaderRow(XLSX, sheet, definition) {
   const normalize = value => typeof value === 'string' ? value.replace(/\s+/g, '').replace(/％/g, '%') : ''
-  const fixed = [0, 1, 2, 4, 5, 6]
+  const fixed = [1, 2, 4, 5, 6]
   for (const address in sheet) {
-    if (!/^A[1-9]\d*$/.test(address) || normalize(sheet[address]?.v) !== definition.templateColumns[0].label) continue
+    if (!/^A[1-9]\d*$/.test(address) || normalize(sheet[address]?.v).replace(/^[*＊]/, '') !== definition.templateColumns[0].label) continue
     const row = Number(address.slice(1))
     if (!fixed.every(col => normalize(sheet[XLSX.utils.encode_col(col) + row]?.v) === definition.templateColumns[col].label)) continue
     const range = XLSX.utils.decode_range(sheet['!ref'])
@@ -38,7 +39,7 @@ export async function createHouseholdExport(XLSX, definition, sources, readOrigi
   if (!readOriginal || !sources.length) {
     const rows = sources.flatMap(({ price, originalRows }) => {
       entries.push(indexRow(definition.sheet, price, 'WEIGHTS'))
-      return originalRows.map(({ weights }) => ({ ...price, ...weights }))
+      return originalRows.map(({ weights }) => ({ ...price, materialCode: inquiryMaterialValue(price), ...weights }))
     })
     return addIndex(XLSX, createWorkbook(XLSX, definition, rows), entries)
   }
@@ -94,7 +95,15 @@ export async function createHouseholdExport(XLSX, definition, sources, readOrigi
         for (let row = merge.s.r; row <= merge.e.r; row++) if (!includeRow(row)) return false
         return true
       })
+      // 旧原件的 A 列可能为空或 #N/A。只补本次选中行的可编辑副本。
+      for (const { price, originalRows } of group) {
+        if (!price.materialCode) {
+          for (const { sourceRow } of originalRows) sheet['A' + sourceRow] = excelCell(price.specification)
+        }
+      }
+      sheet['A' + headerRow] = { t: 's', v: definition.templateColumns[0].label }
       XLSX.utils.book_append_sheet(book, sheet, sheetName)
+      markInquiryMaterial(book, sheetName, headerRow)
     }
   }
   return addIndex(XLSX, book, entries)

@@ -15,15 +15,8 @@
           :disabled="!canEdit || busy" placeholder="请填写每件产品的包装费用" />
       </div>
       <template v-else>
-        <div v-if="financeAdjustment && showCosts" class="finance-actions">
-          <el-button :disabled="busy || costs.invalid > 0 || priceLoading" :loading="downloading" @click="downloadCosts">下载包装费用明细</el-button>
-          <span>系统价只读。缺价时可在此补填，保存后无需在「价格」重复填写。仍由原办理人提交审批。</span>
-          <label class="upload-base">母件底数
-            <input v-model.trim="form.parentBaseQuantity" inputmode="decimal" aria-label="本次母件底数" :disabled="busy" /> 件
-          </label>
-        </div>
-        <TechnicalMaterialUpload v-else-if="!financeAdjustment && canEdit && mode === 'UPLOAD'" type="PACKAGE" :disabled="busy"
-          :has-entries="Boolean(form.items.length)" :import-file="importFile">
+        <TechnicalMaterialUpload v-if="canEdit && mode === 'UPLOAD' && (!financeAdjustment || showCosts)" type="PACKAGE"
+          :adjustment="financeAdjustment" :disabled="busy" :has-entries="Boolean(form.items.length)" :import-file="importFile">
           <template v-if="showCosts">
             <el-button :disabled="busy || costs.invalid > 0 || priceLoading" :loading="downloading" @click="downloadCosts">下载包装费用明细</el-button>
             <label class="upload-base">母件底数
@@ -32,8 +25,9 @@
             </label>
           </template>
           <template #instructions>
-            <template v-if="showCosts">系统价只读。缺价时可在此补填，保存后无需在「价格」重复填写。修改用量后自动试算，下载不保存修改。</template>
-            <template v-else>首条明细填写母件底数，用量最多保留 8 位小数。未填料号时按型号／图号查价。</template>
+            <template v-if="financeAdjustment">请上传本产品的「包装费用明细」，可调整底数、用量和单价，仍由原办理人提交审批。</template>
+            <template v-else>也可上传填好的「包装费用明细」。无料号时按型号／图号查价。</template>
+            <template v-if="showCosts">请核对 H 列单价后保存。本单包装补录价经确认后生效，无需在「价格」重复填写。</template>
           </template>
         </TechnicalMaterialUpload>
         <details v-if="mode === 'UPLOAD' && form.adjustments?.length" class="quantity-adjustments">
@@ -112,16 +106,13 @@
                 <td class="usage-column">{{ showCosts ? display(costs.rows[index].perProduct) : totalQuantity(row) }}</td>
                 <template v-if="showCosts">
                   <td class="price-column">
-                    <div v-if="costs.rows[index].systemPrice" class="system-price">
-                      <span>系统价</span>
-                      <input readonly :value="costs.rows[index].price" :aria-label="`第${index + 1}行本月单价`" />
-                    </div>
+                    <input v-if="costs.rows[index].systemPrice" class="system-price" readonly
+                      :value="costs.rows[index].price" :aria-label="`第${index + 1}行本月单价`" />
                     <template v-else>
                       <input :value="editing === row ? row.confirmedUnitPrice : costs.rows[index].price"
                         inputmode="decimal" :aria-label="`第${index + 1}行本月单价`" :disabled="busy || !costs.rows[index].canEnter"
                         :placeholder="costs.rows[index].automatic.message" :class="{ adjusted: costs.rows[index].edited }"
                         @input="editing = row; row.confirmedUnitPrice = $event.target.value.trim()" @blur="editing = null" />
-                      <small v-if="!costs.rows[index].edited && costs.rows[index].automatic.draftPrice != null" class="price-origin">价格模块已填</small>
                     </template>
                   </td>
                   <td class="line-cost">
@@ -169,14 +160,14 @@
 <script setup>
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { fetchTechnicalDataPackage, fetchTechnicalDataPackageReferences, fetchTechnicalDataPackageMaterials, previewPackagePrices, saveTechnicalDataPackage } from '../../api/technicalDataTasks'
+import { fetchTechnicalDataPackage, fetchTechnicalDataPackageReferences, fetchTechnicalDataPackageMaterials, previewTechnicalData, previewPackagePrices, saveTechnicalDataPackage } from '../../api/technicalDataTasks'
 import { packageCostSummary } from '../../utils/technicalPackageCost.js'
-import { emptyPackage, packagePayload, packageRow, packageSourceRow, packageQuantityPerProduct } from '../../utils/technicalDataPackage'
+import { emptyPackage, packagePayload, packageRow, packageSourceRow, packageQuantityPerProduct, packagePriceForDemand, packageImportedPrice, restorePackageItems } from '../../utils/technicalDataPackage'
 import TechnicalMaterialUpload from './TechnicalMaterialUpload.vue'
 import { exactPackageMaterial, packageMasterRow, readMaterialWorkbook } from '../../utils/technicalMaterialWorkbook.js'
 import { showErrorOnce } from '../../utils/errorHandler'
 
-const props = defineProps({ productId: Number, oaNo: String, month: String, product: String, financeAdjustment: Boolean, editable: Boolean, trial: Boolean, versionId: Number, previewData: Object, priceInspection: Object })
+const props = defineProps({ productId: Number, quoteItemId: Number, oaNo: String, month: String, product: String, financeAdjustment: Boolean, editable: Boolean, trial: Boolean, versionId: Number, previewData: Object, priceInspection: Object })
 const emit = defineEmits(['dirty', 'busy', 'saved'])
 const workspace = ref(null), loading = ref(false), saving = ref(false), searching = ref(false)
 const modeLabels = { MANUAL: '自行录入', REFERENCE: '参考整套包装', UPLOAD: '上传包装表', DIRECT_AMOUNT: '直接填写' }
@@ -226,11 +217,11 @@ const showSpec = computed(() => !showCosts.value || form.value.items.some(row =>
 const priceLoading = computed(() => checkingPrices.value || props.priceInspection?.checking || props.priceInspection?.pending)
 const display = (n, digits = 8) => n == null ? '—' : n.toLocaleString('zh-CN', { useGrouping: false, minimumFractionDigits: digits === 6 ? 2 : 0, maximumFractionDigits: digits })
 
-function matchingPrice(row) {
+function matchingPrice(row, inspection = props.priceInspection) {
   const code = packageCode(row)
-  if (props.priceInspection === undefined) return priceRows.value.get(code)
+  if (inspection === undefined) return priceRows.value.get(code)
   const specification = String(row.componentSpec || row.componentModel || '').trim()
-  const matching = props.priceInspection.demands.filter(item => item.input.purpose === 'PACKAGE'
+  const matching = inspection.demands.filter(item => item.input.purpose === 'PACKAGE'
     && (item.input.materialCode ? item.input.materialCode === code
       : !row.fromMaterialMaster && !row.uploadedCode && item.input.specification === specification)
     && item.input.unit === String(row.unit || '').trim())
@@ -241,15 +232,8 @@ function matchingPrice(row) {
 function automaticPrice(row) {
   if (props.priceInspection?.error || priceIssues.value.length) return { message: '查价失败' }
   const item = matchingPrice(row)
-  if (item?.status === 'AVAILABLE' && item.unitPrice != null) return { unitPrice: item.unitPrice, message: '系统价' }
   if (priceLoading.value && !item) return { message: '查价中' }
-  if (item?.status === 'MISSING' || item?.reason === 'PACKAGE_PRICE_ENTERED') {
-    return { canEnter: true, message: '请补单价' }
-  }
-  if (item?.unitPrice != null && ['INPUT_COMPLETE', 'WAIT_APPROVAL'].includes(item.status)) {
-    return { draftPrice: item.unitPrice, canEnter: item.status === 'INPUT_COMPLETE', message: '价格模块已填' }
-  }
-  return { message: item?.message || '待核实' }
+  return packagePriceForDemand(item)
 }
 const costs = computed(() => packageCostSummary(form.value, automaticPrice))
 const payload = computed(() => packagePayload(mode.value, form.value, workspace.value.expectedVersion,
@@ -373,15 +357,35 @@ async function resolveCode(row) {
     if (current()) row.codeIssue = error.message || '子件查询失败'
   }
 }
+async function importCosts(imported, productId, expectedVersion) {
+  const lines = restorePackageItems(imported, form.value.items, props.financeAdjustment)
+  const { reportLines, ...data } = imported
+  data.items = lines.map(({ item }) => ({ ...item, confirmedUnitPrice: '', uploadedUnitPrice: '' }))
+  if (!lines.some(({ item }) => item.confirmedUnitPrice || item.uploadedUnitPrice)) return data
+  const result = await previewTechnicalData(props.quoteItemId, {
+    productId, accountingMonth: props.month, expectedProductVersion: expectedVersion,
+    inputs: { packaging: packagePayload('UPLOAD', data, expectedVersion) },
+  })
+  const inspection = { demands: result.priceDemands }
+  lines.forEach(({ item, report }, index) => {
+    const automatic = packagePriceForDemand(matchingPrice(item, inspection))
+    const field = automatic.unitPrice == null ? 'confirmedUnitPrice' : 'uploadedUnitPrice'
+    data.items[index][field] = packageImportedPrice(item.uploadedUnitPrice || item.confirmedUnitPrice, report, automatic)
+  })
+  return data
+}
 async function importFile(file) {
   if (!canEdit.value || mode.value !== 'UPLOAD' || busy.value) return
   const productId = props.productId, original = workspace.value
+  const isCurrent = () => productId === props.productId && workspace.value === original && canEdit.value
   saving.value = true
   try {
-    const imported = await readMaterialWorkbook('PACKAGE', file, code => fetchTechnicalDataPackageMaterials(productId, code))
-    if (productId !== props.productId || workspace.value !== original || !canEdit.value) throw new Error('产品已切换，请重新导入')
-    buffers.UPLOAD = imported
-    ElMessage.success(`已读取 ${imported.items.length} 条包装明细，核对后请保存`)
+    const imported = await readMaterialWorkbook('PACKAGE', file, code => fetchTechnicalDataPackageMaterials(productId, code), props)
+    if (!isCurrent()) throw new Error('产品已切换，请重新导入')
+    const next = imported.reportLines ? await importCosts(imported, productId, original.expectedVersion) : imported
+    if (!isCurrent()) throw new Error('产品已切换，请重新导入')
+    buffers.UPLOAD = next
+    ElMessage.success(`已读取 ${next.items.length} 条包装明细，核对后请保存`)
   } finally { saving.value = false }
 }
 async function save(next) {
@@ -420,7 +424,6 @@ defineExpose({ showsPackageCosts: showCosts, getPreviewInputs: () => ({ packagin
 </script>
 
 <style scoped>
-.finance-actions { display:flex; flex-wrap:wrap; align-items:center; gap:12px; color:#516678; font-size:13px }
 .upload-base { display:flex; align-items:center; gap:8px; margin-left:auto; font-size:14px }
 .package-form .upload-base input { width:112px; padding:6px 9px; text-align:right; background:white }
 .package-items.upload-costs { min-width:1080px; font-variant-numeric:tabular-nums }
@@ -434,10 +437,7 @@ defineExpose({ showsPackageCosts: showCosts, getPreviewInputs: () => ({ packagin
 .upload-costs tbody tr:hover { background:#f7fafc }
 .package-form .upload-costs input { padding:7px 8px; background:white }
 .package-form .upload-costs .adjusted { color:#105e8e; border-color:#74abc9; background:#f4faff }
-.system-price { display:flex; align-items:center; gap:5px; color:#466277 }
-.system-price span { flex:none; font-size:12px }
-.package-form .system-price input { min-width:0; padding:7px 0; border-color:transparent; background:transparent; color:#303b4b }
-.price-origin { display:block; margin-top:3px; color:#42627d; font-size:12px }
+.package-form input.system-price { min-width:0; padding:7px 0; border-color:transparent; background:transparent; color:#303b4b }
 .package-form input:focus { outline:2px solid #176895; outline-offset:1px }
 .line-cost { font-weight:600 }
 .upload-costs tfoot td { background:#edf5fa; padding:12px 10px; font-weight:600; text-align:right }

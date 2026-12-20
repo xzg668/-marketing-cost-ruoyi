@@ -3,19 +3,47 @@
     <div class="drawing-toolbar">
       <strong v-if="!inline">电子图库</strong>
       <template v-if="current">
-        <el-tag :type="current.taskState === 'WAIT_REVIEW' || current.taskState === 'FAILED' ? 'warning' : current.taskState === 'RECEIVED' ? 'success' : 'info'" effect="plain">{{ drawingTaskLabel(displayTask) }}</el-tag>
+        <el-tag v-if="!(inline && invalidHierarchy)" :type="current.taskState === 'WAIT_REVIEW' || current.taskState === 'FAILED' ? 'warning' : current.taskState === 'RECEIVED' ? 'success' : 'info'" effect="plain">{{ drawingTaskLabel(displayTask) }}</el-tag>
+        <el-button v-if="invalidHierarchy && inline" link type="danger" @click="issuesVisible = true">查看问题行</el-button>
         <a v-if="editUrl && canOperate && !error" :href="editUrl" target="_blank" rel="noopener noreferrer" class="edit-link">去修正</a>
-        <el-button v-if="current.currentResultId && ['RECEIVED', 'FAILED'].includes(current.taskState)" link type="primary" @click="showResult(current.currentResultId)">查看明细</el-button>
-        <el-button v-if="current.taskState === 'FAILED' && canOperate" link type="primary" :loading="busy" @click="restart">重新获取</el-button>
+        <el-button v-if="!invalidHierarchy && current.currentResultId && ['RECEIVED', 'FAILED'].includes(current.taskState)" link type="primary" @click="showResult(current.currentResultId)">查看明细</el-button>
+        <el-button v-if="canRestart" link type="primary" :loading="busy"
+          :disabled="loading || !!error" @click="perform('RESTART')">重新获取</el-button>
         <el-button v-if="current.taskState === 'RECEIVED' && current.consumptionState === 'FAILED' && canOperate" link type="primary" :loading="busy" @click="perform('CONTINUE')">继续处理</el-button>
       </template>
       <span v-else class="drawing-empty">{{ loading ? '读取中…' : '—' }}</span>
       <el-button v-if="error" link type="warning" @click="refresh">读取失败，重试</el-button>
     </div>
-    <p v-if="!inline && current?.taskState === 'WAIT_REVIEW'" class="drawing-hint">明细有差异，请点击“去修正”。修正结果接收后自动继续处理。</p>
+    <p v-if="!inline && state?.notice && state.operationTaskId && state.operationTaskId !== current?.localTaskId" class="drawing-hint">{{ state.notice }}</p>
+    <p v-if="!inline && current?.taskState === 'WAIT_REVIEW'" class="drawing-hint">
+      <template v-if="canRestart">本次取图与上次确认的来源未能核实为同一份，请核对差异。技术已重传图纸时，点“重新获取”。</template>
+      <template v-else>明细有差异，请点击“去修正”。修正结果接收后自动继续处理。</template>
+    </p>
     <p v-if="current?.taskState === 'WAIT_REVIEW' && !editUrl" class="drawing-hint">编辑地址未返回，请联系管理员。</p>
-    <p v-if="!inline && current?.taskState === 'FAILED' && !(hideMissingHint && drawingNotFound(current))"
+    <section v-if="invalidHierarchy && !inline" role="alert" class="drawing-hierarchy">
+      <strong>电子图库层级有错误，请联系技术重新上传</strong>
+      <p v-if="issueRows.length">原 PDF 明细中，第 {{ issueRows[0].rowNumber }} 行（序号 {{ issueRows[0].sequence }}），图号 {{ issueRows[0].drawingNo }} 在 U9 为制造件，但未列下级。</p>
+      <p v-else>{{ current.errorMessage }}</p>
+      <el-button v-if="issueRows.length > 1" link type="primary" @click="issuesVisible = true">查看全部 {{ issueRows.length }} 个问题行</el-button>
+    </section>
+    <el-dialog v-if="invalidHierarchy" v-model="issuesVisible" title="电子图库层级有错误，请联系技术重新上传"
+      width="min(580px, 94vw)" append-to-body destroy-on-close>
+      <section class="drawing-hierarchy">
+        <p v-if="!issueRows.length">{{ current.errorMessage }}</p>
+        <template v-else>
+          <p>原 PDF 明细中，以下图号在 U9 为制造件，但未列下级。整份明细未参与本次核算。</p>
+          <el-table :data="issueRows" row-key="rowNumber" max-height="380" border size="small">
+            <el-table-column prop="rowNumber" label="原明细行" width="90" />
+            <el-table-column prop="sequence" label="序号" width="84" />
+            <el-table-column prop="drawingNo" label="图号" min-width="170" />
+          </el-table>
+          <p>技术重新上传后，请由报价员点击“重新获取”。</p>
+        </template>
+      </section>
+    </el-dialog>
+    <p v-if="!inline && !invalidHierarchy && current?.taskState === 'FAILED' && !(hideMissingHint && drawingNotFound(current))"
       class="drawing-hint">{{ dataIssue?.noticeTitle || current.errorMessage }}</p>
+    <p v-if="!inline && state?.notice && state.operationTaskId && state.operationTaskId !== current?.localTaskId" class="drawing-hint">{{ state.notice }}</p>
     <p v-if="!inline && current?.taskState === 'RECEIVED'" class="drawing-hint">BOM准备：{{ preparationLabel }}</p>
     <p v-if="receiptError" class="drawing-hint">{{ receiptError }} <el-button link type="primary" @click="refreshReceipt">重试读取</el-button></p>
     <details v-if="current?.taskState === 'RECEIVED' && current?.consumptionState === 'FAILED'" class="drawing-previous">
@@ -24,22 +52,19 @@
       <p>{{ current.errorMessage || '上次处理未完成，可从已有结果继续检查。' }}</p>
     </details>
 
-    <el-dialog v-model="detailVisible" title="电子图库原始明细" width="min(1200px, 96vw)" top="5vh" append-to-body destroy-on-close>
+    <el-dialog v-model="detailVisible" title="电子图库明细" width="min(1200px, 96vw)" top="5vh" append-to-body destroy-on-close>
       <div v-loading="detailLoading" class="drawing-detail-content">
         <el-alert v-if="detailError" :title="detailError" type="error" :closable="false" />
         <template v-if="detail">
-          <el-alert title="这里保留图库返回的原始内容。财务在报价系统中修正的料号、用量及拆分材料，请在产品明细的“查看图库 BOM 修正”中查看。" type="info" :closable="false" />
+          <el-alert title="财务修正的料号、用量及拆分材料，可在产品明细的“查看图库 BOM 修正”中查看。" type="info" :closable="false" />
           <el-alert v-if="detail.adoption === 'NO_DETAILS'" title="电子图库接口未返回本产品明细数据" type="warning" :closable="false" />
           <p v-else class="detail-adoption">{{ adoptionLabel }}</p>
           <p v-if="detail.summary.confirmedAt" class="drawing-empty">确认时间（北京时间）{{ drawingDateTime(detail.summary.confirmedAt) }}</p>
           <section v-if="selectedGroup" class="drawing-group">
             <h4>图号 {{ selectedDrawingNo }}</h4>
             <p v-if="detail.productGroupKey && detail.productGroupKey !== selectedDrawingNo" class="drawing-empty">本次明细按请求图号与图纸来源关联展示，图库原始内容完整保留。</p>
-            <el-table v-if="detail.adoption !== 'NO_DETAILS'" :data="selectedGroup.params?.items || []" border size="small">
-              <el-table-column v-for="[field, label] in drawingColumns" :key="field" :label="label" :min-width="field === 'note' ? 140 : 95">
-                <template #default="{ row }">{{ drawingText(row[field]) }}</template>
-              </el-table-column>
-            </el-table>
+            <DrawingDetailRows v-if="detail.adoption !== 'NO_DETAILS'" :key="detail.resultId"
+              :rows="selectedGroup.params?.items || []" allow-original />
           </section>
           <el-alert v-else-if="additionalGroups.length" title="图库已返回明细，但无法唯一关联本产品图号，请核对下方图纸来源与原始分组。" type="warning" :closable="false" />
           <el-empty v-else-if="detail.adoption !== 'NO_DETAILS'" description="当前产品尚无可采用的图纸明细" :image-size="60" />
@@ -84,16 +109,18 @@
 
 <script setup>
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
-import { ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { useUserStore } from '../../store/modules/user'
 import { fetchDrawingVerificationWorkspace, fetchDrawingVerificationResult, operateDrawingVerification } from '../../api/quoteRequests'
 import { useDrawingVerification } from '../../composables/useDrawingVerification'
 import { useDrawingReceipt } from '../../composables/useDrawingReceipt'
-import { currentDrawingPublished, drawingDataIssue } from '../../utils/drawingPreparation'
-import { drawingColumns, drawingNotFound, drawingTaskLabel, drawingEditUrl, drawingResultLabel, drawingText, safeDrawingUrl, drawingDateTime, drawingDetailGroups } from '../../utils/drawingVerification'
+import { currentDrawingPublished, drawingDataIssue, drawingMaterialsConfirmed } from '../../utils/drawingPreparation'
+import { canRestartDrawing, drawingNotFound, drawingTaskLabel, drawingEditUrl, drawingResultLabel, drawingText, safeDrawingUrl, drawingDateTime, drawingDetailGroups } from '../../utils/drawingVerification'
+import DrawingDetailRows from './DrawingDetailRows.vue'
 
 const props = defineProps({
   oaNo: String, itemId: [Number, String], accountingMonth: String, costVersionId: [Number, String],
+  resolutionState: Object, revision: Number,
   readonly: Boolean, inline: Boolean, hideMissingHint: Boolean,
 })
 const emit = defineEmits(['changed', 'state-change', 'loading-change'])
@@ -104,6 +131,9 @@ const { state, detail, loading, busy, detailLoading, error, detailError, refresh
 })
 const detailVisible = ref(false)
 const current = computed(() => state.value?.current)
+const issuesVisible = ref(false)
+const invalidHierarchy = computed(() => current.value?.errorCode === 'DRAWING_HIERARCHY_INVALID')
+const issueRows = computed(() => state.value?.hierarchyIssues || [])
 const { receipt, loading: receiptLoading, error: receiptError, refresh: refreshReceipt } = useDrawingReceipt(
   scope, state, fetchDrawingVerificationResult,
   computed(() => !props.inline || current.value?.consumptionState === 'FAILED'),
@@ -124,13 +154,16 @@ const preparationLabel = computed(() => {
   if (dataIssue.value?.code === 'DRAWING_HIERARCHY_DUPLICATE') return '层级序号待核对'
   if (dataIssue.value) return '待技术核对图纸明细'
   if (current.value?.consumptionState === 'PENDING') return '正在准备'
-  if (state.value?.workflowStage === 'MAPPING_PENDING') return '待确认物料料号'
+  if (state.value?.workflowStage === 'MAPPING_PENDING') {
+    return drawingMaterialsConfirmed(state.value, props.resolutionState) ? '物料料号已匹配' : '待确认物料料号'
+  }
   if (current.value?.consumptionState === 'COMPLETE') {
     if (state.value?.workflowStage === 'E_DRAWING_COMPOSED') return '图库 BOM 已组好'
   }
   return current.value?.consumptionState === 'FAILED' ? '上次处理未完成，请从已有结果继续检查' : '待完善资料'
 })
 const canOperate = computed(() => !props.readonly && user.permissions.some(p => ['*:*:*', 'ingest:quote:cost-run:execute'].includes(p)))
+const canRestart = computed(() => canOperate.value && canRestartDrawing(current.value, state.value))
 const editUrl = computed(() => drawingEditUrl(current.value))
 const adoptionLabel = computed(() => ({ MANUAL_CONFIRMED: '图库人工确认后的接收明细', DIRECT_ACCEPTED: '零差异接收的图库明细', WAIT_REVIEW: '待图库人工确认' })[detail.value?.adoption])
 const plmFields = ['drawingNo', 'plmVersion', 'departmentName', 'createTime', 'fileUrl', 'expireTime']
@@ -142,15 +175,21 @@ const additionalGroups = computed(() => groups.value.additional)
 const plmLabel = field => ({ drawingNo: '图号', createTime: '创建时间（北京时间）', fileUrl: '原图', plmVersion: 'PLM 版本', departmentName: '部门', expireTime: '到期时间（北京时间）' })[field] || field
 async function perform(action) {
   const next = await operate(action, current.value?.drawingNo)
-  if (next) emit('changed')
-}
-async function restart() {
-  try { await ElMessageBox.confirm('将创建新的取图任务，现有结果继续保留为历史。确认重新获取？', '重新获取图库', { type: 'warning', confirmButtonText: '确定', cancelButtonText: '取消' }) }
-  catch { return }
-  await perform('RESTART')
+  if (!next) {
+    if (error.value) ElMessage.error(error.value)
+    return
+  }
+  if (next.notice) ElMessage.info(next.notice)
+  else if (next.current?.errorMessage && !invalidHierarchy.value) ElMessage.warning(next.current.errorMessage)
+  else if (action === 'RESTART' && next.current?.taskState === 'RECEIVED') ElMessage.success('已重新获取电子图库')
+  emit('changed')
 }
 function showResult(resultId) { detailVisible.value = true; openResult(resultId) }
 watch(() => props.costVersionId, refresh)
+// 核算组好计价树后不再读取逐行匹配，重新核对上次待选料号的草稿状态。
+watch(() => props.revision, () => {
+  if (state.value?.workflowStage === 'MAPPING_PENDING') refresh()
+})
 watch(displayedState, value => { if (value) emit('state-change', value) })
 watch(loading, value => emit('loading-change', value), { immediate: true })
 function returnToPage() { if (document.visibilityState === 'visible') refresh() }
@@ -165,6 +204,8 @@ onBeforeUnmount(() => { window.removeEventListener('focus', returnToPage); docum
 .drawing-panel--inline { padding: 0; border: 0; margin: 0; }
 .drawing-panel--inline .drawing-toolbar { margin: 0; gap: 6px 10px; }
 .drawing-hint { margin: 4px 0 0; font-size: 13px; color: #a66c19; }
+.drawing-hierarchy { margin-top: 6px; color: #b42318; line-height: 1.6; font-size: 13px; overflow-wrap: anywhere; white-space: normal; }
+.drawing-hierarchy p { margin: 6px 0; color: #475467; }
 .drawing-previous { margin-top: 6px; color: #667085; font-size: 12px; }
 .drawing-previous summary { cursor: pointer; }
 .drawing-previous p { margin: 6px 0; overflow-wrap: anywhere; }

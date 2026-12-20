@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import * as Vue from 'vue'
 import { parse, compileScript } from '@vue/compiler-sfc'
 import { createInquiryList } from '../src/pages/householdInquiryList.js'
+import * as inquiryMaterial from '../src/utils/inquiryMaterial.js'
 import * as inquiryUtils from '../src/pages/householdInquiryUtils.js'
 import { businessPricingMonth } from '../src/pages/materialPricePriorityUtils.js'
 
@@ -16,7 +17,7 @@ function component(file, bindings) {
     .replace(/import\s*\{([^}]+)\}\s*from ['"]vue['"]/g, (_, names) => `const {${names.replace(/\bas\b/g, ':')}} = Vue`)
     .replace(/^import[\s\S]*?from ['"][^'"]+['"];?\r?\n/gm, '')
     .replace('export default', 'return')
-  const values = { Vue, ...inquiryUtils, businessPricingMonth, ...bindings }
+  const values = { Vue, ...inquiryUtils, ...inquiryMaterial, businessPricingMonth, ...bindings }
   const result = new Function(...Object.keys(values), script)(...Object.values(values))
   result.render = () => null
   return result

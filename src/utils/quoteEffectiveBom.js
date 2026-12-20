@@ -67,7 +67,8 @@ export function normalizeQuoteEffectiveBom(value) {
         : {},
     },
     blockIssues: Array.isArray(source.blockIssues) ? source.blockIssues : [],
-    warnings: Array.isArray(source.warnings) ? source.warnings : [],
+    warnings: [...new Set([...(Array.isArray(source.warnings) ? source.warnings : []),
+      ...(Array.isArray(source.netWeightNotes) ? source.netWeightNotes : [])])],
   }
 }
 

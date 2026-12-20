@@ -150,6 +150,8 @@ export function writeWorkbook(XLSX, book) {
     updateXml(`/xl/worksheets/sheet${sheetNumber}.xml`, xml =>
       xml.replace(/<c r="([A-Z]+\d+)"( s="\d+")? t="str"><v>([^<]*)<\/v><\/c>/g, (cell, address, style, label) => {
         if (!marked.has(address)) return cell
+        if (book.redRequiredLabels)
+          return `<c r="${address}"${style || ''} t="inlineStr"><is><r><rPr><color rgb="FFCC0000"/><b/></rPr><t>* ${label}</t></r></is></c>`
         return `<c r="${address}"${style || ''} t="inlineStr"><is><r><rPr><color rgb="FFCC0000"/></rPr><t>*</t></r><r><t xml:space="preserve"> ${label}</t></r></is></c>`
       }))
   }

@@ -9,15 +9,32 @@ const script = compileScript(descriptor, { id: 'price-form-test' }).content.repl
 const renderer = Vue.createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode: () => null, nextSibling: () => null })
 const rows = ['A', 'B'].map(itemKey => ({ itemKey, materialNo: '', specification: `规格${itemKey}`, name: '包装', status: 'MISSING' }))
 const workspace = () => ({ editable: true, expectedVersion: 2, owners: [], requirements: { items: rows, fingerprint: 'v2' }, issues: [] })
-async function mount(overrides = {}) {
+async function mount(overrides = {}, priceInspection) {
   const deps = { ...Vue, ...rules, useRoute: () => ({ query: {} }), useRouter: () => ({ push() {} }),
     ElMessage: { warning() {}, success() {} }, showErrorOnce() {},
     fetchTechnicalDataPrice: async () => workspace(), fetchTechnicalDataPriceReferences: async () => [],
     recheckTechnicalDataPrice: async () => workspace(), saveTechnicalDataPrice: async () => workspace(), ...overrides }
   const component = new Function(...Object.keys(deps), script)(...Object.values(deps)); component.render = () => null
-  const app = renderer.createApp(component, { productId: 46, editable: true }); const state = app.mount({}).$.setupState
+  const app = renderer.createApp(component, { productId: 46, editable: true, priceInspection }); const state = app.mount({}).$.setupState
   await Promise.resolve(); await Vue.nextTick(); return { app, state }
 }
+test('退回包装在价格页只显示本次固定单价，切换时不带入另一行的旧价', async () => {
+  const data = workspace()
+  data.requirements.items = rows.map(r => ({ ...r, status: 'REVISION' }))
+  data.content = { items: rows.map((row, i) => ({ ...row, entryMode: 'FIXED', unitPrice: ['2.9212', '1.2974'][i] })) }
+  const demands = [
+    { input: { purpose: 'SOLDER' }, entryKey: 'A', uploadedUnitPrice: 999 },
+    { input: { purpose: 'PACKAGE' }, entryKey: 'A', revisedUnitPrice: 2.9212, unitPrice: 1.2974 },
+    { input: { purpose: 'PACKAGE' }, entryKey: 'B', revisedUnitPrice: 1.2974, unitPrice: 2.9212 },
+  ]
+  const { app, state } = await mount({ fetchTechnicalDataPrice: async () => data }, { demands })
+  try {
+    assert.doesNotMatch(descriptor.template.content, /已采用月价|packageTrials/)
+    assert.equal(state.draft.unitPrice, '2.9212')
+    state.select(data.requirements.items[1])
+    assert.equal(state.draft.unitPrice, '1.2974')
+  } finally { app.unmount() }
+})
 test('原价格检查刷新保留当前规格选择、未保存金额及各填写方式缓冲', async () => {
   const { app, state } = await mount()
   try {

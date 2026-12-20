@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { computed, reactive } from 'vue'
-import { quoteItemWorkflow, withQuoteItemWorkflow } from '../src/utils/quoteItemWorkflow.js'
+import { quoteItemWorkflow, withQuoteItemWorkflow, quoteItemCostStatus } from '../src/utils/quoteItemWorkflow.js'
 import { workflowStatusTagType } from '../src/utils/workflowStatus.js'
 
 const item = {
@@ -230,4 +230,15 @@ test('已选 OEM 的压缩机只呈现整机取价，历史图库不遮挡当前
   assert.equal(state.bomStatusLabel, '整机取价')
   assert.equal(state.currentStatus, 'MISSING_PRICE')
   assert.equal(state.message, '缺整机价')
+})
+
+test('错误 PDF 待技术重传，整单的当前状态和 BOM 状态都要说明层级问题', () => {
+  const reason = '电子图库层级有错误，请联系技术重新上传。第 2 行（序号 2），图号 Q-2'
+  const rejected = drawing({ taskState: 'FAILED', consumptionState: 'NOT_READY',
+    errorCode: 'DRAWING_HIERARCHY_INVALID', errorMessage: reason })
+  const workflow = quoteItemWorkflow(item, rejected)
+  assert.equal(workflow.message, reason)
+  assert.equal(workflow.bomStatusLabel, '图库层级错误')
+  assert.equal(quoteItemCostStatus({ ...item, workflow }, null).label, '待重传图库')
+  assert.notEqual(workflow.nextAction, 'START_COSTING')
 })

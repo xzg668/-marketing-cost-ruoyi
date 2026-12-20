@@ -51,7 +51,13 @@
       <template #default="{ row }">{{ row.input.model || '—' }}<small v-if="row.input.specification">{{ row.input.specification }}</small></template>
     </el-table-column>
     <el-table-column label="材料 / 单重" min-width="135">
-      <template #default="{ row }">{{ row.input.material || '—' }}<small v-if="row.input.netWeight != null">{{ row.input.netWeight }} {{ row.input.netWeightUnit }}</small></template>
+      <template #default="{ row }">
+        {{ row.input.material || '—' }}
+        <small v-if="row.input.netWeight != null">{{ row.input.netWeight }} {{ row.input.netWeightUnit }}</small>
+        <small v-if="row.rawMaterial?.evidence?.netWeightChange">
+          技术改为 {{ row.rawMaterial.evidence.netWeightChange.afterG }} g
+        </small>
+      </template>
     </el-table-column>
     <el-table-column v-if="canFill || pending.length" label="处理" fixed="right" min-width="185">
       <template #default="{ row }">

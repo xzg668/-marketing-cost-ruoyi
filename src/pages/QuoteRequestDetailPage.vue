@@ -189,7 +189,7 @@
               </el-tag>
               <DrawingVerificationPanel v-if="!row.oemCompressor && row.electronicDrawingAccountingMonth" inline class="product-drawing"
                 :oa-no="oaNo" :item-id="row.id" :accounting-month="row.electronicDrawingAccountingMonth"
-                :readonly="detail.oaWorkflow?.canCost === false" @state-change="onDrawingState" />
+                :readonly="detail.oaWorkflow?.canCost === false || !!closedVersion(row) || batchRun?.active || batchSubmitting || actionLoadingId === rowActionKey(row)" @state-change="onDrawingState" />
             </template>
           </el-table-column>
           <el-table-column label="价格状态" min-width="82">
@@ -457,6 +457,7 @@
 <script setup>
 import { fetchQuoteCostingWorkbench, fetchQuoteCostingPreparation, prepareQuoteCosting, fetchDrawingVerificationWorkspace } from '../api/quoteRequests'
 import { useDrawingCostingContinuation } from '../composables/useDrawingCostingContinuation'
+import { drawingInputChanged } from '../utils/drawingVerification'
 import { useUserStore } from '../store/modules/user'
 import { fetchAuxiliaryClassifications } from '../api/auxiliaryClassification'
 import { computed, nextTick, onMounted, onScopeDispose, reactive, ref, watch } from 'vue'
@@ -587,13 +588,10 @@ const drawingContinuation = useDrawingCostingContinuation(oaNo, {
   onError: error => ElMessage.warning(error?.message || '图纸已确认，请按当前状态继续核算'),
 })
 async function onDrawingState(workspace) {
-  const previous = drawingStates[workspace.itemId]?.current
+  const previous = drawingStates[workspace.itemId]
   drawingStates[workspace.itemId] = workspace
   await drawingContinuation.accept(workspace)
-  if (previous && workspace.current?.taskState === 'RECEIVED'
-      && (previous.taskState !== 'RECEIVED' || previous.consumptionState !== workspace.current.consumptionState)) {
-    await refreshQuoteState(false)
-  }
+  if (drawingInputChanged(previous, workspace)) await refreshQuoteState(false)
 }
 const itemsTableRef = ref()
 const showProductFields = ref(false)

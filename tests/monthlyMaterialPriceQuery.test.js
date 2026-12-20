@@ -51,3 +51,11 @@ test('订单阶梯来源和独立成品年用量范围可读，旧月价默认�
   assert.equal(monthlyAnnualUsage({ quantities: null, includesUnknown: true }), '未提供年用量')
   assert.equal(monthlyAnnualUsage({ quantities: { lower: '240000', lowerInclusive: true, upper: null, upperInclusive: false }, includesUnknown: false }), '[240000, 不限)')
 })
+
+test('家用重传锁价展示原表型号，其他月价保留真实料号或空值', async () => {
+  const { monthlyMaterialLabel } = await import('../src/pages/monthlyMaterialPriceQuery.js')
+  const source = { pricingType: 'HOUSEHOLD_INQUIRY', materialCode: '', specification: 'MQ-NEW-001' }
+  assert.equal(monthlyMaterialLabel(source), 'MQ-NEW-001')
+  assert.equal(monthlyMaterialLabel({ ...source, materialCode: '00041' }), '00041')
+  assert.equal(monthlyMaterialLabel({ ...source, pricingType: 'NORMAL' }), '')
+})

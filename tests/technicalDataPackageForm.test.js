@@ -32,9 +32,11 @@ async function mount(components, options = {}) {
   const sent = [], messages = [], priceCalls = []
   const workspace = { editable: true, expectedVersion: 1, packaging: null, items: [], issues: [] }
   const dependencies = {
-    ...Vue, ...packaging, ...workbook, packageCostSummary, TechnicalMaterialUpload: {},
+    computed: Vue.computed, reactive: Vue.reactive, ref: Vue.ref, watch: Vue.watch,
+    ...packaging, ...workbook, packageCostSummary, TechnicalMaterialUpload: {},
     ElMessage: { warning: text => messages.push(text), success: text => messages.push(text) },
     showErrorOnce: error => messages.push(error.message),
+    previewTechnicalData: options.preview,
     fetchTechnicalDataPackage: async () => workspace,
     fetchTechnicalDataPackageReferences: async () => {
       if (options.failedSearch) throw new Error('包装来源读取失败')
@@ -55,7 +57,7 @@ async function mount(components, options = {}) {
   }
   const form = new Function(...Object.keys(dependencies), script)(...Object.values(dependencies))
   form.render = () => null
-  const app = renderer.createApp(form, { productId: 6, editable: true, priceInspection: options.priceInspection })
+  const app = renderer.createApp(form, { productId: 6, quoteItemId: 22, month: '2026-12', editable: true, priceInspection: options.priceInspection })
   const instance = app.mount({}).$
   await Promise.resolve(); await Vue.nextTick()
   instance.setupState.mode = 'REFERENCE'
@@ -272,4 +274,119 @@ test('补小数单价时可以停在 0 继续输入，试算忽略未填完的�
     assert.equal(state.payload.items[0].confirmedUnitPrice, '0.0446')
     assert.equal(state.costs.total, 0.00446)
   } finally { screen.app.unmount() }
+})
+
+test('下载的包装费用明细回传先按当前用量查价，当前系统价、未改的价格草稿不写成包装补价', async () => {
+  const demands = ['BOX', 'PAD', 'PAPER'].map((materialCode, i) => ({
+    input: { purpose: 'PACKAGE', materialCode, unit: '只' },
+    status: ['AVAILABLE','INPUT_COMPLETE','MISSING'][i], unitPrice: [0,3,null][i],
+  }))
+  const preview = []
+  const screen = await mount([], { priceInspection: { demands }, preview: async (id, request) => {
+    preview.push({ id, request });return { priceDemands: demands }
+  } })
+  try {
+    const state = screen.state
+    state.mode = 'UPLOAD'
+    const form = { parentBaseQuantity: '25', items: demands.map(({input}) => packaging.packageRow({
+      componentModel: input.materialCode, componentName: '包装', quantity: '2', unit: '只',
+    })) }
+    const summary = packageCostSummary(form, row => ({ canEnter: true, draftPrice: { BOX: 19, PAD: 3, PAPER: 5 }[row.componentModel] }))
+    const { packageCostWorkbookBytes } = await import('../src/utils/technicalPackageCostWorkbook.js')
+    const bytes = await packageCostWorkbookBytes({base: '25', summary, month: '2026-12'})
+    const file = new File([bytes], '包装费用明细.xlsx')
+    await state.importFile(file)
+    assert.equal(preview.length, 1)
+    assert.equal(preview[0].id, 22)
+    const query = preview[0].request
+    assert.equal(query.expectedProductVersion,1)
+    assert.equal(query.inputs.packaging.parentBaseQuantity, '25')
+    assert.deepEqual(query.inputs.packaging.items.map(item=>item.confirmedUnitPrice), [undefined,undefined,undefined])
+    assert.equal(screen.sent.length,0)
+    // 文件中的 19 只参与本次试算。实际查出的零价仍只读且没有转换成包装补价。
+    assert.equal(state.costs.total,2.16)
+    assert.equal(state.costs.rows[0].automatic.unitPrice,0)
+    assert.equal(state.costs.rows[0].canEnter,false)
+    assert.equal(state.payload.items[0].uploadedUnitPrice,'19')
+    assert.deepEqual(state.form.items.map(row => row.confirmedUnitPrice), ['', '', '5'])
+    demands[2].status = 'WAIT_FINANCE_RATIO'
+    const before = JSON.stringify(state.form)
+    await assert.rejects(state.importFile(file), /第 7 行.*本月单价/)
+    assert.equal(JSON.stringify(state.form), before)
+    demands[2].status = 'MISSING'
+    await state.save(false)
+    assert.deepEqual(screen.sent[0].payload.items.map(row=>row.confirmedUnitPrice),[undefined,undefined,'5'])
+  } finally { screen.app.unmount() }
+})
+
+test('重传费用明细按子件显示最新 H 列，原系统价只读，金额、合计、下载和保存一致', async () => {
+  const cells = [
+    ['BZ-S6B-02-003', '瓦楞纸箱', 1, 1.2974, 2.9212],
+    ['BZ-S6B-03-101', '垫板', 2, 0.0446, 0.0446],
+    ['BZ-S6B-03-102', '垫板', 1, 0.2734, 0.2734],
+    ['BZ-S6B-03-003', '蜂窝板', 2, 2.9212, 1.2974],
+    ['332040079', '白色打包带', 0.001626, 102.5575, 102.5575],
+    ['251004671', '亚银纸', 0.005, 145.133, 145.133],
+    ['251010180', '标签', 0.0008, 61.0531, 61.0531],
+  ]
+  const form = { parentBaseQuantity: '10', items: cells.map(([componentMaterialNo, componentName, quantity], i) =>
+    packaging.packageRow({ componentMaterialNo, componentName, quantity, unit: i < 4 ? '只' : '卷', evidence: { kind: 'UPLOAD_CODE' } })) }
+  const demands = form.items.map(({componentMaterialNo, unit}, i) => ({
+    input: {purpose: 'PACKAGE', materialCode: componentMaterialNo, unit}, status: 'AVAILABLE', unitPrice: cells[i][3], monthlyPriceId: i + 1,
+  })).reverse()
+  const screen = await mount([], { priceInspection: { demands }, preview: async (id, request) => {
+    assert.ok(request.inputs.packaging.items.every(row => !row.confirmedUnitPrice && !row.uploadedUnitPrice))
+    return { priceDemands: demands }
+  } })
+  const { state } = screen
+  try {
+    state.mode = 'UPLOAD'
+    Object.assign(state.form, form)
+    assert.equal(state.costs.total, 0.844367)
+    const { packageCostWorkbookBytes } = await import('../src/utils/technicalPackageCostWorkbook.js')
+    const XLSX = await import('xlsx')
+    const download = async () => XLSX.read(await packageCostWorkbookBytes({base: '10', summary: state.costs, month: '2026-12'}), { type: 'array' })
+    const upload = book => state.importFile(new File([XLSX.write(book, {type:'buffer',bookType:'xlsx'})], '包装费用明细.xlsx'))
+    const book = await download(), sheet = book.Sheets['包装费用明细']
+    assert.equal(sheet.J5.v, '系统价')
+    sheet.H5.v = 2.9212
+    sheet.H8.v = 1.2974
+    sheet.I12.v = 999
+    await upload(book)
+    assert.deepEqual(state.costs.rows.map(r => Number(r.price)), cells.map(c => c[4]))
+    assert.ok(state.costs.rows.every(r => r.systemPrice && !r.canEnter && !r.edited))
+    assert.deepEqual(state.costs.rows.map(r => r.amount), [0.29212, 0.00892, 0.02734, 0.25948, 0.016676, 0.072567, 0.004884])
+    assert.equal(state.costs.total, 0.681987)
+    assert.equal(screen.sent.length, 0)
+    const latest = await download(), sheet2 = latest.Sheets['包装费用明细']
+    assert.deepEqual([sheet2.H5.v, sheet2.H8.v, sheet2.I12.v], [2.9212, 1.2974, 0.681987])
+    assert.equal(sheet2.J5.v, '上传价')
+    await upload(latest)
+    assert.equal(state.costs.total, 0.681987)
+    sheet2.H5.v = 3.25
+    delete sheet2.H8
+    await upload(latest)
+    assert.equal(Number(state.costs.rows[0].price), 3.25)
+    assert.equal(Number(state.costs.rows[3].price), 2.9212)
+    await state.save(false)
+    const rows = screen.sent[0].payload.items
+    assert.deepEqual(rows.map(r => r.uploadedUnitPrice), ['3.25', ...Array(6).fill(undefined)])
+    assert.ok(rows.every(r => r.confirmedUnitPrice === undefined))
+  } finally { screen.app.unmount() }
+})
+
+test('退回后显示当前补录单价，重传按 H 列重算，每行仅显示一个单价', () => {
+  const demand = {status:'AVAILABLE', unitPrice:1.2974, monthlyPriceId:5604, revisedUnitPrice:2.9212}
+  const lookup = () => packaging.packagePriceForDemand(demand)
+  const summary = uploadedUnitPrice => packageCostSummary({parentBaseQuantity:'10',
+    items:[packaging.packageRow({quantity:1, uploadedUnitPrice, evidence:{kind:'UPLOAD_CODE'}})]}, lookup)
+  assert.doesNotMatch(descriptor.template.content, /已采用月价|包装费试算合计|价格模块|automatic\.unitPrice/)
+  assert.equal(summary().rows[0].price, 2.9212)
+  assert.equal(summary().total,0.29212)
+  assert.equal(summary('3.5000').total,0.35)
+  assert.equal(summary('3.5000').rows[0].automatic.unitPrice,1.2974)
+  const noPrice = packageCostSummary({parentBaseQuantity:'10',
+    items:[packaging.packageRow({quantity:1, uploadedUnitPrice:'3.5', evidence:{kind:'UPLOAD_CODE'}})]},
+    () => packaging.packagePriceForDemand({status:'WAIT_FINANCE_RATIO'}))
+  assert.equal(noPrice.total,null)
 })

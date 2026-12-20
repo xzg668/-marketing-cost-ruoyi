@@ -1,16 +1,16 @@
 <template>
   <div class="workbook-panel">
     <div class="workbook-actions">
-      <el-button :disabled="downloadDisabled" :loading="downloading" @click="$emit('download')">下载填写模板</el-button>
+      <el-button v-if="showDownload" :disabled="downloadDisabled" :loading="downloading" @click="$emit('download')">下载填写模板</el-button>
       <el-button v-if="showUpload" type="primary" :disabled="uploadDisabled" :loading="uploading" @click="$emit('choose')">上传数据</el-button>
       <slot />
     </div>
-    <p>填写模板后上传 Excel 文件。<slot name="instructions" /></p>
+    <p><template v-if="showDownload">填写模板后上传 Excel 文件。</template><slot name="instructions" /></p>
   </div>
 </template>
 
 <script setup>
-defineProps({ showUpload: { type: Boolean, default: true }, downloadDisabled: Boolean, uploadDisabled: Boolean,
+defineProps({ showDownload: { type: Boolean, default: true }, showUpload: { type: Boolean, default: true }, downloadDisabled: Boolean, uploadDisabled: Boolean,
   downloading: Boolean, uploading: Boolean })
 defineEmits(['download', 'choose'])
 </script>

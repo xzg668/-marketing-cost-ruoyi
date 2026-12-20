@@ -1,3 +1,4 @@
+import { inquiryMaterialNote, markInquiryMaterial } from './inquiryMaterial.js'
 import { createWorkbook } from './workbookTransfer.js'
 import { workbookDefinitions } from './workbookCatalog.js'
 
@@ -7,7 +8,7 @@ export function buildQuoteGapWorkbook(XLSX, gaps, inquiryUrl) {
   for (const gap of gaps) {
     const info = gap.financeMaterial
     if (info?.category !== '缺价格') continue
-    const code = gap.gapMaterialCode || gap.materialCode
+    const code = gap.gapMaterialCode || gap.materialCode || info.model
     if (code) prices.set(JSON.stringify([info.organization, code]), { code, info, name: gap.materialName || '' })
   }
   if (!prices.size) throw new Error('当前没有缺价格的物料')
@@ -28,6 +29,7 @@ export function buildQuoteGapWorkbook(XLSX, gaps, inquiryUrl) {
     return row
   })
   append(template.sheet, [headers, ...rows], headers.map(() => 23))
+  markInquiryMaterial(book, template.sheet, 1)
   append('影响因素', [['行情因素', '原稿参考价']], [32, 22])
   append('填写说明', [
     ['固定价', '在询价表 F 列填“固定价”，G 列填实际报价。'],
@@ -43,6 +45,7 @@ export function buildQuoteGapWorkbook(XLSX, gaps, inquiryUrl) {
     XLSX.utils.sheet_add_aoa(sheet, [['去询价导入']], { origin: 'S1' })
     sheet.S1.l = { Target: inquiryUrl }
   }
+  XLSX.utils.sheet_add_aoa(book.Sheets['填写说明'], [['红色 * 料号', inquiryMaterialNote]], { origin: -1 })
   return book
 }
 

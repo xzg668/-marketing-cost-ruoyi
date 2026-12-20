@@ -1,7 +1,7 @@
 <template>
   <div class="household-inquiry-page price-source-page">
     <el-card>
-      <template #header><div class="page-heading"><div><h2>家用部件询价</h2><p>按月份查询适用的部件询价。当月导入优先，未重新导入的询价沿用最近以前月份；已保存的核算结果保留。</p></div><WorkbookActions kind="household" :fetch-page="canList ? fetchHouseholdExportPage : undefined" :build-export="buildHouseholdExport" :query="{ materialCode, model, sourceMonth: sourceMonth || undefined }" size-key="size" :export-page-size="100" import-permission="price:household-inquiry:import" /><el-button v-if="canImport" @click="historyOpen = true">导入记录</el-button><el-button v-if="canImport" type="primary" @click="importOpen = true">导入询价原件</el-button></div></template>
+      <template #header><div class="page-heading"><div><h2>家用部件询价</h2><p>同月、同一部件以最后一次成功发布为准。当月未更新的部件沿用此前最近的询价。已保存的成本保留。</p></div><WorkbookActions kind="household" :fetch-page="canList ? fetchHouseholdExportPage : undefined" :build-export="buildHouseholdExport" :query="{ materialCode, model, sourceMonth: sourceMonth || undefined }" size-key="size" :export-page-size="100" import-permission="price:household-inquiry:import" /><el-button v-if="canImport" @click="historyOpen = true">导入记录</el-button><el-button v-if="canImport" type="primary" @click="importOpen = true">导入询价原件</el-button></div></template>
       <el-form inline @submit.prevent="search">
         <el-form-item label="适用月份"><el-date-picker v-model="sourceMonth" type="month" value-format="YYYY-MM" placeholder="全部当前来源" clearable @change="search" /></el-form-item>
         <el-form-item label="料号"><el-input v-model="materialCode" placeholder="填写完整料号" clearable style="width:290px" @keyup.enter="search" /></el-form-item>
@@ -12,7 +12,7 @@
       <el-alert v-if="error" :title="error" type="error" :closable="false" />
       <p class="count">共 {{ total }} 个{{ sourceMonth ? sourceMonth + ' 适用来源' : '当前来源' }}。选择月份后显示该月适用的询价；来源年月标明实际导入月份。清空月份查看当前来源。</p>
       <el-table v-loading="loading" :data="rows" border row-key="id" max-height="650" empty-text="所选月份及条件下没有家用询价来源" aria-label="家用询价来源">
-        <el-table-column label="料号" min-width="170"><template #default="{ row }">{{ row.materialCode || '未提供（按型号/规格）' }}</template></el-table-column>
+        <el-table-column label="料号" min-width="170" show-overflow-tooltip><template #default="{ row }">{{ inquiryMaterialLabel(row) }}</template></el-table-column>
         <el-table-column prop="materialName" label="名称" min-width="110" />
         <el-table-column prop="specification" label="型号 / 规格" min-width="175" show-overflow-tooltip />
         <el-table-column label="原报价成本P" min-width="160"><template #default="{ row }"><strong>{{ inquiryDecimal(row.unitPrice) }}</strong></template></el-table-column>
@@ -45,7 +45,7 @@
         <p>原件：{{ batch.preview.content.workbook.fileName }}；来源年月：{{ batch.preview.content.sourceMonth }}；发布人：{{ batch.createdBy }}；状态：{{ batch.preview.status === 'PUBLISHED' ? '已发布' : '未发布' }}</p>
         <el-alert title="这里保存当时的发布回执，不将回执版本标记为当前来源。当前来源请重新查询列表。" type="info" :closable="false" />
         <el-table v-if="batch.publication" :data="batch.publication.rows" border max-height="350">
-          <el-table-column label="料号" min-width="170"><template #default="{ row }">{{ row.materialCode || '未提供（按型号/规格）' }}</template></el-table-column><el-table-column label="保存版本" width="120"><template #default="{ row }">V{{ row.revisionNo }}</template></el-table-column><el-table-column label="发布动作"><template #default="{ row }">{{ inquiryActionLabel(row.action) }}</template></el-table-column>
+          <el-table-column label="料号" min-width="170" show-overflow-tooltip><template #default="{ row }">{{ inquiryMaterialLabel(row) }}</template></el-table-column><el-table-column label="保存版本" width="120"><template #default="{ row }">V{{ row.revisionNo }}</template></el-table-column><el-table-column label="发布动作"><template #default="{ row }">{{ inquiryActionLabel(row.action) }}</template></el-table-column>
         </el-table>
         <el-button class="batch-original" @click="downloadBatch">下载本次原件</el-button>
       </section>
@@ -53,6 +53,7 @@
   </div>
 </template>
 <script setup>
+import { inquiryMaterialLabel } from '../utils/inquiryMaterial.js'
 import { createHouseholdExport } from '../utils/householdInquiryWorkbook'
 import PriceRowVoidButton from '../components/PriceRowVoidButton.vue'
 import '../styles/priceSources.css'

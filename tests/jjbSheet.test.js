@@ -86,6 +86,18 @@ test('blank gross provenance is displayed from saved evidence while the decimal 
 })
 
 
+test('技术更正只在采用过更正值的净重栏提示，保留原金额和结算铜重', () => {
+  const row = { kind: 'PART', code: 'PART', netWeight: '62', amount: '0.123400',
+    manufacturing: [{ originalNetWeightG: '64.000', netWeightG: '62.000' }] }
+  const cells = () => sheetRowCells(row, { code: 'ORDINARY_PARTS' }, 0)
+  assert.equal(cells()[8].value, '62\n原净重 64 g，技术改为 62 g')
+  assert.equal(cells()[6].value, '0.123400')
+  row.settlementCopperWeightG = '0.119'
+  assert.equal(cells()[8].value, '62\n原净重 64 g，技术改为 62 g\n0.119 g\n（家用结算Cu重）')
+  delete row.manufacturing[0].originalNetWeightG
+  assert.equal(cells()[8].value, '62\n0.119 g\n（家用结算Cu重）')
+})
+
 test('结算Cu重仅备注在净重栏，零值可见，原净重与金额保持', () => {
   for (const weight of ['0.119', '0']) {
     for (const net of [null, '5']) {

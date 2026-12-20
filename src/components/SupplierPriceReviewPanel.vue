@@ -73,11 +73,14 @@
           <el-table-column v-if="isPurchaseReview(review)" label="审批日期" width="122">
             <template #default="{ row }">{{ row.price.approvalDate || '—' }}</template>
           </el-table-column>
-          <el-table-column label="有效价格" :width="isPurchaseReview(review) ? 110 : 135" align="right">
+          <el-table-column label="有效价格" :width="isPurchaseReview(review) ? 110 : 190" align="right">
             <template #default="{ row }">{{ row.price.unitPrice }}</template>
           </el-table-column>
-          <el-table-column :label="quickReview ? '预计供货比率' : '供货比率'" width="135" align="right">
-            <template #default="{ row }">{{ previewRatio(row) }}</template>
+          <el-table-column :label="quickReview || highestCode(review) ? '预计供货比率' : '供货比率'" width="150" align="right">
+            <template #default="{ row }">
+              <el-tag v-if="highestCode(review) && highestCode(review) === row.price.supplierCode" size="small" type="success">主供</el-tag>
+              {{ previewRatio(row, review) }}
+            </template>
           </el-table-column>
         </el-table>
       </div>
@@ -92,6 +95,12 @@
           <el-radio :value="true">有，导入供货比率后自动取价</el-radio>
           <el-radio :value="false">无，按以上供应商的最高价取价</el-radio>
         </el-radio-group>
+        <p v-if="selected.some(highestCode)" class="supplier-review__help">
+          将本次最高价供应商设为主供，按表中预计比率写入本事业部的供货比率表。调整比率前，后续报价沿用该主供。
+        </p>
+        <p v-if="choice === false && selected.some(row => !highestCode(row))" class="supplier-review__help">
+          未显示预计比率的物料仅确认本次最高价，保留原供货关系。
+        </p>
       </template>
       <template #footer>
         <el-button :disabled="saving" @click="confirmVisible = false">取消</el-button>
@@ -123,7 +132,7 @@ const props = defineProps({
   canConfirm: Boolean,
   prepareNo: { type: String, default: '' },
 })
-const emit = defineEmits(['updated'])
+const emit = defineEmits(['updated', 'refresh-gaps'])
 const selected = ref([])
 const checkedRows = ref([])
 const choice = ref(null)
@@ -143,7 +152,7 @@ const tableRows = computed(() => {
     [JSON.stringify([row.gapMaterialCode || row.materialCode, row.financeMaterial.organization]), row.financeMaterial.material]))
   return props.reviews.map(review => {
     const confirmed = confirmedReviews.value.find(saved => saved.scopeKey === review.scopeKey
-      && saved.fingerprint === review.fingerprint)
+      && saved.fingerprint === review.fingerprint && saved.decision !== review.status)
     const org = { '210': 'COMMERCIAL', '220': 'PLATE' }[review.scope?.orgCode]
     return { ...review, material: attributes.get(JSON.stringify([review.scope?.materialCode, org])), ...materials.get(review.scopeKey), ...(confirmed ? {
       status: confirmed.decision,
@@ -207,10 +216,15 @@ function candidateClass({ row }) {
   return quickReview.value && row.price.supplierCode === supplierCode.value ? 'is-primary-supplier' : ''
 }
 
-function previewRatio(row) {
-  if (!chosenPrice.value) return formatPercent(row.supplyRatio)
-  const shares = quickReview.value.quickRatios
-  return supplierRatioPercentInput(row.price.supplierCode === supplierCode.value ? shares.selected : shares.other) + '%'
+function highestCode(review) {
+  return choice.value === false && review?.quickRatios?.highestSupplierCode
+}
+
+function previewRatio(row, review) {
+  const primary = chosenPrice.value ? supplierCode.value : highestCode(review)
+  if (!primary) return formatPercent(row.supplyRatio)
+  const shares = (quickReview.value || review).quickRatios
+  return supplierRatioPercentInput(row.price.supplierCode === primary ? shares.selected : shares.other) + '%'
 }
 
 function canSelect(row) {
@@ -296,10 +310,10 @@ async function confirm() {
     checkedRows.value = []
     confirmVisible.value = false
   }
-  await reprice(saved, context, hasNewApproval)
+  await reprice(saved, context, hasNewApproval, selected.value.some(highestCode))
 }
 
-async function reprice(saved, context, openImport = false) {
+async function reprice(saved, context, openImport = false, assignedHighest = false) {
   if (context.isCurrent() && (props.readonly || !props.canConfirm)) return
   if (context.isCurrent()) {
     priceRevision++
@@ -318,7 +332,10 @@ async function reprice(saved, context, openImport = false) {
     if (openImport && !props.readonly) beginImport()
   } catch (error) {
     if (context.isCurrent()) {
-      confirmationNotice.value = '选择已保存，重新取价未完成。' + (error.message || '')
+      const highest = saved.some(row => row.decision === 'FALLBACK_HIGH')
+      const notice = assignedHighest ? '最高价选择已保存，主供已写入供货比率表，重新取价未完成。' : '选择已保存，重新取价未完成。'
+      confirmationNotice.value = notice + (error.message || '')
+      if (highest && !props.readonly && props.canConfirm) emit('refresh-gaps')
       if (openImport && !props.readonly) beginImport()
     }
   } finally {

@@ -32,7 +32,7 @@
         <dl>
           <dt>采用单价</dt><dd>{{ line.rawUnitPrice ?? '历史未记录' }} {{ line.rawPriceUnit }}</dd>
           <dt>毛重</dt><dd>{{ grossWeightWithSource(line.grossWeightG, line.grossWeightSource) || '历史未记录' }} g <span v-if="line.grossWeightMaterialCode">（{{ line.grossWeightMaterialCode }}）</span></dd>
-          <dt>净重</dt><dd>{{ line.netWeightG ?? '历史未记录' }} g <span v-if="line.netWeightMaterialCode">（{{ line.netWeightMaterialCode }} · {{ line.netWeightSource }}）</span></dd>
+          <dt>净重</dt><dd>{{ netWeightChangeNote(line) || `${line.netWeightG ?? '历史未记录'} g` }} <span v-if="line.netWeightMaterialCode">（{{ line.netWeightMaterialCode }} · {{ line.netWeightSource }}）</span></dd>
           <dt>废料重量</dt><dd>{{ line.scrapWeightKg ?? '历史未记录' }} kg</dd>
           <dt>废料</dt><dd>{{ line.scrapCode || '无废料／历史未记录' }} {{ line.scrapName }}</dd>
           <dt>废料单价</dt><dd>{{ line.scrapUnitPrice ?? '历史未记录' }} 元/kg</dd>
@@ -68,7 +68,7 @@
 <script setup>
 import FinanceDirectWageEditor from './FinanceDirectWageEditor.vue'
 import { computed, ref, watch } from 'vue'
-import { savedMoney, rowBasis, sheetTotals, grossWeightWithSource } from '../utils/jjbSheet'
+import { savedMoney, rowBasis, sheetTotals, grossWeightWithSource, netWeightChangeNote } from '../utils/jjbSheet'
 import { selectEvidenceRow, selectAmountComposition } from '../utils/jjbEvidence'
 import { useUserStore } from '../store/modules/user'
 import CostAmountComposition from './CostAmountComposition.vue'

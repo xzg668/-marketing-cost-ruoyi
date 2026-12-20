@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import fs from 'node:fs'
 import path from 'node:path'
+import { scrapMappingWorkbook } from '../src/utils/workbookCatalog.js'
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 const API_FILE = path.join(ROOT, 'src/api/cmsMaterialScrapRef.js')
@@ -23,7 +24,7 @@ const menuContent = [
 ].join('\n')
 
 describe('T8 CMS 原材料对应回收废料 API', () => {
-  it('只封装 CMS 映射导入和当前有效映射查询', () => {
+  it('只封装 CMS 映射补填、导入和当前有效映射查询', () => {
     assert.match(apiContent, /\/api\/v1\/cms-cost\/material-scrap-refs/)
     assert.match(apiContent, /export const importCmsMaterialScrapRefExcel/)
     assert.match(apiContent, /\/import/)
@@ -39,9 +40,30 @@ describe('T8 CMS 原材料对应回收废料 API', () => {
     assert.doesNotMatch(apiContent, /\/multi-scrap/)
     assert.doesNotMatch(apiContent, /normalizeCmsMaterialScrapRefImportResult/)
   })
+
+  it('保存时传送两方的全部补填内容，兼容只有两个料号的请求', async () => {
+    const client = apiContent.replace(/^import .+$/gm, '').replaceAll('export ', '')
+    const save = new Function('request', client + '\nreturn addCmsMaterialScrapRef')(
+      (url, options) => ({ url, ...options })
+    )
+    const codes = { materialCode: '00123', scrapCode: '00456' }
+    const details = { ...codes, materialName: '紫铜带', materialSpec: 'T2 Y2', materialUnit: '千克',
+      scrapName: '紫铜屑', scrapSpec: '干净', scrapUnit: '克' }
+    for (const body of [codes, details]) {
+      assert.deepEqual(await save(body), { url: '/api/v1/cms-cost/material-scrap-refs', method: 'POST', body })
+    }
+  })
 })
 
 describe('T8 CMS 原材料对应回收废料页面', () => {
+  it('手填项目与页面下载模板的八列对应，只有两项料号必填', () => {
+    const inputs = [...pageContent.matchAll(/<el-form-item([^>]*)>\s*<el-input v-model\.trim="entry\.(\w+)"/g)]
+    assert.deepEqual(inputs.map(([, , field]) => field), scrapMappingWorkbook.templateColumns.map(c => c.field))
+    assert.deepEqual(inputs.filter(([, attrs]) => /\brequired\b/.test(attrs)).map(([, , field]) => field),
+      ['materialCode', 'scrapCode'])
+    assert.match(pageContent, /:definition="scrapMappingWorkbook"/)
+  })
+
   it('挂在 CMS 成本数据页面壳下，只面向业务展示当前有效映射', () => {
     assert.match(pageContent, /CmsCostPageShell/)
     assert.doesNotMatch(pageContent, /trace-nav/)

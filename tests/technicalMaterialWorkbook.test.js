@@ -6,7 +6,11 @@ import { packagePayload, packageQuantityPerProduct } from '../src/utils/technica
 import { solderPayload } from '../src/utils/technicalDataSolder.js'
 
 async function filled(type, rows, edit = () => {}) {
-  const book = await materialWorkbook(type)
+  // 旧档固定使用发布时的七列表头，不能用更新后的空模板生成这组回归样本。
+  const book = type === 'PACKAGE' ? XLSX.utils.book_new() : await materialWorkbook(type)
+  if (type === 'PACKAGE') XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([
+    ['本次母件底数 *', '子件料号', '子件原始用量 *', '单位 †', '名称 †', '型号／图号 †', '规格'],
+  ]), '包装明细')
   const sheet = book.Sheets[book.SheetNames[0]]
   XLSX.utils.sheet_add_aoa(sheet, rows, { origin: 'A2' })
   edit(sheet)
@@ -17,13 +21,13 @@ const master = { materialNo: '00121', name: '垫板', model: 'BZ01', unit: '块'
 const find = async code => code === master.materialNo ? [master] : []
 
 test('实际下载的包装和焊料工作簿给必填列标红，旧表头继续支持上传', async () => {
-  for (const [type, cells] of [['PACKAGE', ['A1', 'C1']], ['SOLDER', ['A1', 'B1', 'C1']]]) {
+  for (const [type, cells] of [['PACKAGE', ['A2', 'E4']], ['SOLDER', ['A1', 'B1', 'C1']]]) {
     const bytes = await materialWorkbookBytes(type)
     const archive = XLSX.default.CFB.read(new Uint8Array(bytes), { type: 'array' })
     const xml = name => new TextDecoder().decode(XLSX.default.CFB.find(archive, name).content)
     assert.match(xml('/xl/styles.xml'), /color rgb="FFC62828"/)
     const sheet = xml('/xl/worksheets/sheet1.xml')
-    assert.deepEqual([...sheet.matchAll(/<c r="([A-Z]+1)" s="1"/g)].map(match => match[1]), cells)
+    assert.deepEqual([...sheet.matchAll(/<c r="([A-Z]+\d+)" s="1"/g)].map(match => match[1]), cells)
   }
   const legacy = await filled('PACKAGE', [[150, '00121', 3]], sheet => {
     for (const col of ['A', 'C', 'D', 'E', 'F']) sheet[col + '1'].v = sheet[col + '1'].v.slice(0, -2)

@@ -23,8 +23,10 @@ export function drawingNotFound(task) {
 
 export function drawingTaskLabel(task) {
   if (!task) return '尚未获取图库'
+  if (task.errorCode === 'DRAWING_HIERARCHY_INVALID') return '层级错误'
   if (drawingNotFound(task)) return '未找到图纸'
   if (task.taskState === 'RECEIVED') {
+    if (task.monthlyReuse) return task.receivedDetailCount > 0 ? `沿用本月${task.receivedDetailCount}条` : '沿用本月明细'
     return task.receivedDetailCount > 0 ? `已接收${task.receivedDetailCount}条` : '明细已接收'
   }
   return { REQUESTING: '核验中', WAIT_REVIEW: '待人工确认', RECEIVED: '明细已接收',
@@ -41,12 +43,44 @@ export function drawingNeedsRefresh(task) {
     || (task?.taskState === 'RECEIVED' && task.consumptionState === 'PENDING')
 }
 
+export function isPublishedDrawingStage(stage) {
+  return ['PUBLISHED', 'E_DRAWING_PUBLISHED'].includes(stage)
+}
+
+export function canRestartDrawing(task, workspace) {
+  // 首次核对继续原任务。已发布同图被旧版再次送核对时，技术换图后可主动重取。
+  if (task?.taskState === 'WAIT_REVIEW') {
+    return Boolean(workspace?.sourceVersionId && isPublishedDrawingStage(workspace.workflowStage)
+      && workspace.history?.some(previous => previous.drawingNo === task.drawingNo
+        && previous.taskState === 'SUPERSEDED' && previous.consumptionState === 'COMPLETE'))
+  }
+  return task?.taskState === 'FAILED'
+    || (task?.taskState === 'RECEIVED' && ['COMPLETE', 'FAILED'].includes(task.consumptionState))
+}
+
+// 新旧任务都可能是“已接收”。同一报价行、月份下按结果与来源版本判断是否需要重读。
+export function drawingInputChanged(previous, next) {
+  if (!previous?.current || !next?.current || previous.oaNo !== next.oaNo
+      || String(previous.itemId) !== String(next.itemId) || previous.accountingMonth !== next.accountingMonth) return false
+  return previous.sourceVersionId !== next.sourceVersionId || previous.workflowStage !== next.workflowStage
+    || ['localTaskId', 'currentResultId', 'taskState', 'consumptionState'].some(key => previous.current[key] !== next.current[key])
+}
+
 export function drawingDetailGroups(data, drawingNo, productGroupKey) {
   const key = drawingNo ? productGroupKey || drawingNo : ''
   return {
     current: key && data ? data[key] || null : null,
     additional: Object.entries(data || {}).filter(([group]) => group !== key),
   }
+}
+
+export function hasDrawingCode(code) {
+  return Boolean(code?.replace(/\\[rn]|\s/g, ''))
+}
+
+export function drawingRowsForDisplay(rows) {
+  const original = rows.map((row, index) => ({ row, sourceRowNo: index + 1 }))
+  return { original, coded: original.filter(({ row }) => hasDrawingCode(row.code)) }
 }
 
 export function drawingDateTime(value) {

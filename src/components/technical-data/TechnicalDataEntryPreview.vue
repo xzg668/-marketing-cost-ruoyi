@@ -14,11 +14,7 @@
           <el-alert :title="bomPreviewState.source.message" :type="bomPreviewState.source.state === 'UNCONFIRMED' ? 'warning' : 'info'" :closable="false" />
           <DrawingVerificationPanel v-if="bomPreviewState.source.state !== 'U9'" :key="drawingScopeKey"
             :oa-no="row.oaNo" :item-id="row.product.oaFormItemId" :accounting-month="row.accountingMonth" readonly @state-change="drawingChanged" />
-          <el-table v-if="receivedRows.length" :data="receivedRows" border size="small" max-height="430" aria-label="本产品已接收图库明细">
-            <el-table-column v-for="[field, label] in drawingColumns" :key="field" :label="label" :min-width="field === 'note' ? 140 : 95">
-              <template #default="{ row: detail }">{{ drawingText(detail[field]) }}</template>
-            </el-table-column>
-          </el-table>
+          <DrawingDetailRows v-if="receivedRows.length" :rows="receivedRows" :max-height="430" aria-label="本产品已接收图库明细" />
           <router-link :to="bomLocation" class="bom-link">{{ bomPreviewState.source.state === 'UNCONFIRMED' ? '前往报价继续处理' : '查看本产品BOM' }}</router-link>
           <el-button link type="primary" @click="load">刷新来源</el-button>
         </template>
@@ -34,7 +30,6 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { checkQuotePriceSources, fetchQuoteCostingWorkbench } from '../../api/quoteRequests'
 import { fetchQuoteBomPreviewSource } from '../../api/technicalDataTasks'
-import { drawingColumns, drawingText } from '../../utils/drawingVerification'
 import { priceEntryPreview } from '../../utils/technicalDataPrice'
 import { findModule, moduleName, isTechnicalDataAdmin } from '../../utils/technicalDataWorkbench'
 import { useTechnicalDataIdentity } from '../../composables/useTechnicalDataIdentity'
@@ -48,6 +43,7 @@ import TechnicalDataSalaryForm from './TechnicalDataSalaryForm.vue'
 import TechnicalDataNetLossForm from './TechnicalDataNetLossForm.vue'
 import TechnicalDataPriceForm from './TechnicalDataPriceForm.vue'
 import DrawingVerificationPanel from '../quotation/DrawingVerificationPanel.vue'
+import DrawingDetailRows from '../quotation/DrawingDetailRows.vue'
 
 const props = defineProps({ row: { type: Object, required: true }, moduleType: { type: String, required: true }, focusNodeId: String, focusVersion: String })
 const user = useTechnicalDataIdentity()

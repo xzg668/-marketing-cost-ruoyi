@@ -91,9 +91,15 @@
               <span v-else class="readonly-value">{{ displayValue(draft[row.sourceNodeId]?.netLengthMm) }}</span>
             </label>
             <label class="field">单件净重（g）
-              <el-input v-if="canFill && row.sourceNetWeight == null && !draft[row.sourceNodeId]?.reuseReference"
-                v-model="draft[row.sourceNodeId].netWeightG" :disabled="saving" type="number" min="0" step="any" :aria-label="`${row.name}单件净重`" @input="changed" />
-              <span v-else class="readonly-value">{{ draft[row.sourceNodeId]?.netWeightG ?? netWeightGrams(row) }}</span>
+              <el-input v-if="canFill && !draft[row.sourceNodeId]?.reuseReference"
+                :model-value="appliedWeightGrams(row) ?? ''"
+                :disabled="saving" type="number" min="0" step="any" :aria-label="`${row.name}单件净重`"
+                @update:model-value="draft[row.sourceNodeId].netWeightG = $event" @input="changed" />
+              <span v-else class="readonly-value">{{ appliedWeightGrams(row) ?? '未提供' }}</span>
+              <small v-if="row.sourceNetWeight != null && appliedWeightGrams(row)
+                && Number(appliedWeightGrams(row)) !== Number(netWeightGrams(row))" class="weight-note">
+                原净重 {{ netWeightGrams(row) }} g，技术改为 {{ appliedWeightGrams(row) }} g
+              </small>
             </label>
             <label class="field">单件毛重（kg）
               <el-input v-if="canFill && !draft[row.sourceNodeId]?.reuseReference" v-model="draft[row.sourceNodeId].grossWeightKg" :disabled="saving" type="number" min="0" step="any" :aria-label="`${row.name}单件毛重`" @input="changed" />
@@ -406,7 +412,7 @@ const hasSavedNodeInputs = computed(() => visibleSaved.value.length > 0 || (stat
   .some(row => props.sourceNodeId == null || String(row.sourceNodeId) === String(props.sourceNodeId)))
 const scrapWeights = computed(() => Object.fromEntries(visibleRows.value.map(row => {
   const key = row.sourceNodeId, input = draft[key]
-  const netG = row.sourceNetWeight != null ? netWeightGrams(row) : input?.netWeightG
+  const netG = appliedWeightGrams(row)
   return [key, singlePartScrapWeight(input?.grossWeightKg, netG, input?.noScrap || options[key]?.scrapStatus === 'NO_SCRAP_CONFIRMED')]
 })))
 
@@ -440,7 +446,9 @@ function install(value) {
       ...(old?.evidence?.processType ? { processType: old.evidence.processType } : {}),
       netLengthMm: old?.netLengthMm ?? '', grossWeightKg: old?.grossWeightKg ?? '',
       ...(previous?.evidence?.manualRaw ? { rawUnit: previous.unit } : {}),
-      ...(old?.evidence?.manualNetWeight && old.netWeightKg != null
+      ...(old?.evidence?.netWeightChange && !(old.evidence.netWeightChange.inherited && value.adoptedNetWeightsG?.[row.parentMaterialNo] != null)
+        ? { netWeightG: old.evidence.netWeightChange.afterG }
+        : old?.evidence?.manualNetWeight && old.netWeightKg != null
         ? { netWeightG: Number((Number(old.netWeightKg) * 1000).toPrecision(15)) } : {}),
       ...(previous?.evidence?.manualScrap ? { scrapMaterialNo: previous.evidence.scrapMappings?.[0]?.materialNo || '',
         noScrap: previous.evidence.scrapStatus === 'NO_SCRAP_CONFIRMED' } : {}),
@@ -485,6 +493,10 @@ function rawMaterialChanged(row) {
   changed()
 }
 function displayValue(value) { return value == null || value === '' ? '尚未填写' : value }
+function appliedWeightGrams(row) {
+  return draft[row.sourceNodeId]?.netWeightG ?? state.value?.adoptedNetWeightsG?.[row.parentMaterialNo]
+    ?? (row.sourceNetWeight == null ? null : netWeightGrams(row))
+}
 function netWeightGrams(row) {
   if (row.sourceNetWeight == null || row.sourceNetWeight === '') return '未提供'
   const weight = Number(row.sourceNetWeight)
@@ -555,6 +567,8 @@ async function readSupplyRaw(key) {
     throw Error('请选择对应的回收废料')
   if (value?.netLengthMm != null && value.netLengthMm !== '' && !(Number(value.netLengthMm) > 0))
     throw Error('单件净长须大于 0 mm，未知时可留空')
+  if (value?.netWeightG != null && !(Number(value.netWeightG) > 0))
+    throw Error('单件净重须大于 0 g')
   const oldItem = state.value.saved?.items?.find(item => String(item.parentSourceNodeId) === String(key))
   if (value?.rawMaterialNo && !value.processType && !value.reuseReference &&
       (value.materialBasis || rawResults[key] || reported[key] || ['MISSING','AMBIGUOUS'].includes(oldItem?.evidence?.scrapStatus)))
@@ -622,6 +636,7 @@ defineExpose({ getPreviewInputs: () => props.trial || supplyDirty.value ? {} : (
 .identity-fields:has(.raw-unit) { grid-template-columns:minmax(140px,1.6fr) repeat(2,minmax(95px,1fr)) 80px; }
 .quantity-fields { grid-template-columns:repeat(3,minmax(0,1fr)); }
 .field { display:flex; flex-direction:column; align-items:stretch; gap:5px; font-size:13px; min-width:0; }
+.weight-note { color:#875111; font-size:12px; line-height:1.5; }
 .readonly-value { display:flex; align-items:center; min-height:32px; color:#425870; font-variant-numeric:tabular-nums; }
 .identity-label { display:flex; align-items:baseline; justify-content:space-between; gap:6px; }
 .field.scrap-field { display:grid; grid-template-columns:6em minmax(0,1fr) auto; align-items:baseline; gap:8px 12px; padding-top:12px; border-top:1px solid #dce4eb; }

@@ -39,7 +39,7 @@ export function useDrawingVerification(scope, api, { setTimer = setTimeout, clea
     busy.value = true; readId++; loading.value = false
     stopTimer()
     try {
-      const next = await api.operate(...args(), { action, drawingNo: drawingNo || null, expectedTaskId: state.value?.current?.localTaskId || null })
+      const next = await api.operate(...args(), { action, drawingNo: drawingNo || null, expectedTaskId: state.value?.operationTaskId ?? state.value?.current?.localTaskId ?? null })
       if (current !== generation) return null
       state.value = next; error.value = ''; detail.value = null; detailId++
       return next

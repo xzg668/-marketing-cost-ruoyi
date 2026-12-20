@@ -1,6 +1,7 @@
 <template>
   <el-dialog v-model="visible" title="导入家用询价来源" width="1080px" :close-on-click-modal="false" :before-close="close" destroy-on-close>
-    <el-alert title="料号为空或与型号/规格相同时，按型号/规格匹配。其余按料号匹配。明细工作表可改名，保留模板表头即可。客户铜锌与当月商用基价的差额用于本单材料差异；原报价成本保留。" type="info" :closable="false" />
+    <p><strong style="color: #c00">* 料号必填</strong>。{{ inquiryModelHint }}</p>
+    <el-alert title="料号与规格相同时按型号匹配，其余按料号匹配。工作表可改名，请保留模板表头。客户铜锌与当月商用基价的差额用于本单材料差异。原报价成本保留。" type="info" :closable="false" />
     <el-form label-width="125px" class="source-form" :disabled="state.busy || locked" @submit.prevent="inspect">
       <el-form-item label="来源年月"><el-date-picker v-model="form.sourceMonth" type="month" value-format="YYYY-MM" placeholder="选择来源年月" /></el-form-item>
       <el-form-item label="询价原件"><input aria-label="家用询价原件" type="file" accept=".xls,.xlsx" :disabled="state.busy || locked" @change="selectFile" /><span v-if="file" class="file-name">{{ file.name }}</span></el-form-item>
@@ -17,7 +18,7 @@
         <el-table-column prop="excelRow" label="原表行号" width="110" /><el-table-column prop="column" label="列" width="80" /><el-table-column prop="message" label="错误原因" />
       </el-table>
       <el-table :data="state.preview.content.rows" border max-height="300" aria-label="询价来源预览行">
-        <el-table-column label="料号" min-width="145"><template #default="{ row }">{{ row.source.materialCode || '未提供（按型号/规格）' }}</template></el-table-column>
+        <el-table-column label="料号" min-width="145" show-overflow-tooltip><template #header><strong style="color: #c00">* 料号</strong></template><template #default="{ row }">{{ inquiryMaterialLabel(row.source) }}</template></el-table-column>
         <el-table-column prop="source.materialName" label="名称" min-width="100" />
         <el-table-column prop="source.specification" label="型号 / 规格" min-width="160" show-overflow-tooltip />
         <el-table-column label="原报价成本P" min-width="150"><template #default="{ row }">{{ inquiryDecimal(row.source.unitPrice) }}</template></el-table-column>
@@ -27,7 +28,7 @@
       </el-table>
     </section>
     <section v-if="state.result" aria-label="家用询价发布回执" class="result-section">
-      <el-alert :title="`来源发布完成：新增${state.result.newVersions}个版本，合并重复${state.result.mergedDuplicateRows}行。已采用月价保持原记录。`" type="success" :closable="false" />
+      <el-alert :title="`来源发布完成：新增${state.result.newVersions}个版本，合并重复${state.result.mergedDuplicateRows}行。后续取价以该月最后一次成功发布的询价为准。已保存的成本保留。`" type="success" :closable="false" />
       <p>以下是本次请求的保存结果；这些版本可能已成为历史，当前来源以列表查询为准。</p>
       <el-button v-if="canDownload" @click="downloadOriginal">下载本次原件</el-button>
       <el-table :data="state.result.rows" border max-height="300">
@@ -45,6 +46,7 @@
   </el-dialog>
 </template>
 <script setup>
+import { inquiryMaterialLabel, inquiryModelHint } from '../../utils/inquiryMaterial.js'
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { householdImportApi, downloadHouseholdImportOriginal } from '../../api/householdInquiries'

@@ -1,3 +1,4 @@
+import { drawingInputChanged } from '../src/utils/drawingVerification.js'
 import { canPrepareTechnicalBom } from '../src/utils/quoteEffectiveBom.js'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -66,6 +67,41 @@ test('只使用本版图库的计价树，保留正式物料、替代预览和�
   assert.equal(visible(), false)
 })
 
+test('重新获取后仅当当前图的两套价格已就绪且无新缺口时显示前五步完成', () => {
+  const flow = { currentBlockedStep: 'COST_RUN', pricePrepareStatus: 'DONE' }
+  const deps = { workbench: ref({ workflowStatus: flow }), historyViewMode: ref(false),
+    storedCostingWorkspace: ref({ workspaceStatus: 'STALE', staleReasonCode: 'SOURCE_CHANGED', currentPrepareNo: 'new' }),
+    latestPrepare: ref({ prepareNo: 'new', status: 'SUCCESS' }),
+    currentPriceSourceGapCount: () => 0, currentMissingSourceCount: () => 0 }
+  const ready = () => pageComputed('freshDrawingPrices', deps)
+  assert.equal(ready(), true)
+  flow.currentBlockedStep = 'PRICE_PREPARE'
+  assert.equal(ready(), false)
+  flow.currentBlockedStep = 'COST_RUN'
+  deps.latestPrepare.value.prepareNo = 'other'
+  assert.equal(ready(), false)
+  deps.latestPrepare.value.prepareNo = 'new'
+  deps.currentPriceSourceGapCount = () => 1
+  assert.equal(ready(), false)
+})
+
+test('新图库已有价格时第三步展示本批次全部来源，旧批次仍保留单独确认加工费范围', () => {
+  const deps = { workbench: ref({ costingWorkspace: { workspaceStatus: 'STALE', staleReasonCode: 'SOURCE_CHANGED' } }),
+    freshDrawingPrices: ref(true), workbenchCanLoadPriceType: () => false, workbenchHasCurrentCostingBom: () => true,
+    bomRows: ref([{ settlementRowType: 'OUTSOURCED_PROCESS_FEE' }]) }
+  const all = () => pageComputed('pricingBomReadyForNextStep', deps)
+  const fees = () => pageComputed('canReviewConfirmedFees', deps)
+  assert.equal(all(), true)
+  assert.equal(fees(), false)
+  deps.freshDrawingPrices.value = false
+  assert.equal(all(), false)
+  assert.equal(fees(), true)
+  deps.workbenchHasCurrentCostingBom = () => false
+  deps.freshDrawingPrices.value = true
+  assert.equal(all(), false)
+  assert.equal(fees(), false)
+})
+
 test('deferred input reads do not turn an already calculated product into a false BOM or price gap', () => {
   assert.equal(pageComputed('showDrawingBomPreview', {
     inputTabsNeedRefresh: ref(true), drawingBomAvailable: ref(true),
@@ -85,7 +121,7 @@ function harness(overrides = {}) {
   const calls = []
   const record = name => async () => { calls.push(name) }
   const deps = {
-    canPrepareTechnicalBom, effectiveBomPreviewActive: ref(false), materialDisabled: ref(false),
+    drawingRevision: 0, canPrepareTechnicalBom, effectiveBomPreviewActive: ref(false), materialDisabled: ref(false),
     oaNo: ref('OA-1'), itemId: ref('1'), loading: ref(false), readingProductBom: ref(false), keepingDisplayedBom: ref(false), priceTypeDeferred: ref(false),
     workbench: ref({ item: { id: 1 }, periodMonth: '2026-10' }),
     workbenchLoadError: ref(''), inputTabsNeedRefresh: ref(false),
@@ -204,6 +240,25 @@ test('旧单回读不能替换当前产品或提前结束其加载', async () =>
   assert.equal(h.deps.workbench.value, next)
   assert.equal(h.deps.loading.value, true)
   assert.equal(h.calls.includes('bom'), false)
+})
+
+test('重取失败时在第 1 步显示本次原材料绑定问题，保留其他实际 BOM 问题', async () => {
+  for (const issueCode of ['DRAWING_VERIFICATION_REQUIRED', 'BOM_UNIT_MISSING']) {
+    const costingWorkspace = { workspaceStatus: 'WAIT_BOM', staleReasonCode: 'DRAWING_REFRESH',
+      lastErrorCode: 'VALIDATION_FAILED', lastErrorMessage: '图库版本已变化，请核实原材料关系，不能跨来源节点套用' }
+    let shown = false
+    const h = harness({
+      fetchQuoteCostingWorkbench: async () => ({ header: { oaNo: 'OA-1' }, item: { id: 1 }, periodMonth: '2026-10',
+        quotationBlockedByReprice: false, costingWorkspace }),
+      isWaitingForBom: () => true, effectiveBomCanPrepare: () => false,
+      effectiveBom: ref({ state: 'BLOCKED', nodes: [], blockIssues: [{ issueCode }] }),
+      applyStoredBomGap: () => { shown = true },
+      resetCurrentInputTabs() {}, resetCostRunResult() {},
+    })
+    await h.load({ resetTab: true })
+    assert.equal(h.deps.workbenchLoadError.value, '')
+    assert.equal(shown, issueCode === 'DRAWING_VERIFICATION_REQUIRED')
+  }
 })
 
 test('missing bare-product packaging still loads the existing body BOM and keeps downstream inputs blocked', async () => {
@@ -442,7 +497,7 @@ test('仅有报价查看权限时显示已保存的价格，不调用要求核�
   let requests = 0
   const saved = { readiness: { status: 'READY' } }
   const deps = {
-    currentTechnicalTree: ref(false),
+    previewBomPrices: ref(false),
     canCheckGapMaterials: ref(false), priceSourceAutoCheckKey: () => 'OA-R|3|2026-12', historyViewMode: ref(false), pricePrepareActionLoading: ref(false), autoPriceSourceChecking: ref(false),
     priceSourceCheckError: ref(''), pricePrepare: ref(saved), oaNo: ref('OA-R'), itemId: ref('3'),
     workbench: ref({ periodMonth: '2026-12' }), ElMessage: { success() {} },
@@ -501,7 +556,10 @@ test('图库回执与刚读到的成本使用同一版时只更新回执，其�
   async function read({ batch = 'SUPPLEMENT_VERSION:128', tab = 'COST_RUN', state = 'SUCCESS', month = '2026-12', sourceVersionId = 128, deferred = true } = {}) {
     const events = []
     const deps = {
-      drawingWorkspace: ref(null), quotationWritesAllowed: ref(true), route: { query: {} },
+      drawingInputChanged, drawingRevision: 0, hierarchyRejected: ref(false),
+      drawingWorkspace: ref({ oaNo: '015', itemId: 811, accountingMonth: month,
+        sourceVersionId: 127, current: { localTaskId: 186, taskState: 'WAIT_REVIEW' } }),
+      quotationWritesAllowed: ref(true), route: { query: {} },
       drawingContinuation: { accept: async () => events.push('accept') },
       refreshWorkbench: async () => events.push('refresh'),
       currentDrawingPublished, activeTab: ref(tab), isCostRunTab: value => value === 'COST_RUN',
@@ -509,7 +567,7 @@ test('图库回执与刚读到的成本使用同一版时只更新回执，其�
         costingWorkspace: { workspaceStatus: state }, bomStatus: { bomSource: 'ELECTRONIC_DRAWING_BOM', syncBatchId: batch } }),
       inputTabsNeedRefresh: ref(deferred),
     }
-    const apply = new Function(...Object.keys(deps), "let lastDrawingState = 'old';" + source.slice(sourceNode.start, sourceNode.end) + '; return onDrawingState')(...Object.values(deps))
+    const apply = new Function(...Object.keys(deps), source.slice(sourceNode.start, sourceNode.end) + '; return onDrawingState')(...Object.values(deps))
     await apply({ oaNo: '015', itemId: 811, accountingMonth: month, sourceVersionId, workflowStage: 'E_DRAWING_PUBLISHED',
       current: { localTaskId: 186, taskState: 'RECEIVED', consumptionState: 'COMPLETE', currentResultId: 105, consumedResultId: 105 } })
     return events

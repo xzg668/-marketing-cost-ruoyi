@@ -24,6 +24,12 @@ export const productFeeNames = Object.freeze({
   OTHER_EXP_TECH_DEPRECIATION: '折旧费', OTHER_EXP_TECH_TOOLING: '工装夹具费',
 })
 
+export function netWeightChangeNote(line) {
+  if (line?.originalNetWeightG == null || line.netWeightG == null) return ''
+  const grams = value => String(value).replace(/(\.\d*?[1-9])0+$|\.0+$/, '$1')
+  return `原净重 ${grams(line.originalNetWeightG)} g，技术改为 ${grams(line.netWeightG)} g`
+}
+
 export function sheetRowCells(row, group, index) {
   const part = ['PART', 'HOUSEHOLD', 'EXPLANATION'].includes(row.kind) ||
     (['OTHER_EXP_PACKAGE', 'BOM_BUCKET_PACKAGE'].includes(row.code) && row.displayCode != null)
@@ -56,8 +62,13 @@ export function sheetRowCells(row, group, index) {
   }
   const grossSource = row.manufacturing?.length === 1 ? row.manufacturing[0].grossWeightSource : null
   if (row.grossWeight != null && grossSource) cells[7].value = `${row.grossWeight}（${grossSource}）`
+  const note = row.manufacturing?.length === 1 && netWeightChangeNote(row.manufacturing[0])
+  if (note) {
+    cells[8].changedWeight = true
+    cells[8].value = [row.netWeight, note].filter(Boolean).join('\n')
+  }
   if (row.settlementCopperWeightG != null) cells[8].value =
-    [row.netWeight, `${row.settlementCopperWeightG} g`, '（家用结算Cu重）'].filter(value => value != null && value !== '').join('\n')
+    [cells[8].value, `${row.settlementCopperWeightG} g`, '（家用结算Cu重）'].filter(value => value != null && value !== '').join('\n')
   if (row.kind === 'HOUSEHOLD') cells[13].value = row.priceSource || '询价（家用部件）'
   if (['LOSS', 'MANUFACTURE'].includes(row.code) ||
       (row.code === 'SALES_EXP' && row.rate != null && row.remark?.includes('（OEM）'))) {

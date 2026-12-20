@@ -69,12 +69,12 @@ test('a failed follow-up can be retried using the existing decision', async () =
   await f.panel.confirm()
   assert.match(f.panel.confirmationNotice.value, /选择已保存.*工资待补/)
   assert.equal(f.panel.confirmVisible.value, false)
-  assert.deepEqual(f.events, [])
+  assert.deepEqual(f.events, [['refresh-gaps']])
   retried = true
   await f.panel.retryReprice()
   assert.equal(f.saves.length, 1)
   assert.deepEqual(f.reprices, [['OA-024', 217, [43]], ['OA-024', 217, [43]]])
-  assert.deepEqual(f.events, [['updated', workbench]])
+  assert.deepEqual(f.events, [['refresh-gaps'], ['updated', workbench]])
 })
 
 test('old product responses cannot affect the new product or its import dialog', async () => {
@@ -306,4 +306,30 @@ test('SRM 主供快选和只读查看都显示真实价格类型、来源与审�
   }
   const { panel } = fixture()
   assert.equal(panel.isPurchaseReview(panel.tableRows.value[0]), false)
+})
+
+test('最高价明确说明按事业部和料号保存规则，重取受阻只重查缺项', async () => {
+  const f = fixture({ reprice: async () => { throw new Error('待补焊料和工资') } })
+  f.props.materials.push({ scopeKey: 'scope', quickRatios: { highestSupplierCode: 'B', selected: .51, other: .49 } })
+  const review = f.panel.tableRows.value[0]
+  f.panel.openReview(review)
+  const rows = ['A', 'B'].map(supplierCode => ({ price: { supplierCode } }))
+  assert.equal(f.panel.previewRatio(rows[0], review), '未填写')
+  f.panel.choice.value = false
+  assert.deepEqual(rows.map(row => f.panel.previewRatio(row, review)), ['49%', '51%'])
+  f.panel.choice.value = true
+  assert.equal(f.panel.previewRatio(rows[1], review), '未填写')
+  f.panel.choice.value = false
+  await f.panel.confirm()
+  assert.equal(f.panel.tableRows.value[0].status, 'FALLBACK_HIGH')
+  assert.match(f.panel.confirmationNotice.value, /供货比率表.*待补焊料和工资/)
+  assert.deepEqual(f.events, [['refresh-gaps']])
+  const page = readFileSync(new URL('../src/pages/QuoteProductCostingWorkbenchPage.vue', import.meta.url), 'utf8')
+  assert.match(page, /@refresh-gaps="refreshSupplierPriceSources"/)
+  assert.match(page, /Promise\.all\(\[loadPriceType\(false\), runPriceSourceCheck\('', true\)\]\)/)
+  f.props.reviews[0].status = 'FALLBACK_HIGH'
+  f.props.reviews[0].message = '已按确认时最高价设置主供：江苏敏佳'
+  assert.equal(f.panel.tableRows.value[0].message, '已按确认时最高价设置主供：江苏敏佳')
+  const dialog = readFileSync(new URL('../src/components/SupplierPriceReviewPanel.vue', import.meta.url), 'utf8')
+  assert.match(dialog, /最高价.*主供.*本事业部.*供货比率表/)
 })

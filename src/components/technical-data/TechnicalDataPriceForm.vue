@@ -31,7 +31,7 @@
       </aside>
       <div v-if="selected && draft" class="price-editor">
         <h3 ref="editorHeading" tabindex="-1">{{ drawingPriceLabel(selected.materialNo, selected.specification, selected.model) }} · {{ selected.name || '价格资料' }}</h3>
-        <el-alert v-if="publication && selected.status !== 'AVAILABLE'" :type="publication.status === 'AVAILABLE' ? 'success' : 'warning'" :closable="false" :title="publication.message" />
+        <el-alert v-if="publication && selected.status !== 'AVAILABLE' && !(selected.status === 'REVISION' && publication.status === 'DRAFT')" :type="publication.status === 'AVAILABLE' ? 'success' : 'warning'" :closable="false" :title="publication.message" />
         <el-button v-if="canEdit && !trial && publication && ['FAILED','UNPUBLISHED'].includes(publication.status)" :disabled="busy" @click="recheck">重新检查补录价格</el-button>
         <p>不含税价格 · {{ selected.unit }} · {{ selected.organizationCode }}</p>
         <template v-if="selected.status === 'AVAILABLE'">

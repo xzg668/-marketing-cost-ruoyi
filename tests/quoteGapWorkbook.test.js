@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as XLSX from 'xlsx'
 import { buildQuoteGapWorkbook, buildScrapGapWorkbook, buildOtherGapWorkbook } from '../src/utils/quoteGapWorkbook.js'
-import { workbookDefinitions } from '../src/utils/workbookCatalog.js'
+import { scrapMappingWorkbook, workbookDefinitions } from '../src/utils/workbookCatalog.js'
 
 const gap = (code, category) => ({ materialCode: 'parent', gapMaterialCode: code, materialName: '测试件',
   financeMaterial: { category, model: 'M01', material: '铜', reason: '请确认来源', organization: 'COMMERCIAL', unit: '件' } })
@@ -56,13 +56,24 @@ test('其他待处理文件只保留实际原因，多种原因分别列明', ()
   ])
 })
 
+test('补充废料映射模板列出两方品名、规格、单位，只有两个料号必填', async () => {
+  const { createWorkbook, writeWorkbook } = await import('../src/utils/workbookTransfer.js')
+  const template = createWorkbook(XLSX, scrapMappingWorkbook, [], true)
+  const book = XLSX.read(writeWorkbook(XLSX, template), { type: 'array', cellNF: true })
+  const sheet = book.Sheets['废料映射']
+  const [header, first] = XLSX.utils.sheet_to_json(sheet, { header: 1 })
+  assert.deepEqual(header, ['* 物料料号', '物料品名', '物料规格', '物料单位',
+    '* 回收料号', '回收料品名', '回收料规格', '回收料单位'])
+  assert.ok(first.every(value => !value))
+  assert.equal(sheet.A2.z, '@')
+  assert.equal(sheet.E2.z, '@')
+  assert.match(XLSX.utils.sheet_to_csv(book.Sheets['填写说明']), /选填/)
+})
+
 test('废料映射的空白模板和缺项文件均将两个必填表头写成红色星号', async () => {
   const { createWorkbook, writeWorkbook } = await import('../src/utils/workbookTransfer.js')
-  const definition = workbookDefinitions.cmsScrap
-  const simple = { ...definition, leadingRows: [], templateExamples: [],
-    templateColumns: definition.templateColumns.filter(column => definition.templateRequiredFields.includes(column.field)) }
   for (const [book, addresses] of [
-    [createWorkbook(XLSX, simple, [], true), ['A1', 'B1']],
+    [createWorkbook(XLSX, scrapMappingWorkbook, [], true), ['A1', 'E1']],
     [buildScrapGapWorkbook(XLSX, [data[4]], 'http://localhost/import'), ['A3', 'F3']],
   ]) {
     const bytes = writeWorkbook(XLSX, book)
@@ -73,4 +84,15 @@ test('废料映射的空白模板和缺项文件均将两个必填表头写成�
     assert.deepEqual(addresses.map(address => sheet[address].v), ['* 物料料号', '* 回收料号'])
     assert.equal(xml.match(/<color rgb="FFCC0000"/g).length, 2)
   }
+})
+
+test('缺价格导出按真实料号优先，只有型号时也带入必填料号列', async () => {
+  const { writeWorkbook } = await import('../src/utils/workbookTransfer.js')
+  const item = { ...gap('', '缺价格'), materialCode: '' }
+  const book = buildQuoteGapWorkbook(XLSX, [data[0], item], 'http://localhost/price/inquiry')
+  const sheet = XLSX.read(writeWorkbook(XLSX, book), { type: 'array' }).Sheets['询价']
+  assert.equal(sheet.A1.v, '* 料号')
+  assert.equal(sheet.A2.v, '001')
+  assert.equal(sheet.A3.v, 'M01')
+  assert.equal(sheet.C3.v, 'M01')
 })

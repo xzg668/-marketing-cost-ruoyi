@@ -1,7 +1,7 @@
 <template>
   <div class="monthly-price-page price-source-page">
     <el-card>
-      <template #header><h2>月度物料核算价</h2><p>查看核算时自动采用的月价。后续来源更新不会改变本月已采用的价格与计价口径。</p></template>
+      <template #header><h2>月度物料核算价</h2><p>普通询价和家用询价重传后，只更新当月已锁价的范围。未锁价的物料在首次核算时取价。已保存的成本保留原价。</p></template>
       <el-form inline @submit.prevent="search" aria-label="月价筛选">
         <el-form-item label="核算月份"><el-date-picker v-model="filter.month" type="month" value-format="YYYY-MM" placeholder="选择核算月份" style="width:150px" /></el-form-item>
         <el-form-item label="料号"><el-input v-model="filter.materialCode" placeholder="精确料号，保留前导零" clearable @keyup.enter="search" /></el-form-item>
@@ -17,7 +17,9 @@
       <el-alert v-if="list.state.error" :title="list.state.error" type="error" :closable="false" />
       <p class="count">共 {{ list.state.data?.total || 0 }} 条已采用月价；查询不会创建或覆盖月价。</p>
       <el-table v-loading="list.state.loading" :data="list.state.data?.rows || []" border row-key="id" aria-label="已采用月价" empty-text="该月份及条件下没有已采用月价">
-        <el-table-column prop="materialCode" label="料号" min-width="160" /><el-table-column prop="materialName" label="名称" min-width="130" />
+        <el-table-column label="料号" min-width="175" show-overflow-tooltip><template #default="{ row }">{{ monthlyMaterialLabel(row) }}</template></el-table-column>
+        <el-table-column prop="materialName" label="名称" min-width="130" show-overflow-tooltip />
+        <el-table-column prop="specification" label="型号 / 规格" min-width="175" show-overflow-tooltip />
         <el-table-column label="计价类型" width="110"><template #default="{ row }">{{ monthlyType(row.pricingType) }}</template></el-table-column>
         <el-table-column label="已采用单价 / P" min-width="155"><template #default="{ row }"><strong>{{ row.price }}</strong></template></el-table-column>
         <el-table-column label="家用费用率 H" width="130"><template #default="{ row }">{{ inquiryPercent(row.householdRate) }}</template></el-table-column>
@@ -40,14 +42,18 @@
       <el-alert v-if="detail.state.error" :title="detail.state.error" type="error" :closable="false" />
       <div v-loading="detail.state.loading" v-if="selected" aria-label="月价详情">
         <el-alert v-if="detail.state.data.disabled" title="该月价已失效，仍可查看原采用依据和核算引用" type="warning" :closable="false" />
-        <h3>{{ selected.materialCode }} · {{ selected.month }} · {{ monthlyType(selected.pricingType) }}</h3>
+        <h3>{{ monthlyMaterialLabel(selected) }} · {{ selected.month }} · {{ monthlyType(selected.pricingType) }}</h3>
         <el-descriptions :column="2" border>
           <el-descriptions-item label="已采用单价 / P">{{ selected.price }}</el-descriptions-item><el-descriptions-item label="家用费用率 H">{{ inquiryPercent(selected.householdRate) }}</el-descriptions-item>
           <el-descriptions-item label="名称 / 规格">{{ selected.materialName }} / {{ selected.specification }}</el-descriptions-item><el-descriptions-item label="计价口径">{{ selected.unit }} / {{ selected.currency }} / {{ inquiryTaxLabel(selected.taxBasis) }}</el-descriptions-item>
           <el-descriptions-item label="指定供应商条件">{{ selected.requestedSupplierCode || '不限' }}</el-descriptions-item><el-descriptions-item label="已选供应商">{{ selected.supplierCode }} {{ selected.supplierName }}</el-descriptions-item>
           <el-descriptions-item label="采用来源">{{ monthlySource(selected.source.type) }} #{{ selected.source.recordId }}</el-descriptions-item><el-descriptions-item label="来源版本 / 批次">{{ selected.source.version }} / {{ selected.source.batch }}</el-descriptions-item>
           <el-descriptions-item label="首次采用时间">{{ selected.createdAt }}</el-descriptions-item><el-descriptions-item label="首次采用人">{{ selected.createdBy }}</el-descriptions-item>
-          <el-descriptions-item label="首次报价 / 产品">{{ origin.oaNo }} / {{ origin.productCode }}</el-descriptions-item><el-descriptions-item label="首次消费组织">{{ origin.consumerOrg }}</el-descriptions-item>
+          <el-descriptions-item v-if="publication" label="锁价方式" :span="2">{{ publication.sourceKind === 'HOUSEHOLD_INQUIRY' ? '家用询价' : '普通询价' }}重新发布，导入批次 #{{ publication.batchId }}</el-descriptions-item>
+          <template v-else>
+            <el-descriptions-item label="首次报价 / 产品">{{ origin.oaNo }} / {{ origin.productCode }}</el-descriptions-item>
+            <el-descriptions-item label="首次消费组织">{{ origin.consumerOrg }}</el-descriptions-item>
+          </template>
         </el-descriptions>
         <h3>适用条件</h3>
         <el-table :data="selected.applicability.fragments" border aria-label="月价适用条件"><el-table-column label="组织" width="130"><template #default="{ row }">{{ row.organizations.join(' / ') }}</template></el-table-column><el-table-column label="数量范围" min-width="140"><template #default="{ row }">{{ monthlyQuantity(row.quantities) }}</template></el-table-column><el-table-column label="成品年用量范围（只）" min-width="200"><template #default="{ row }">{{ monthlyAnnualUsage(row.annualUsage) }}</template></el-table-column><el-table-column label="特定条件" min-width="250"><template #default="{ row }">{{ monthlyCondition(row.conditions) }}</template></el-table-column></el-table>
@@ -81,7 +87,7 @@ import { useUserStore } from '../store/modules/user'
 import { fetchMonthlyMaterialPrices, fetchMonthlyMaterialPrice, fetchMonthlyMaterialReferences, voidMonthlyMaterialPrice } from '../api/monthlyMaterialPrices'
 import { fetchHouseholdInquiry } from '../api/householdInquiries'
 import { inquiryPercent, inquiryTaxLabel, inquiryScope } from './householdInquiryUtils'
-import { createMonthlyRead, monthlyType, monthlySource, monthlyQuantity, monthlyAnnualUsage, monthlyCondition, monthlyFilter } from './monthlyMaterialPriceQuery'
+import { createMonthlyRead, monthlyMaterialLabel, monthlyType, monthlySource, monthlyQuantity, monthlyAnnualUsage, monthlyCondition, monthlyFilter } from './monthlyMaterialPriceQuery'
 import HouseholdInquiryDetail from '../components/household-inquiry/HouseholdInquiryDetail.vue'
 const route = useRoute(), router = useRouter(), user = useUserStore()
 const allowed = point => user.permissions.includes('*:*:*') || user.permissions.includes(point)
@@ -99,6 +105,7 @@ const voidingId = ref(null)
 let alive = true
 const selectedId = computed(() => /^[1-9]\d*$/.test(String(route.query.id || '')) ? String(route.query.id) : '')
 const selected = computed(() => detail.state.data?.price), origin = computed(() => detail.state.data?.firstUse?.origin || {})
+const publication = computed(() => detail.state.data?.firstUse?.inquiryPublication)
 const fields = [{ key: 'specification', label: '精确规格', placeholder: '完整规格' }, { key: 'unit', label: '计价单位', placeholder: '如：件' }, { key: 'currency', label: '币种', placeholder: '如：CNY' }, { key: 'supplier', label: '指定供应商条件', placeholder: '供应商编码' }]
 watch([() => route.fullPath, scope, canList], () => { Object.assign(filter, monthlyFilter(route.query, defaultMonth)); list.load(filter) }, { immediate: true })
 watch([selectedId, scope, canQuery, canReferences], () => {

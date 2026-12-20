@@ -22,7 +22,7 @@ export async function downloadAuthenticatedBlob(path, filename, { isCurrent = ()
   try {
     const link = document.createElement('a')
     link.href = url
-    link.download = filename
+    link.download = typeof filename === 'function' ? filename(response.headers) : filename
     if (!active()) return false
     link.click()
     return true

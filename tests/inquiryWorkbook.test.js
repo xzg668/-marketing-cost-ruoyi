@@ -2,18 +2,24 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as XLSX from 'xlsx'
 import { createHouseholdExport } from '../src/utils/householdInquiryWorkbook.js'
-import { createWorkbook } from '../src/utils/workbookTransfer.js'
+import { createWorkbook, writeWorkbook } from '../src/utils/workbookTransfer.js'
 import { workbookDefinitions } from '../src/utils/workbookCatalog.js'
+import { inquiryMaterialLabel, inquiryMaterialValue } from '../src/utils/inquiryMaterial.js'
 import { inquiryTemplateRows } from '../src/utils/inquiryWorkbook.js'
 
-for (const template of [true, false]) test(`${template ? '模板' : '导出'}保留无编码询价、公式及区间`, () => {
+for (const template of [true, false]) test(`${template ? '模板' : '导出'}在料号列填写型号，保留无供方询价、公式及区间`, () => {
   const input = inquiryTemplateRows()
   input[1].source.rule.compiled.expression = '(([factor_0])*0.02+1)/1.13'
   const book = createWorkbook(XLSX, workbookDefinitions.inquiry, input, template)
   const restored = XLSX.read(XLSX.write(book, { type: 'buffer', bookType: 'xlsx' }), { type: 'buffer', cellFormula: true })
   const rows = XLSX.utils.sheet_to_json(restored.Sheets['询价'], { defval: '' })
   assert.equal(rows.length, 5)
-  for (const row of rows) for (const name of ['料号', '供方名称', '供应商代码']) assert.equal(row[name], '')
+  for (const row of rows) {
+    assert.equal(row['料号'], row['规格型号'])
+    assert.ok(row['料号'])
+    assert.equal(row['供方名称'], '')
+    assert.equal(row['供应商代码'], '')
+  }
   assert.deepEqual(rows.slice(2).map(row => [row['区间下限'], row['区间上限'], row['区间单价(元)']]),
     [[90000, 100000, 2], [100000, 110000, 2.4], [110000, '', 2.8]])
   assert.ok(restored.Sheets['询价'].H3.f.includes("'影响因素'!$B$2"))
@@ -116,4 +122,76 @@ test('首行表头的汇总原稿可导出第二行，筛选后一并导回同�
   const reexport = await createHouseholdExport(XLSX, workbookDefinitions.household,
     [{ ...data[1], worksheetName: '采购十二月（2）' }], async () => combined)
   assert.equal(reexport.Sheets['采购十二月（2）'].A2.v, '001')
+})
+
+function readMarked(book, address) {
+  const bytes = writeWorkbook(XLSX, book)
+  const zip = XLSX.CFB ?? XLSX.default.CFB
+  const xml = new TextDecoder().decode(zip.find(zip.read(new Uint8Array(bytes), { type: 'array' }),
+    '/xl/worksheets/sheet1.xml').content)
+  const header = xml.match(new RegExp('<c r="' + address + '"[^>]*>(.*?)</c>'))[1]
+  assert.match(header, /<color rgb="FFCC0000"/)
+  assert.match(header, /<t[^>]*>\* 料号<\/t>/)
+  const sheet = XLSX.read(bytes, { type: 'array', cellFormula: true, cellNF: true }).Sheets[book.SheetNames[0]]
+  assert.equal(sheet[address].v, '* 料号')
+  return sheet
+}
+
+test('两套填写模板实际下载的料号为红色必填，说明指明只有型号的填法', () => {
+  for (const [kind, address] of [['inquiry', 'A1'], ['household', 'A2']]) {
+    const book = createWorkbook(XLSX, workbookDefinitions[kind], [], true)
+    const sheet = readMarked(book, address)
+    const notes = XLSX.utils.sheet_to_csv(book.Sheets['填写说明'])
+    assert.match(notes, /料号必填.*只有型号/)
+    assert.doesNotMatch(notes, /料号和规格型号至少填写一项/)
+    assert.equal(sheet[kind === 'inquiry' ? 'A2' : 'A3'].z, '@')
+  }
+})
+
+test('询价重导优先保留真实料号，历史无料号的每一档填入型号', () => {
+  const [fixed, , ranged] = inquiryTemplateRows()
+  fixed.source.rule.materialCode = '00127'
+  ranged.source.rule.materialCode = ''
+  const sheet = readMarked(createWorkbook(XLSX, workbookDefinitions.inquiry, [fixed, ranged]), 'A1')
+  assert.equal(sheet.A2.v, '00127')
+  for (const line of [3, 4, 5]) assert.equal(sheet['A' + line].v, '示例-区间')
+})
+
+test('家用标准导出与原稿导出补齐型号，保留原件、版本索引和公式，标星文件可再导出', async () => {
+  const definition = workbookDefinitions.household
+  const price = { materialCode: null, specification: 'M-001', id: 4, importBatchId: 52, unitPrice: '3.25' }
+  const source = { price, originalRows: [{ sourceRow: 3, weights: { copperWeight: 0 } }] }
+  const weights = await createHouseholdExport(XLSX, definition, [source])
+  assert.equal(readMarked(weights, 'A2').A3.v, 'M-001')
+  assert.equal(weights.Sheets['询价导出索引'].B2.v, '')
+  const original = XLSX.utils.book_new()
+  const raw = XLSX.utils.aoa_to_sheet([['明细表'], definition.templateColumns.map(c => c.label),
+    [null, '线圈', 'M-001', '件', 3.25, 0, 0, 8.5]])
+  raw.A3 = { t: 'e', v: 42 }
+  raw.E3.f = '3+0.25'
+  XLSX.utils.book_append_sheet(original, raw, '原稿')
+  let bytes = XLSX.write(original, { type: 'array', bookType: 'xlsx' })
+  for (let i = 0; i < 2; i++) {
+    const book = await createHouseholdExport(XLSX, definition, [source], async () => bytes)
+    const saved = readMarked(book, 'A2')
+    assert.equal(saved.A3.v, 'M-001')
+    assert.equal(saved.C3.v, 'M-001')
+    assert.equal(saved.E3.f, '3+0.25')
+    assert.equal(book.Sheets['询价导出索引'].D2.v, '4')
+    bytes = writeWorkbook(XLSX, book)
+  }
+  assert.deepEqual(raw.A3, { t: 'e', v: 42 })
+})
+
+test('料号栏和可重导副本使用同一个完整值，按型号匹配的询价不附加说明', () => {
+  for (const [materialCode, specification, expected] of [
+    ['001234', 'MODEL-001', '001234'],
+    ['MODEL-A', '', 'MODEL-A'],
+    [null, 'MQ-TEST-010020', 'MQ-TEST-010020'],
+    ['', 'P-TEST-001', 'P-TEST-001'],
+  ]) {
+    const row = { materialCode, specification }
+    assert.equal(inquiryMaterialLabel(row), expected)
+    assert.equal(inquiryMaterialValue(row), expected)
+  }
 })

@@ -1,3 +1,4 @@
+import { inquiryMaterialNote, markInquiryMaterial } from './inquiryMaterial.js'
 import { inquiryTemplateRows, writeInquiryWorkbook } from './inquiryWorkbook.js'
 import { sourceColumns } from './workbookSourceColumns.js'
 import { scrapExample, scrapLinkedPrice, settlementBasePrice, settlementExample, settlementLinkedPrice, workbookExamples } from './workbookExamples.js'
@@ -58,7 +59,7 @@ export const workbookDefinitions = {
     ['voucher_no','凭证编号'],['business_type','来源业务类型'],['document_type','单据类型'],['price_type','价格类型'],
   ], ['单据编号、供应商编码、料号、计量单位、未税单价和币种必填。单价不含税；本表不可填写公式。']),
   inquiry: define('询价', '询价', [
-    ['source.rule.materialCode','料号'],['source.rule.materialName','零件名称'],['source.rule.specification','规格型号'],
+    ['source.rule.materialCode','料号','text',inquiryMaterialNote,'示例-固定'],['source.rule.materialName','零件名称'],['source.rule.specification','规格型号'],
     ['source.rule.supplierName','供方名称'],['source.rule.unit','计量单位'],['source.rule.priceType','价格类型','text','固定价、联动价或区间价'],
     ['source.rule.originalPrice','批量价总价(元)','number'],['price','不含税价格','number'],['source.rule.formula','备注及联动公式'],
     ['source.rule.supplierCode','供应商代码'],
@@ -66,20 +67,19 @@ export const workbookDefinitions = {
     ['_lower','区间下限','number'],['_upper','区间上限','number'],['_price','区间单价(元)','number'],
     ['source.rule.originalFields.毛重(克)','毛重（克）','number','按询价原稿填写，可留空'],
     ['source.rule.originalFields.净重(克)','净重（克）','number','按询价原稿填写，可留空'],
-  ], ['料号和规格型号至少填写一项；没有料号、供方名称和供应商代码时，按实际型号／规格识别，不要补造编码。',
-    '填写表提供无料号、无供方的固定价、联动价和三档区间价示例。按实际报价修改或删除不需要的示例。',
+  ], [inquiryMaterialNote,
     '固定价填写批量价总价；联动价在“不含税价格”保留实际Excel公式和影响因素工作表。',
     '区间价行情因素填写财务基价里的完整名称，例如“1#电解铜”。同一型号和供方的各档分别填一行，型号、供方、行情因素和单位保持一致。没有供方时各档都留空。',
     '区间不含下限、含上限。连续档位的上一档上限等于下一档下限，例如 92500 接 92500。最后一档上限可留空。超过最高档时可按连续等宽的有效档位续算。',
     '区间单价为人民币不含税价，行情因素采用财务含税口径。区间上下限与填写的行情单位一致，例如元/吨。',
     '导出保留原固定价、联动公式和全部区间，可修改后重新导入；导入月份在页面选择。']),
   household: define('家用询价', '明细表2', [
-    ['materialCode','料号'],['materialName','名称'],['specification','规格'],['_unit','单位'],['unitPrice','报价总成本（含两项费用、不含运费）','number'],
+    ['materialCode','料号','text',inquiryMaterialNote,'M-001'],['materialName','名称'],['specification','规格'],['_unit','单位'],['unitPrice','报价总成本（含两项费用、不含运费）','number'],
     ['copperWeight','铜重（克）','number'],['zincWeight','锌重（克）','number'],['householdRate','两项费用比例%','percent','例如8.5%','8.5%'],
     ['stainlessWeight','不锈钢重（克）','number'],['aluminumWeight','铝重（克）','number'],
     ['stainless304Weight','304不锈钢重（克）','number'],['stainless316LWeight','316L不锈钢重（克）','number'],
     ['carbonSteelWeight','碳钢重（克）','number'],['silverWeight','白银重（克）','number'],
-  ], ['工作表可以改名。保留模板中的料号、名称、规格、报价总成本、铜重、锌重列及其位置。两项费用比例按列名识别，列名可带 %。', '普通数值 8.5 或百分比 8.5% 都表示 8.5%。来源年月在上传时选择。']),
+  ], [inquiryMaterialNote, '工作表可以改名。保留模板中的料号、名称、规格、报价总成本、铜重、锌重列及其位置。两项费用比例按列名识别，列名可带 %。', '普通数值 8.5 或百分比 8.5% 都表示 8.5%。来源年月在上传时选择。']),
   linked: define('联动价', 'ImportData', [
     ['priceOrgCode','组织','text','210商用；220板换'],['materialCode','物料代码'],['materialName','物料名称'],
     ['supplierCode','供应商代码'],['supplierName','供应商名称'],['specModel','规格型号'],['unit','单位'],['taxIncluded','是否含税','boolean','填写是或否'],
@@ -105,6 +105,9 @@ export const workbookDefinitions = {
 workbookDefinitions.plate.leadingRows = [['板片材质映射']]
 workbookDefinitions.household.leadingRows = [['', '明细表2']]
 workbookDefinitions.household.exportLeadingRows = workbookDefinitions.household.leadingRows
+workbookDefinitions.household.customizeTemplate = book =>
+  markInquiryMaterial(book, workbookDefinitions.household.sheet, workbookDefinitions.household.leadingRows.length + 1)
+workbookDefinitions.household.customizeExport = workbookDefinitions.household.customizeTemplate
 workbookDefinitions.settlement.leadingRows = [
   ['结算价格填写表'], ['铜（元/公斤）', '', '', 'B列填写预算价；C列填写原稿参考价'], ['锌（元/公斤）', '', ''],
 ]
@@ -275,6 +278,22 @@ workbookDefinitions.cmsScrap.templateRequiredFields = ['materialCode', 'scrapCod
 workbookDefinitions.cmsScrap.templateColumns = workbookDefinitions.cmsScrap.columns
 workbookDefinitions.cmsScrap.columns = workbookDefinitions.cmsScrap.columns.map(column => ({ ...column, field: ({ sourceRowId: 'cmsRecordId', effectiveDate: 'cmsEffectiveDate', postingPeriod: 'cmsPostingPeriod' })[column.field] || column.field }))
 workbookDefinitions.cmsScrap.columns = workbookDefinitions.cmsScrap.columns.filter(column => ["id", "materialCode", "materialName", "materialSpec", "materialUnit", "scrapCode", "scrapName", "scrapSpec", "scrapUnit", "ratio", "effectiveFrom", "effectiveTo", "businessUnitType", "sourceType", "sourceDocNo", "cmsRecordId", "linkDetailId", "cmsPostingPeriod", "cmsEffectiveDate", "approvalTime", "syncTime", "remark", "createdAt", "updatedAt"].includes(column.field))
+
+// 财务补录只填写两方的料号和物料信息。工作台缺项文件继续使用完整 CMS 列序。
+export const scrapMappingWorkbook = {
+  ...workbookDefinitions.cmsScrap,
+  leadingRows: [],
+  templateExamples: [],
+  templateColumns: workbookDefinitions.cmsScrap.templateColumns.filter(column => [
+    'materialCode', 'materialName', 'materialSpec', 'materialUnit',
+    'scrapCode', 'scrapName', 'scrapSpec', 'scrapUnit',
+  ].includes(column.field)),
+  templateNotes: [
+    '从第 2 行起，每行填写一组映射。红色 * 标注的物料料号和回收料号必填。',
+    '两边的品名、规格和单位均为选填。同月再次填写同一组料号时，空白项保留原值。',
+  ],
+}
+
 workbookDefinitions.u9material.columns = workbookDefinitions.u9material.columns.map(column => ({ ...column, field: column.field.replace(/_(?=\d)/g, '') }))
 workbookDefinitions.plate.notes.push('产品应用材质只允许：水氟SUS304、水氟316L、氟氟SUS304、氟氟316L、水水SUS304、水水316L。')
 
@@ -364,7 +383,8 @@ workbookDefinitions.inquiry.templateNotes = [
   ['联动价', 'H 列「不含税价格」保留 Excel 公式，同时保留「影响因素」工作表。'],
   ['区间价填 K–O 列', 'K 行情因素，L 行情单位，M 区间下限，N 区间上限，O 未税区间单价。'],
   ['同一报价的各档', '每档一行。同一料号或型号、同一供方的各档填写相同的行情因素和单位。'],
-  ['没有料号或供方', '无料号时，各档填同一个实际型号，别在型号后加档位编号。无供方时，各档供方名称和代码均留空。'],
+  ['红色 * 料号', inquiryMaterialNote],
+  ['多档报价', '各档使用相同的料号，不加档位编号。无供方时，各档供方名称和代码均留空。'],
   [],
   ['K 列常用行情因素', '照抄下列财务基价全称。其他因素可从财务基价目录复制。', 'L 列单位举例'],
   ['铜价', '1#电解铜', '元/吨'],
@@ -375,11 +395,11 @@ workbookDefinitions.inquiry.templateNotes = [
   ['单位跟上下限一致', '报价区间是 90000 到 100000 元/吨时，L 填「元/吨」，M、N 填 90000、100000。'],
   ['报价用元/公斤时', '同一段也可填 L「元/公斤」，M、N 填 90、100。各档统一用一种单位。'],
   [],
-  ['铜价三档示例', '三行的 C 列都填「示例-区间」，K 都填「1#电解铜」，L 都填「元/吨」。'],
+  ['铜价三档示例', '三行的 A、C 列都填「示例-区间」，K 都填「1#电解铜」，L 都填「元/吨」。'],
   ['铜价第1档', 'M 填 90000，N 填 100000', 'O 填 2'],
   ['铜价第2档', 'M 填 100000，N 填 110000', 'O 填 2.4'],
   ['铜价第3档', 'M 填 110000，N 留空', 'O 填 2.8'],
-  ['锌价两档示例', '两行的 C 列都填同一个实际型号，K 都填「1#锌」，L 都填「元/公斤」。'],
+  ['锌价两档示例', '两行的 A、C 列都填同一个实际型号，K 都填「1#锌」，L 都填「元/公斤」。'],
   ['锌价第1档', 'M 填 25，N 填 30', 'O 填 1.40'],
   ['锌价第2档', 'M 填 30，N 留空', 'O 填 1.65'],
   ['示例数字按实填写', 'M、N 按供应商约定的行情档位，O 填对应的人民币未税单价。行情采用财务含税基价。'],

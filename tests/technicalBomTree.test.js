@@ -36,13 +36,14 @@ test('换料只清理该支的旧决策，单件用量调整保留同支料号�
   assert.deepEqual(uploadSelections(example, '1', { supplyMode: 'MANUFACTURE', unit: '件', itemNo: 'R' })[10], { materialCode: 'B' })
 })
 test('只把所选自制件交给原用料表单，编辑时还原用料，不伪造图库来源', () => {
-  const saved = { bom: { nodes }, versionId: 24, rowVersion: 7 }
+  const saved = { bom: { nodes }, versionId: 24, rowVersion: 7, adoptedNetWeightsG: { M: '11' } }
   const first = materialEditorState(saved, '1')
   assert.equal(first.source.nodes[0].sourceNodeId, '424')
   assert.deepEqual(first.saved.items, [raw])
   const second = materialEditorState(saved, '2.1')
   assert.equal(second.source.nodes.length, 1)
   assert.equal(second.source.nodes[0].sourceNetWeight, '12')
+  assert.equal(second.adoptedNetWeightsG.M, '11')
   assert.equal(second.source.nodes[0].specification, '铜')
   assert.equal(second.source.nodes[0].sourceSequence, '2.1')
   assert.equal(second.source.nodes[0].parentMaterialNo, 'M')

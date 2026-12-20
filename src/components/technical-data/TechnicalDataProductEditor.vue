@@ -241,7 +241,7 @@ const formProps = computed(() => activeModule.value === 'PROFILE' ? { product: p
     previewContext: props.adminDirect && readOnly.value && !props.submissionId
       ? { itemId: product.value.oaFormItemId, accountingMonth: task.value.accountingMonth } : undefined }
   : { productId: product.value.id, editable: editable.value, trial: trialModule.value, oaNo: task.value.oaNo,
-    ...(activeModule.value === 'PACKAGE' ? { month: task.value.accountingMonth, product: product.value.materialNo || product.value.sourceModel, financeAdjustment: financePackage.value } : {}),
+    ...(activeModule.value === 'PACKAGE' ? { quoteItemId: product.value.oaFormItemId, month: task.value.accountingMonth, product: product.value.materialNo || product.value.sourceModel, financeAdjustment: financePackage.value } : {}),
     ...(['PACKAGE', 'SOLDER', 'PRICE'].includes(activeModule.value) ? { priceInspection: {
       demands: currentCheck.value?.priceDemands || [], checking: checkingSources.value,
       pending: inputPending.value, error: sourceError.value } } : {}),

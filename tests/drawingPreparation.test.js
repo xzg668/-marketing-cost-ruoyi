@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { computed, effectScope, ref } from 'vue'
-import { drawingReceipt, resolvedDrawingMismatch, hasCurrentDrawingSource, drawingPreparationView, drawingPreparationIssues } from '../src/utils/drawingPreparation.js'
+import { drawingReceipt, resolvedDrawingMismatch, hasCurrentDrawingSource, drawingPreparationView, drawingPreparationIssues, drawingMaterialsConfirmed } from '../src/utils/drawingPreparation.js'
 import { useDrawingReceipt } from '../src/composables/useDrawingReceipt.js'
 import { effectiveBomCanPrepare } from '../src/utils/quoteEffectiveBom.js'
 
@@ -17,6 +17,19 @@ const detail = () => ({ localTaskId: 11, resultId: 31, productDrawingNo: 'PRODUC
   } })
 const verified = () => ({ ...stored(), current: { ...stored().current, receivedDetailCount: 1, productGroupResolved: true } })
 const blocked = () => ({ state: 'BLOCKED', nodes: [], blockIssues: [{ issueCode: 'SOURCE_INVALID', message: sourceError }] })
+
+test('旧草稿的料号提示只采用同产品、同月、同一份已消费图库的完整匹配结果', () => {
+  const drawing = { ...stored(), workflowStage: 'MAPPING_PENDING', sourceVersionId: 146,
+    current: { ...stored().current, consumedResultId: 31, consumptionState: 'COMPLETE' } }
+  const resolution = { sourceVersionId: '146', productTaskId: '7', accountingMonth: '2026-11', complete: true }
+  assert.equal(drawingMaterialsConfirmed(drawing, resolution), true)
+  for (const change of [{ complete: false }, { sourceVersionId: 147 }, { productTaskId: 8 }, { accountingMonth: '2026-12' }]) {
+    assert.equal(drawingMaterialsConfirmed(drawing, { ...resolution, ...change }), false)
+  }
+  assert.equal(drawingMaterialsConfirmed(drawing, null), false)
+  drawing.current.currentResultId++
+  assert.equal(drawingMaterialsConfirmed(drawing, resolution), false)
+})
 
 test('当前图号和结果核实后保留原文数量，旧失败转入待继续准备，核算门禁仍阻断', () => {
   const data = detail(), before = JSON.stringify(data)

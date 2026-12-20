@@ -3,7 +3,7 @@
     <header class="rule-heading">
       <div>
         <h1>图库图号匹配规则</h1>
-        <p>按顺序给图库图号加后缀，再用完整图号查 U9。后缀都未命中时，查询原图号。</p>
+        <p>先用图库图号查 U9 料号，再按配置顺序查带后缀的图号和原图号。都未命中时，按完整规格匹配。同一步匹配到多个料号时需人工确认。</p>
       </div>
       <el-button type="primary" :disabled="loading || loadFailed" @click="openEditor()">新增规则</el-button>
     </header>

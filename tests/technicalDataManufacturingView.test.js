@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { parse, babelParse } from '@vue/compiler-sfc'
 import { computed, reactive, ref as vueRef } from 'vue'
 import { isDrawingRawAlert } from '../src/utils/technicalDataWorkbench.js'
-import { drawingRawIssue, pendingDrawingNodes, manufacturingNodeRows } from '../src/utils/technicalBomWorkbench.js'
+import { drawingRawIssue, pendingDrawingNodes, manufacturingNodeRows, singlePartScrapWeight } from '../src/utils/technicalBomWorkbench.js'
 import { findModule, isTechnicalModuleStatusOnly } from '../src/utils/technicalDataWorkbench.js'
 
 const source = parse(readFileSync(new URL('../src/views/technical-data/tasks/index.vue', import.meta.url), 'utf8')).descriptor.scriptSetup.content
@@ -59,7 +59,7 @@ const formSource = parse(readFileSync(new URL('../src/components/technical-data/
 const formDeclarations = babelParse(formSource, { sourceType: 'module' }).program.body
 function formHarness(props, response, overrides = {}) {
   const calls = [], state = vueRef(null), draft = reactive({})
-  const deps = { props, state, draft, computed, loading: vueRef(false), saving: vueRef(false), error: vueRef(''),
+  const deps = { props, state, draft, computed, singlePartScrapWeight, loading: vueRef(false), saving: vueRef(false), error: vueRef(''),
     isDrawingRawAlert, drawingRawIssue, manufacturingNodeRows, rawResults: reactive({}), rawFieldKeys: reactive({}), rawFields: new Map(), candidates: reactive({}), reported: reactive({}), pendingReports: new Map(), codeChecks: new Map(), noticeErrors: reactive({}), supplyFields: new Map(),
     rawDirty: vueRef(false), supplyDirty: vueRef(false), pendingMode: vueRef(null), visibleSupplies: vueRef([]), editKnown: vueRef(false), options: reactive({}), rawMaterialCodes: reactive({}), emit: () => {}, ElMessage: { success: () => {} },
     fetchQuoteTechnicalDataManufacturing: async (...args) => { calls.push(['quote', ...args]); return response },
@@ -69,10 +69,10 @@ function formHarness(props, response, overrides = {}) {
     recordTechnicalScrapGap: async (...args) => { calls.push(['gap', ...args]); return { missing: args[1].action === 'NOTIFY', noticeId: args[1].action === 'NOTIFY' ? 91 : null } },
     saveTechnicalDataManufacturing: async (...args) => { calls.push(['save', ...args]); return { ...response, issues: [] } }, ...overrides }
   const body = formDeclarations.filter(node =>
-    node.type === 'FunctionDeclaration' && ['install', 'load', 'currentInput', 'save', 'displayValue', 'netWeightGrams', 'changed', 'rawMaterialChanged', 'clear', 'rawInput','readSupplyRaw','setRaw', 'rawResult', 'autoScrap','matchesNotice','canNotify','reflectCodeMapping','syncGap','reportMissing','confirmRaw','findScrapForSpec','switchBasis','withdrawGap','recheckScrap','lookupRaw','lookupEnteredMaterial','onlyScrap'].includes(node.id.name)
-    || node.type === 'VariableDeclaration' && ['canEdit', 'canFill', 'editableRows', 'visibleRows', 'visibleSaved', 'visibleIssues', 'routineIssues'].includes(node.declarations[0].id.name)
+    node.type === 'FunctionDeclaration' && ['install', 'load', 'currentInput', 'save', 'displayValue', 'appliedWeightGrams', 'netWeightGrams', 'changed', 'rawMaterialChanged', 'clear', 'rawInput','readSupplyRaw','setRaw', 'rawResult', 'autoScrap','matchesNotice','canNotify','reflectCodeMapping','syncGap','reportMissing','confirmRaw','findScrapForSpec','switchBasis','withdrawGap','recheckScrap','lookupRaw','lookupEnteredMaterial','onlyScrap'].includes(node.id.name)
+    || node.type === 'VariableDeclaration' && ['canEdit', 'canFill', 'editableRows', 'visibleRows', 'visibleSaved', 'visibleIssues', 'routineIssues', 'scrapWeights'].includes(node.declarations[0].id.name)
   ).map(node => formSource.slice(node.start, node.end)).join('\n')
-  const methods = new Function(...Object.keys(deps), `${body}; return { load, save, canEdit, canFill, editableRows, displayValue, netWeightGrams, rawMaterialChanged, clear, setRaw, rawResult, autoScrap, currentInput, visibleRows, readSupplyRaw, confirmRaw, switchBasis, recheckScrap, reportMissing, withdrawGap, canNotify, onlyScrap, lookupEnteredMaterial, visibleSaved, visibleIssues }`)(...Object.values(deps))
+  const methods = new Function(...Object.keys(deps), `${body}; return { load, save, canEdit, canFill, editableRows, displayValue, netWeightGrams, rawMaterialChanged, clear, setRaw, rawResult, autoScrap, currentInput, visibleRows, readSupplyRaw, confirmRaw, switchBasis, recheckScrap, reportMissing, withdrawGap, canNotify, onlyScrap, lookupEnteredMaterial, visibleSaved, visibleIssues, scrapWeights }`)(...Object.values(deps))
   return { ...methods, calls, state, draft, options: deps.options, candidates: deps.candidates, reported: deps.reported, error: deps.error, pendingMode: deps.pendingMode, visibleSupplies: deps.visibleSupplies }
 }
 
@@ -166,6 +166,41 @@ test('assigned admin can try the live manufacturing fields without saving or rep
   assert.deepEqual(h.calls, [['product', 234, undefined]])
   h.state.value.historical = true
   assert.equal(h.canFill.value, false)
+})
+
+test('技术更正自动净重时按新值试算废料，保留原重，保存传克', async () => {
+  const node = { sourceNodeId: 8, state: 'MISSING_RAW', sourceNetWeight: '0.064', sourceNetWeightUnit: 'kg' }
+  const h = formHarness({ productId: 15, editable: true }, {
+    editable: true, source: { sourceVersionId: 14, fingerprint: 'same', nodes: [node] },
+  })
+  await h.load()
+  Object.assign(h.draft[8], { rawMaterialNo: 'RAW', grossWeightKg: '0.070', processType: '原材料加工' })
+  assert.equal(h.scrapWeights.value[8].text, '单件废料重 6 g（毛重 − 净重）')
+  h.draft[8].netWeightG = '62'
+  assert.equal(h.scrapWeights.value[8].text, '单件废料重 8 g（毛重 − 净重）')
+  assert.equal(h.currentInput().items[0].netWeightG, '62')
+  assert.equal(h.netWeightGrams(node), '64')
+  h.draft[8].netWeightG = '71'
+  assert.equal(h.scrapWeights.value[8].invalid, true)
+})
+
+test('重新打开沿用更正值，新单采用生效值，不能把自动带出值作为技术员的新输入', async () => {
+  const source = { nodes: [{ sourceNodeId: 8, parentMaterialNo: 'A', state: 'MISSING_RAW', sourceNetWeight: '63', sourceNetWeightUnit: 'g' }] }
+  const active = formHarness({ productId: 16, editable: true }, { editable: true, source, adoptedNetWeightsG: { A: '62' } })
+  await active.load()
+  assert.deepEqual(active.currentInput().items, [])
+  Object.assign(active.draft[8], { rawMaterialNo: 'RAW', grossWeightKg: '0.070', processType: '原材料加工' })
+  assert.equal(active.scrapWeights.value[8].text, '单件废料重 8 g（毛重 − 净重）')
+  assert.equal(active.currentInput().items[0].netWeightG, undefined)
+  active.draft[8].netWeightG = '0'
+  await assert.rejects(() => active.readSupplyRaw(8), /单件净重/)
+  const saved = { items: [{ parentSourceNodeId: '8', parentMaterialNo: 'A', rawMaterialNo: 'RAW', grossWeightKg: '0.070',
+    evidence: { sourceNetWeight: '64', sourceNetWeightUnit: 'g', netWeightChange: { beforeG: '64', afterG: '61' } } }] }
+  const old = formHarness({ productId: 16, editable: true, trial: false }, { editable: false, historical: true, saved })
+  await old.load()
+  assert.equal(old.canFill.value, false)
+  assert.equal(old.draft[8].netWeightG, '61')
+  assert.equal(old.scrapWeights.value[8].text, '单件废料重 9 g（毛重 − 净重）')
 })
 
 test('single part net weight displays in grams for live and saved kilogram values', () => {

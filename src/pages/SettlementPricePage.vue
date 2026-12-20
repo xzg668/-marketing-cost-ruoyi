@@ -3,7 +3,8 @@
     <el-card>
       <template #header><div class="heading"><div><h2>结算价格</h2><p>商用与板换共用结算规则；发布商用基价或导入原稿时，生成并保存对应月份的结算价格。</p></div><div>
         <el-button v-if="returnTo" @click="router.push(returnTo)">返回报价核算</el-button>
-        <WorkbookActions kind="settlement" :fetch-page="exportSettlementRows" :query="{ priceMonth: month, materialCode, priceType, specModel }" import-permission="price:settlement:import" />
+        <SettlementTemplateButton v-if="canImport" />
+        <WorkbookActions kind="settlement" :show-template="false" :fetch-page="exportSettlementRows" :query="{ priceMonth: month, materialCode, priceType, specModel }" import-permission="price:settlement:import" />
         <el-button v-if="canImport" @click="historyOpen = true">导入记录</el-button>
         <el-button v-hasPermi="['price:settlement:import']" type="primary" @click="importOpen = true">导入原稿</el-button>
       </div></div></template>
@@ -36,7 +37,8 @@
       </el-table>
     </el-card>
     <PriceImportHistory v-if="canImport && scope" v-model="historyOpen" :scope="scope"
-      :fetch="fetchSettlementImports" :download="downloadSettlementOriginal"
+      search-placeholder="文件名、来源月份、料号、品名或型号"
+      :fetch="fetchSettlementImports" :download="downloadSettlementRecord"
       :withdraw-batch="voidSettlementImport" @withdrawn="withdrawn" />
     <SettlementImportDialog v-model="importOpen" :price-month="month" @imported="imported" />
     <SettlementPriceDetail v-model="detailOpen" :entry="selected" :price-month="month" />
@@ -49,11 +51,12 @@ import PriceImportHistory from '../components/PriceImportHistory.vue'
 import WorkbookActions from '../components/WorkbookActions.vue'
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import SettlementTemplateButton from '../components/settlement/SettlementTemplateButton.vue'
 import SettlementImportDialog from '../components/settlement/SettlementImportDialog.vue'
 import SettlementPriceDetail from '../components/settlement/SettlementPriceDetail.vue'
 import { useUserStore } from '../store/modules/user'
 import { inquiryScope } from './householdInquiryUtils'
-import { fetchSettlementPrices, fetchSettlementImports, voidSettlementImport, downloadSettlementOriginal } from '../api/settlementPrices'
+import { fetchSettlementPrices, fetchSettlementImports, voidSettlementImport, downloadSettlementRecord } from '../api/settlementPrices'
 import { displayDecimal, modeLabel, typeLabel, settlementMonth, settlementReturnTo } from './settlementPriceUtils'
 const route = useRoute(), router = useRouter()
 const user = useUserStore()

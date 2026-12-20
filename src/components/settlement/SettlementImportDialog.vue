@@ -1,17 +1,26 @@
 <template>
   <el-dialog v-model="visible" title="导入结算价格原稿" destroy-on-close width="900px" :close-on-click-modal="false" :before-close="close">
-    <el-alert title="结算联动价引用商用财务已发布的铜锌基价，原表基价仅供对照。按月追加原稿，未提供的料号继续沿用已有规则。" type="info" :closable="false" />
-    <WorkbookActions kind="settlement" />
+    <div class="template-actions">
+      <SettlementTemplateButton />
+      <WorkbookActions kind="settlement" template-label="下载旧版模板" />
+      <span>已有原稿仍可导入。示例在简版第二张表。</span>
+    </div>
+    <div class="guidance">
+      <p><strong>固定价</strong>　只填料号、料品名称、价格类型和给定价。</p>
+      <p><strong>联动价</strong>　再填计划价、上浮倍率、铜重和表头铜锌基价。锌重空白按 0 克，无需写公式。</p>
+      <p>联动核算使用商用财务已发布的基价。本次未提供的料号继续沿用已有规则。</p>
+    </div>
     <el-form label-width="100px" :disabled="busy" class="import-form">
       <el-form-item label="导入月份"><el-date-picker v-model="month" type="month" value-format="YYYY-MM" :clearable="false" @change="preview = null" /></el-form-item>
       <el-form-item label="原稿文件"><input aria-label="结算原稿文件" type="file" accept=".xls,.xlsx" :disabled="busy" @change="selectFile" /></el-form-item>
     </el-form>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <section v-if="preview" aria-label="导入预览">
-      <p>来源 {{ preview.workbook.sourceRows.length }} 行，合并为 {{ preview.workbook.rules.length }} 条价格；结算固定价 {{ fixedCount }} 条，结算联动价 {{ preview.workbook.rules.length - fixedCount }} 条。</p>
-      <el-alert title="新版四位小数公式采用原稿重量，空白锌重按0克计算并保留原始空白；铜重缺失时请修正原稿后重新导入。原稿重量变化时生成新版本，同一原稿重导保留已有版本。" type="info" :closable="false" />
+      <p>共 {{ preview.workbook.sourceRows.length }} 行，合并为 {{ preview.workbook.rules.length }} 条价格，其中固定价 {{ fixedCount }} 条，联动价 {{ preview.workbook.rules.length - fixedCount }} 条。</p>
+      <el-alert v-if="fixedCount < preview.workbook.rules.length" title="新版四位小数公式采用原稿重量，空白锌重按0克计算并保留原始空白；铜重缺失时请修正原稿后重新导入。原稿重量变化时生成新版本，同一原稿重导保留已有版本。" type="info" :closable="false" />
       <el-table :data="preview.workbook.rules" height="280" size="small">
         <el-table-column prop="materialCode" label="料号" width="130" />
+        <el-table-column prop="materialName" label="料品名称" min-width="130" show-overflow-tooltip />
         <el-table-column label="类型" width="120"><template #default="{ row }">{{ typeLabel(row.priceType) }}</template></el-table-column>
         <el-table-column label="给定价"><template #default="{ row }">{{ displayDecimal(row.givenPrice) }}</template></el-table-column>
         <el-table-column label="重量处理" width="190"><template #default="{ row }">{{ importWeightStatus(row) }}</template></el-table-column>
@@ -26,6 +35,7 @@
   </el-dialog>
 </template>
 <script setup>
+import SettlementTemplateButton from './SettlementTemplateButton.vue'
 import WorkbookActions from '../WorkbookActions.vue'
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -59,4 +69,8 @@ async function confirm() {
   finally { busy.value = false }
 }
 </script>
-<style scoped>.import-form { margin-top: 20px; }</style>
+<style scoped>
+.template-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; color: #606266; font-size: 13px; }
+.guidance { background: #f3f7fb; padding: 10px 14px; border-radius: 4px; margin: 14px 0 18px; color: #35435a; }
+.guidance p { margin: 3px 0; line-height: 1.7; }
+</style>

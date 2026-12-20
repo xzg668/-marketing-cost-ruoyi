@@ -1,8 +1,9 @@
+import { inquiryMaterialValue, markInquiryMaterial } from './inquiryMaterial.js'
 import { excelCell } from './workbookTransfer.js'
 
 const copperMarketName = '1#电解铜'
 const common = (specification, priceType) => ({ source: { rule: {
-  materialCode: '', materialName: '示例零件', specification, supplierName: '', supplierCode: '', unit: '件', priceType,
+  materialCode: specification, materialName: '示例零件', specification, supplierName: '', supplierCode: '', unit: '件', priceType,
 } } })
 
 export function inquiryTemplateRows() {
@@ -32,7 +33,7 @@ export function writeInquiryWorkbook(book, XLSX, definition, rows) {
     for (const [index, band] of (rule.range?.bands || [null]).entries()) {
       const weight = entry.rangeWeights?.[index]
       const fields = rule.originalFields || {}
-      const values = [rule.materialCode, rule.materialName, rule.specification, rule.supplierName,
+      const values = [inquiryMaterialValue(rule), rule.materialName, rule.specification, rule.supplierName,
         rule.unit, rule.priceType, rule.priceType === '固定价' ? rule.originalPrice : '',
         rule.priceType === '固定价' ? rule.originalPrice : '', rule.formula || '', rule.supplierCode || '',
         rule.range?.factorKey || '', rule.range?.marketUnit || '', band?.lower ?? '', band?.upper ?? '', band?.price ?? '',
@@ -57,6 +58,7 @@ export function writeInquiryWorkbook(book, XLSX, definition, rows) {
   sheet['!ref'] = XLSX.utils.encode_range({ r: 0, c: 0 }, { r: Math.max(1, outputRow - 1), c: columns.length - 1 })
   sheet['!cols'] = columns.map(() => ({ wch: 22 }))
   book.Sheets[definition.sheet] = sheet
+  markInquiryMaterial(book, definition.sheet, 1)
   if (factors.length > 1) {
     const values = XLSX.utils.aoa_to_sheet(factors)
     values['!cols'] = [{ wch: 32 }, { wch: 22 }]

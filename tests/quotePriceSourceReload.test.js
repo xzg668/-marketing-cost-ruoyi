@@ -19,7 +19,7 @@ function methods(names, deps) {
 test('a summary reload invalidates the memo for the unsaved gap details', async () => {
   const summary = { readiness: { status: 'PARTIAL', gapCount: 5 }, gaps: { records: [] } }
   const deps = {
-    oaNo: ref('OA'), itemId: ref('162'), pricePrepareReadRequest: 0, currentTechnicalTree: ref(false), historyViewMode: ref(false), workbench: ref({ periodMonth: '2026-11' }),
+    oaNo: ref('OA'), itemId: ref('162'), pricePrepareReadRequest: 0, previewBomPrices: ref(false), historyViewMode: ref(false), workbench: ref({ periodMonth: '2026-11' }),
     pricePrepare: ref({ gaps: { records: [{ gapMaterialCode: '301260158' }] } }),
     pricePrepareLoading: ref(false), autoPriceSourceCheckedKey: ref('OA|162|2026-11'),
     fetchQuotePricePrepare: async () => summary, emptyPricePrepareResponse: () => ({}),
@@ -34,7 +34,7 @@ test('a summary reload invalidates the memo for the unsaved gap details', async 
 test('旧产品迟到的财务缺口不能覆盖新产品或历史页', async () => {
   let finish
   const deps = {
-    oaNo: ref('OA'), itemId: ref('718'), pricePrepareReadRequest: 0, currentTechnicalTree: ref(false), historyViewMode: ref(false),
+    oaNo: ref('OA'), itemId: ref('718'), pricePrepareReadRequest: 0, previewBomPrices: ref(false), historyViewMode: ref(false),
     workbench: ref({ periodMonth: '2026-11' }), pricePrepare: ref({}), pricePrepareLoading: ref(false),
     autoPriceSourceCheckedKey: ref(''), fetchQuotePricePrepare: () => new Promise(resolve => { finish = resolve }),
   }
@@ -76,11 +76,11 @@ for (const history of [false, true]) {
   })
 }
 
-test('只有已生效技术树和取价权限同时满足时才读取本月的两组试算', async () => {
+test('只有计价树允许预览且有取价权限时才读取本月的两组试算', async () => {
   for (const allowed of [true, false]) {
     const calls = []
     const deps = {
-      currentTechnicalTree: ref(true), canCheckGapMaterials: ref(allowed), pricingBomReadyForNextStep: ref(true),
+      previewBomPrices: ref(true), canCheckGapMaterials: ref(allowed), pricingBomReadyForNextStep: ref(true),
       oaNo: ref('OA'), itemId: ref('11'), workbench: ref({ periodMonth: '2026-12' }), pricePrepareReadRequest: 0,
       historyViewMode: ref(false), pricePrepareLoading: ref(false), pricePrepare: ref(null),
       autoPriceSourceCheckedKey: ref(''), priceSourceAutoCheckKey: () => 'OA|11|2026-12',

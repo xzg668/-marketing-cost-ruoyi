@@ -6,7 +6,7 @@
   >
     <template #actions>
       <div class="mapping-upload-actions">
-        <WorkbookActions kind="cmsScrap" :definition="mappingWorkbook" :show-template="canMaintain" :fetch-page="fetchCmsMaterialScrapRefsCurrent" :query="pagedParams()" page-key="current" size-key="size" />
+        <WorkbookActions kind="cmsScrap" :definition="scrapMappingWorkbook" :show-template="canMaintain" :fetch-page="fetchCmsMaterialScrapRefsCurrent" :query="pagedParams()" page-key="current" size-key="size" />
         <el-upload v-if="canMaintain"
           :auto-upload="false"
           :show-file-list="false"
@@ -36,11 +36,40 @@
     </template>
 
     <section v-if="canMaintain" class="mapping-entry">
-      <h2>补充废料映射</h2>
-      <el-form inline @submit.prevent="saveMapping">
-        <el-form-item label="原材料料号"><el-input v-model.trim="entry.materialCode" aria-label="待保存的原材料料号" maxlength="64" /></el-form-item>
-        <el-form-item label="回收料号"><el-input v-model.trim="entry.scrapCode" aria-label="待保存的回收料号" maxlength="64" /></el-form-item>
-        <el-button type="primary" native-type="submit" :disabled="saving || !entry.materialCode || !entry.scrapCode" :loading="saving">保存映射</el-button>
+      <el-form :disabled="saving" @submit.prevent="saveMapping">
+        <div class="entry-heading">
+          <h2>补充废料映射</h2>
+          <span>两个料号必填，其余选填。同月补填同一组料号时，留空保留原值。</span>
+        </div>
+        <div class="entry-row">
+          <el-form-item label="原材料料号" required>
+            <el-input v-model.trim="entry.materialCode" aria-label="待保存的原材料料号" maxlength="64" />
+          </el-form-item>
+          <el-form-item label="名称">
+            <el-input v-model.trim="entry.materialName" aria-label="原材料名称" maxlength="180" placeholder="选填" />
+          </el-form-item>
+          <el-form-item label="规格">
+            <el-input v-model.trim="entry.materialSpec" aria-label="原材料规格" maxlength="255" placeholder="选填" />
+          </el-form-item>
+          <el-form-item label="单位">
+            <el-input v-model.trim="entry.materialUnit" aria-label="原材料单位" maxlength="32" placeholder="选填" />
+          </el-form-item>
+        </div>
+        <div class="entry-row">
+          <el-form-item label="回收料号" required>
+            <el-input v-model.trim="entry.scrapCode" aria-label="待保存的回收料号" maxlength="64" />
+          </el-form-item>
+          <el-form-item label="名称">
+            <el-input v-model.trim="entry.scrapName" aria-label="回收废料名称" maxlength="180" placeholder="选填" />
+          </el-form-item>
+          <el-form-item label="规格">
+            <el-input v-model.trim="entry.scrapSpec" aria-label="回收废料规格" maxlength="255" placeholder="选填" />
+          </el-form-item>
+          <el-form-item label="单位">
+            <el-input v-model.trim="entry.scrapUnit" aria-label="回收废料单位" maxlength="32" placeholder="选填" />
+          </el-form-item>
+        </div>
+        <el-button class="entry-save" type="primary" native-type="submit" :disabled="saving || !entry.materialCode || !entry.scrapCode" :loading="saving">保存映射</el-button>
       </el-form>
     </section>
     <el-alert v-if="importFeedback" :title="importFeedback" :type="importWarning ? 'warning' : 'success'" :closable="false" show-icon />
@@ -116,7 +145,7 @@ import {
 import BasePagination from '../components/BasePagination.vue'
 import CmsCostPageShell from '../components/CmsCostPageShell.vue'
 import { useUserStore } from '../store/modules/user'
-import { workbookDefinitions } from '../utils/workbookCatalog'
+import { scrapMappingWorkbook } from '../utils/workbookCatalog'
 import { getCmsCostUploadFile, getCmsCostUploadFileName, validateCmsCostFile } from '../api/cmsCost'
 import {
   addCmsMaterialScrapRef,
@@ -139,13 +168,10 @@ const filters = reactive({
 })
 const user = useUserStore()
 const canMaintain = computed(() => user.permissions.some(p => ['*:*:*', 'cms:cost:import', 'cms:scrap-ref:import'].includes(p)))
-const entry = reactive({ materialCode: filters.materialCode, scrapCode: '' })
+const entry = ref({ materialCode: filters.materialCode, scrapCode: '' })
 const saving = ref(false)
 const importFeedback = ref('')
 const importWarning = ref(false)
-const mappingWorkbook = { ...workbookDefinitions.cmsScrap, leadingRows: [], templateExamples: [],
-  templateColumns: workbookDefinitions.cmsScrap.templateColumns.filter(c => ['materialCode', 'scrapCode'].includes(c.field)),
-  templateNotes: ['红色 * 为必填。在表头下每行填写一组原材料料号和回收料号。'] }
 const currentRows = ref([])
 const currentTotal = ref(0)
 const currentPage = ref(1)
@@ -214,15 +240,16 @@ function handleUploadChange(file) {
 }
 
 async function saveMapping() {
-  if (saving.value || !canMaintain.value || !entry.materialCode || !entry.scrapCode) return
-  const values = { ...entry }
+  const { materialCode, scrapCode } = entry.value
+  if (saving.value || !canMaintain.value || !materialCode || !scrapCode) return
   saving.value = true
   try {
-    await addCmsMaterialScrapRef(values)
-    Object.assign(filters, { ...values, periodMonth: '', keyword: '' })
+    await addCmsMaterialScrapRef({ ...entry.value })
+    Object.assign(filters, { materialCode, scrapCode, periodMonth: '', keyword: '' })
+    entry.value = { materialCode: queryString('materialCode'), scrapCode: '' }
     currentPage.value = 1
     await fetchRows()
-    ElMessage.success(`映射已保存：${values.materialCode} → ${values.scrapCode}`)
+    ElMessage.success(`映射已保存：${materialCode} → ${scrapCode}`)
   } catch (error) {
     ElMessage.error(error.message || '映射保存失败')
   } finally {
@@ -262,10 +289,11 @@ watch(
   () => route.query.materialCode,
   (value) => {
     const materialCode = Array.isArray(value) ? String(value[0] || '') : String(value || '')
-    entry.materialCode = materialCode
-    entry.scrapCode = ''
-    if (materialCode !== filters.materialCode) {
+    entry.value = { materialCode, scrapCode: '' }
+    if (materialCode !== filters.materialCode || filters.scrapCode || filters.keyword) {
       filters.materialCode = materialCode
+      filters.scrapCode = ''
+      filters.keyword = ''
       currentPage.value = 1
       fetchRows()
     }
@@ -309,8 +337,33 @@ onMounted(fetchRows)
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
-.mapping-entry h2 { font-size: 16px; margin: 0 0 12px; }
-.mapping-entry { margin-bottom: 12px; }
+.mapping-entry { container-type: inline-size; margin-bottom: 20px; }
+.mapping-entry .el-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px 16px; }
+.entry-heading { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 6px 16px; flex-wrap: wrap; }
+.entry-heading h2 { margin: 0; font-size: 16px; color: #1f2937; }
+.entry-heading span { color: #5f6b7a; font-size: 13px; line-height: 1.5; }
+.entry-row {
+  grid-column: 1;
+  display: grid;
+  grid-template-columns: 1.15fr 1.1fr 1.25fr 0.65fr;
+  gap: 12px 16px;
+}
+.entry-row .el-form-item { min-width: 0; margin: 0; }
+.entry-row :deep(.el-form-item__label) { width: 44px; color: #344256; }
+.entry-row .el-form-item:first-child :deep(.el-form-item__label) { width: 96px; }
+.entry-save { grid-column: 2; grid-row: 3; }
+
+@container (max-width: 940px) {
+  .mapping-entry .el-form { grid-template-columns: minmax(0, 1fr); }
+  .entry-row { grid-template-columns: 1fr 1fr; }
+  .entry-row :deep(.el-form-item__label) { width: 96px; }
+  .entry-save { grid-column: 1; grid-row: auto; justify-self: end; }
+}
+@container (max-width: 560px) {
+  .entry-row { grid-template-columns: 1fr; gap: 8px; }
+  .entry-row + .entry-row { padding-top: 12px; border-top: 1px solid #e5eaf3; }
+  .entry-save { justify-self: stretch; }
+}
 
 .mapping-upload-actions {
   display: flex;
