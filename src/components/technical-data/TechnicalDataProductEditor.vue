@@ -10,6 +10,7 @@
       <el-alert v-if="refreshError" :title="refreshError" type="warning" :closable="false" show-icon />
       <el-alert v-if="trialModule" title="当前由技术员办理。可以在这里试填，退出后丢弃试填内容。" type="info" :closable="false" />
       <el-alert v-else-if="readOnly && !financePackage" :title="submissionId ? '正在查看本次提交的资料' : adminDirect ? '正在查看办理人已保存的资料' : '已提交资料可查看，待补录板块可预览填写页。'" type="info" :closable="false" />
+      <el-alert v-else-if="pendingVacuumApproval" title="本款真空炉用电需分派给技术员，领导审批后入表。管理员可保存草稿，不能直接提交生效。" type="info" :closable="false" />
       <el-alert v-else-if="directEntry" title="提交前可继续修改。提交后资料直接用于报价核算，无需 OA 审批。" type="info" :closable="false" />
       <main ref="editorViewport" class="product-editor" v-loading="loading">
         <template v-if="product">
@@ -80,7 +81,7 @@
           <el-button v-if="financePackage" type="primary" :loading="busy" :disabled="loading || !dirty || !formRef?.canSave" @click="save(false)">保存</el-button>
           <el-button v-else-if="editable && needsSave && (!formRef?.autoSaveBom || dirty)" :loading="busy" :disabled="loading || !formRef?.canSave" @click="save(false)">保存草稿</el-button>
           <el-button v-if="!assignedDirectEntry && !financePackage" :type="directEntry && confirmationReady ? 'default' : 'primary'" :loading="busy" :disabled="loading || needsSave && !formRef?.canSave" @click="save(true)">{{ nextActionLabel }}</el-button>
-          <el-button v-if="directEntry" type="primary" :loading="confirming" :disabled="loading || busy || dirty || !assignedDirectEntry && !confirmationReady" @click="confirmSave">提交补录并生效</el-button>
+          <el-button v-if="directEntry && !pendingVacuumApproval" type="primary" :loading="confirming" :disabled="loading || busy || dirty || !assignedDirectEntry && !confirmationReady" @click="confirmSave">提交补录并生效</el-button>
         </div>
       </footer>
     </template>
@@ -131,6 +132,8 @@ const directEntry = computed(() => assignedDirectEntry.value || props.adminDirec
   || task.value?.sourceSystem === 'QUOTE_ADMIN_DIRECT' && ['PENDING', 'IN_PROGRESS'].includes(task.value.taskStatus)
     && workflow.value?.editableModules?.length > 0
 ))
+const pendingVacuumApproval = computed(() => directEntry.value && product.value?.modules?.some(m =>
+  m.required && m.requirementReasonCode?.startsWith('PLATE_VACUUM_') && !['SUBMITTED', 'APPROVED'].includes(m.moduleStatus)))
 const adminDraftEntry = computed(() => workflow.value?.canAdminister && !directEntry.value && workflow.value.editableModules?.length > 0)
 const readOnly = computed(() => Boolean(props.submissionId || workflow.value?.canViewSupplementOverview
   && !(directEntry.value && workflow.value?.editableModules?.length) && !adminDraftEntry.value))
@@ -272,7 +275,9 @@ async function load(autoCheck = true, reconcileGaps = false, fresh = false) {
     const financeOnly = state.canViewSupplementOverview && !state.canAdminister && state.editableModules?.includes('PACKAGE')
     if (reconcileGaps && !financeOnly && !props.productFeeScope && !props.submissionId && detail.externalTaskStatus === 'PUBLISHED'
         && state.editableModules?.length && detail.products[0]?.modules.some(module =>
-          !module.currentVersionId && !module.assigneeUserId && (
+          module.moduleType === 'AUXILIARY' && state.editableModules.includes('AUXILIARY')
+            && !module.requirementReasonCode?.startsWith('PLATE_VACUUM_')
+          || !module.currentVersionId && !module.assigneeUserId && (
             !module.required && ['PROFILE', 'AUXILIARY', 'SOLDER'].includes(module.moduleType)
             || module.requirementReasonCode?.startsWith('SHARED_MODULE_')
             || ['PRICE_SHARED_SAVED', 'PRICE_WAIT_ORIGINAL_OWNER'].includes(module.requirementReasonCode)

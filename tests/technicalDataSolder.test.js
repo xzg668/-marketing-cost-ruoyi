@@ -42,3 +42,19 @@ test('同料号不同 BOM 发生位置保留，删除一个位置不会删除另
   form.items.splice(0, 1)
   assert.deepEqual(solderPayload('REFERENCE', form, 0).items, [{ itemKey: 'U9:2', quantityPerProduct: '0.0001' }])
 })
+
+test('板换只缺满炉数时无需再次录入焊料，型号和金额不由客户端提交', () => {
+  const only = 'PLATE_VACUUM_ONLY'
+  const form = { reference, items: [solderRow(sourceRow)] }
+  assert.deepEqual(solderPayload(only, form, 7, { choice: 'YES', quantity: '240', model: '伪造', amount: 0 }),
+    { expectedVersion: 7, entryMode: only, items: [], vacuumChoice: 'YES', vacuumQuantity: 240 })
+  assert.deepEqual(solderPayload(only, form, 8, { choice: 'NO', quantity: '240' }),
+    { expectedVersion: 8, entryMode: only, items: [], vacuumChoice: 'NO' })
+  assert.deepEqual(solderPayload('NONE', form, 9, { choice: 'YES', quantity: '240' }),
+    { expectedVersion: 9, entryMode: 'NONE', items: [], vacuumChoice: 'YES', vacuumQuantity: 240 })
+  assert.throws(() => solderPayload(only, form, 1), /请选择是否需要真空炉用电/)
+  for (const quantity of ['', '0', '-1', '1.1', '2147483648', '1e2']) {
+    assert.throws(() => solderPayload('REFERENCE', form, 1, { choice: 'YES', quantity }), /N 必须为正整数/)
+  }
+  assert.equal(solderPayload('REFERENCE', form, 1, { choice: 'NO' }).items.length, 1)
+})

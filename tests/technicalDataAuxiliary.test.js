@@ -63,3 +63,25 @@ test('manual auxiliary saves one exact amount with a distinct source key', () =>
     expectedVersion: 2, entryMode: 'MANUAL', items: [{ itemKey: 'MANUAL_AUXILIARY', amount: '0.03170001' }],
   })
 })
+
+test('板换只缺用电时只提交明确选择和满炉数，免收时去掉残留数量', () => {
+  const power = (choice, quantity) => auxiliaryPayload('PLATE_VACUUM_ONLY', null, 3, { choice, quantity })
+  assert.throws(() => power('', ''), /是否需要真空炉用电/)
+  for (const n of ['', '0', '-1', '1.2', '2147483648']) assert.throws(() => power('YES', n), /正整数/)
+  assert.deepEqual(power('YES', '240'), {
+    expectedVersion: 3, entryMode: 'PLATE_VACUUM_ONLY', items: [], vacuumChoice: 'YES', vacuumQuantity: 240,
+  })
+  assert.deepEqual(power('NO', '240'), {
+    expectedVersion: 3, entryMode: 'PLATE_VACUUM_ONLY', items: [], vacuumChoice: 'NO',
+  })
+})
+
+test('板换辅料与用电一起补录时保留原辅料金额，不把满炉数或用电费放入辅料行', () => {
+  const form = manualAuxiliary('1.25')
+  const plain = auxiliaryPayload('MANUAL', form, 7)
+  const filled = auxiliaryPayload('MANUAL', form, 7, { choice: 'YES', quantity: '240' })
+  assert.deepEqual(filled, { ...plain, vacuumChoice: 'YES', vacuumQuantity: 240 })
+  assert.equal(filled.items[0].amount, '1.25')
+  assert.equal(filled.items.length, 1)
+  assert.equal('vacuumChoice' in plain, false)
+})

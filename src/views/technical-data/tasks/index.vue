@@ -252,7 +252,7 @@ import TechnicalDataEntryPreviewDialog from '../../../components/technical-data/
 import { feeEntryRoute } from '../../../utils/quoteProductFeeEntry'
 import { currentTechnicalModule, startTechnicalSourceRefresh } from '../../../utils/technicalDataCurrentSources'
 import { showErrorOnce } from '../../../utils/errorHandler'
-import { compressorPriceOnly, findModule, moduleName, unassignedModulePresentation, modulePresentation, technicalModuleSummary, isTechnicalModuleStatusOnly, taskStatusLabel, taskStatusType, workbenchRowKey, canDispatchWorkbenchRow, canReturnRow, workbenchBatch, workbenchDispatchRow, needsBomPriceCheck, isTechnicalDataAdmin } from '../../../utils/technicalDataWorkbench'
+import { compressorPriceOnly, findModule, moduleName, unassignedModulePresentation, modulePresentation, technicalModuleSummary, isTechnicalModuleStatusOnly, taskStatusLabel, taskStatusType, workbenchRowKey, canDispatchWorkbenchRow, canReturnRow, workbenchBatch, workbenchDispatchRow, needsBomPriceCheck, onlyVacuumPower, isTechnicalDataAdmin } from '../../../utils/technicalDataWorkbench'
 
 import { TECHNICAL_WORKBENCH_COLUMNS, bomEntryModule, bomModuleStates, hasEditableModuleDraft, isBomModule } from '../../../utils/technicalBomWorkbench.js'
 
@@ -592,6 +592,9 @@ function moduleAction(row, code) {
   }
   if (code === 'MANUFACTURING' && !row.editableModules.includes(code)) return '查看明细'
   if (isUnassigned(row)) return findModule(row.product, code)?.required ? '查看缺口' : '查看来源'
+  if (['AUXILIARY', 'SOLDER'].includes(code) && row.editableModules.includes(code) && onlyVacuumPower(findModule(row.product, code)?.requirementReasonCode)) {
+    return findModule(row.product, code)?.moduleStatus === 'READY' ? '查看 / 修改' : '填写真空炉用电'
+  }
   if (row.editableModules.includes(code)) return findModule(row.product, code)?.moduleStatus === 'READY' ? '查看 / 修改' : ({ DRAWING_BOM: '登记 / 检查', MANUFACTURING: '填写原材料', PACKAGE: '引用 / 新增', AUXILIARY: '参考 / 上传', SOLDER: '参考 / 新增', SALARY: '参考 / 上传', NET_LOSS: '参考 / 填写', PRICE: '补录价格' })[code] || '填写'
   return '查看'
 }

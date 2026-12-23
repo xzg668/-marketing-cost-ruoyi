@@ -1,0 +1,50 @@
+.vacuum {
+  container-type: inline-size;
+  padding: 18px;
+  color: #233a4d;
+  font-size: 14px;
+  line-height: 1.55;
+}
+header, .actions, .filters {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+header { justify-content: space-between; margin-bottom: 15px; }
+h1 { font-size: 20px; font-weight: 600; margin: 0; }
+p { margin: 4px 0 0; color: #52697d; font-size: 13px; }
+.actions .el-button, .filters .el-button { margin-left: 0; }
+.sheet {
+  background: white;
+  border: 1px solid #dae5ec;
+  border-radius: 5px;
+  padding: 14px;
+}
+.el-alert { margin-bottom: 12px; }
+.scroll { overflow: auto; max-height: max(300px, calc(100vh - 315px)); }
+table { width: 100%; border-spacing: 0; font-variant-numeric: tabular-nums; }
+th, td { padding: 11px 10px; border-bottom: 1px solid #dfe8ee; text-align: right; overflow-wrap: anywhere; }
+th { position: sticky; top: 0; background: #f2f6fa; font-weight: 500; color: #41586b; }
+th:first-child, td:first-child { text-align: left; }
+th.kwh, th.unitPrice { background-color: #fdf6d9; color: #785416; }
+tbody tr:hover { background-color: #f6f9fc; }
+@container (max-width: 1050px) {
+  .sheet { padding: 10px; }
+  th, td { padding: 10px 6px; font-size: 13px; }
+}
+@container (max-width: 820px) {
+  .scroll { max-height: none; }
+  table, tbody, td { display: block; }
+  thead { display: none; }
+  tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-top: 1px solid #dae5ec;
+    padding-block: 10px;
+  }
+  td { text-align: left; border: 0; padding: 5px; }
+  [data-label]::before { content: attr(data-label); display: block; color: #52697d; font-size: 12px; font-weight: 400; }
+  .actions .el-button { padding-inline: 9px; }
+}
+@media (max-width: 900px) { .vacuum { padding: 8px; } }

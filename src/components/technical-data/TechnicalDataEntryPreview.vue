@@ -31,7 +31,8 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { checkQuotePriceSources, fetchQuoteCostingWorkbench } from '../../api/quoteRequests'
 import { fetchQuoteBomPreviewSource } from '../../api/technicalDataTasks'
 import { priceEntryPreview } from '../../utils/technicalDataPrice'
-import { findModule, moduleName, isTechnicalDataAdmin } from '../../utils/technicalDataWorkbench'
+import { currentTechnicalModule } from '../../utils/technicalDataCurrentSources'
+import { findModule, moduleName, onlyVacuumPower, isTechnicalDataAdmin } from '../../utils/technicalDataWorkbench'
 import { useTechnicalDataIdentity } from '../../composables/useTechnicalDataIdentity'
 import TechnicalDataProfileForm from './TechnicalDataProfileForm.vue'
 import TechnicalCompleteBomForm from './TechnicalCompleteBomForm.vue'
@@ -87,6 +88,14 @@ async function load() {
   // Unassigned products have no technical product ID. Display the real form's empty
   // fields without creating a task or reading somebody else's unpublished draft.
   preview.value = { editable: false, moduleStatus: 'PENDING', items: [], issues: [], priceRequirements: [] }
+  if (['AUXILIARY', 'SOLDER'].includes(props.moduleType)) {
+    const reason = currentTechnicalModule(row.product, props.moduleType)?.reasonCode
+      || findModule(row.product, props.moduleType)?.requirementReasonCode
+    if (onlyVacuumPower(reason) || reason === 'PLATE_VACUUM_AND_' + props.moduleType) {
+      preview.value.vacuumOnly = onlyVacuumPower(reason)
+      preview.value.vacuumModel = row.product.sourceModel
+    }
+  }
   if (props.moduleType !== 'PRICE') return
   preview.value = null; loading.value = true
   try {

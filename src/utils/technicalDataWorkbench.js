@@ -124,6 +124,14 @@ export function technicalModuleSummary(product, code) {
     PRICE_SOURCE_AVAILABLE: '已有可用价格',
     SHARED_MODULE_SUBMITTED: '已有共享资料',
   })[module.requirementReasonCode] || '本次无需补录'
+  if (code === 'AUXILIARY' && module.requirementReasonCode?.startsWith('PLATE_VACUUM_')) {
+    return onlyVacuumPower(module.requirementReasonCode) ? '确认真空炉用电及满炉数' : '辅料及真空炉用电'
+  }
+  if (code === 'SOLDER' && module.requirementReasonCode?.startsWith('PLATE_VACUUM_')) {
+    const power = product?.supplementContent?.solder?.vacuum
+    if (power) return power.required ? `真空炉用电 · 满炉数 ${power.quantity}` : '无需真空炉用电'
+    return onlyVacuumPower(module.requirementReasonCode) ? '确认真空炉用电及满炉数' : '焊料及真空炉用电'
+  }
   if (code === 'PACKAGE' && product?.supplementContent?.packaging?.entryMode === 'DIRECT_AMOUNT') {
     return '包装费 · 直接填写单件总额'
   }
@@ -285,6 +293,10 @@ export function workbenchDispatchRow(row) {
     costingWorkspace: { periodMonth: row.accountingMonth } }
 }
 
+export function onlyVacuumPower(reason) {
+  return ['PLATE_VACUUM_ONLY', 'PLATE_VACUUM_KEEP_AUXILIARY', 'PLATE_VACUUM_KEEP_SOLDER'].includes(reason)
+}
+
 // 制造件或包装已填好的旧任务或失败检查，在打开时检查一次；成功结果不随普通刷新重算。
 export function needsBomPriceCheck(product, editableModules = []) {
   if (editableModules.includes('MANUFACTURING') && needsDrawingRawCorrection(product)) return false
@@ -292,7 +304,8 @@ export function needsBomPriceCheck(product, editableModules = []) {
   const technicalBom = product?.supplementContent?.technicalBom
   const sources = ['DRAWING_BOM', 'MANUFACTURING', 'PACKAGE', 'SOLDER']
   if (technicalBom) sources.push('AUXILIARY')
-  const inputs = (product?.modules || []).filter(row => row.required && sources.includes(row.moduleType))
+  const inputs = (product?.modules || []).filter(row => row.required && sources.includes(row.moduleType)
+    && !onlyVacuumPower(row.requirementReasonCode))
   const saved = inputs.every(row => row.currentVersionId != null
     && ['READY', 'RETURNED', 'FROZEN', 'SUBMITTED', 'APPROVED'].includes(row.moduleStatus))
   if (price?.sourceReference?.startsWith('TECH_SHARED:')) return false

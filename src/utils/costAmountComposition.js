@@ -40,6 +40,11 @@ export function referenceColumns(reference) {
 }
 
 export function visibleCompositionColumns(view) {
+  if (view?.composition?.origin === 'PLATE_VACUUM_POWER') {
+    return [['year', '核算年度'], ['model', '型号'], ['quantity', '满炉摆放总数量 N'],
+      ['kwh', '整炉耗电量（度）'], ['unitPrice', '电费单价（元/度）'], ['amountYuan', '上浮5%后（元/只）']]
+      .map(([key, label]) => ({ key, label }))
+  }
   if (view?.composition?.origin === 'TECH_FURNACE') return furnaceColumns
   const packaging = ['OTHER_EXP_PACKAGE','BOM_BUCKET_PACKAGE'].includes(view?.costCode)
   const columns = compositionColumns.filter(column => view?.composition?.rows?.some(row => row[column.key] != null && row[column.key] !== ''))

@@ -1,78 +1,83 @@
 <template>
   <section v-loading="loading" class="auxiliary-form">
     <template v-if="workspace">
-      <el-radio-group v-if="canEdit || previewData" v-model="mode" :disabled="busy" aria-label="辅料录入方式" class="modes">
-        <el-radio-button value="REFERENCE">参考辅料</el-radio-button>
-        <el-radio-button value="UPLOAD">上传辅料表</el-radio-button>
-        <el-radio-button v-if="workspace.manualEntryAllowed" value="MANUAL">直接填写</el-radio-button>
-      </el-radio-group>
-      <p v-else class="hint">{{ modeLabels[mode] }} · 只读</p>
+      <TechnicalVacuumFields v-if="workspace.vacuumModel" :model-name="workspace.vacuumModel"
+        v-model:choice="vacuum.choice" v-model:quantity="vacuum.quantity" :editable="canEdit" :disabled="!canEdit || busy"
+        :retained="workspace.vacuumOnly && workspace.items.length ? '辅料' : ''" />
+      <template v-if="!workspace.vacuumOnly">
+        <el-radio-group v-if="canEdit || previewData" v-model="mode" :disabled="busy" aria-label="辅料录入方式" class="modes">
+          <el-radio-button value="REFERENCE">参考辅料</el-radio-button>
+          <el-radio-button value="UPLOAD">上传辅料表</el-radio-button>
+          <el-radio-button v-if="workspace.manualEntryAllowed" value="MANUAL">直接填写</el-radio-button>
+        </el-radio-group>
+        <p v-else class="hint">{{ modeLabels[mode] }} · 只读</p>
 
-      <div v-if="mode === 'MANUAL'" class="manual-amount">
-        <label for="manual-auxiliary-amount">辅料合计（元／只）</label>
-        <el-input id="manual-auxiliary-amount" v-model="form.items[0].amount" inputmode="decimal"
-          :disabled="!canEdit || !workspace.manualEntryAllowed || busy" />
-      </div>
-      <template v-else>
-        <template v-if="mode === 'REFERENCE'">
-          <div v-if="canEdit || previewData" class="search-bar">
-            <el-input v-model="keyword" :disabled="!canEdit || busy" placeholder="成品料号 / 名称 / 型号 / 规格" @keyup.enter="search" />
-            <el-button :loading="searching" :disabled="!canEdit || busy" @click="search">查询辅料</el-button>
-          </div>
-          <el-table v-if="searched && canEdit" :data="references" border class="auxiliary-references">
-            <el-table-column prop="materialNo" label="成品料号" min-width="160" />
-            <el-table-column prop="name" label="名称" min-width="150" />
-            <el-table-column prop="model" label="型号／图号" min-width="150" />
-            <el-table-column label="辅料科目" width="100"><template #default="{ row }">{{ row.items.length }}</template></el-table-column>
-            <el-table-column label="操作" width="80"><template #default="{ row }"><el-button link type="primary" :disabled="!canEdit || busy" @click="selectReference(row)">选择</el-button></template></el-table-column>
-            <template #empty><el-empty description="没有找到可用辅料，请更换成品或上传辅料表" /></template>
-          </el-table>
-          <p v-if="form.reference" class="source-note">参考成品：{{ form.reference.materialNo }} {{ form.reference.name }} {{ form.reference.model }}</p>
-        </template>
-
-        <template v-else>
-          <TechnicalWorkbookActions :show-upload="canEdit || !!previewData" :download-disabled="!!previewData || busy"
-            :upload-disabled="!canEdit || busy" :uploading="uploading" @download="download('template')" @choose="fileInput.click()">
-            <el-button v-if="savedFile" :disabled="!!previewData || busy" @click="download('file')">导出已保存数据（原表）</el-button>
-            <template #instructions>支持公式。原归类会保留。二级科目名称可留空，由财务归类。</template>
-          </TechnicalWorkbookActions>
-          <input ref="fileInput" type="file" accept=".xlsx" hidden @change="upload" />
-          <p v-if="form.upload" class="source-note">文件：{{ form.upload.fileName }} · 工作表：{{ form.upload.sheetName }}</p>
-          <el-alert v-if="uploadIssues.length" type="error" :closable="false" title="文件未通过检查，请修正后重新上传">
-            <ul><li v-for="(issue, index) in uploadIssues" :key="index">{{ issue.sheetName || '工作表' }}{{ issue.row ? ` 第 ${issue.row} 行` : '' }}：{{ issue.message }}</li></ul>
-          </el-alert>
-        </template>
-
-        <p class="hint">原金额供对照。本次金额可直接修改，单位：元／只。</p>
-        <div class="table-scroll">
-          <table class="auxiliary-items" :class="{ uploaded: mode === 'UPLOAD' }">
-            <thead><tr>
-              <template v-if="mode === 'REFERENCE'"><th>科目编码</th><th>科目名称</th><th>来源期间</th></template>
-              <template v-else><th>序号</th><th>部件名称</th><th>工序名称</th><th>辅料料号</th><th>辅料名称</th><th>辅料价格（不含税）</th><th>体积／表面积</th><th>可加工数量（只）</th><th>原归类</th><th>二级科目名称</th><th>备注</th></template>
-              <th>原金额（元／只）</th><th>本次金额（元／只）<em>*</em></th>
-            </tr></thead>
-            <tbody>
-              <tr v-for="(row, index) in form.items" :key="row.itemKey" :data-item-key="row.itemKey">
-                <template v-if="mode === 'REFERENCE'"><td>{{ row.source?.cms?.item.subjectCode || '未提供' }}</td><td>{{ row.name }}</td><td>{{ row.source?.cms?.item.sourcePeriod || '未提供' }}</td></template>
-                <template v-else>
-                  <td>{{ row.source?.upload?.item.sequence }}</td><td>{{ row.source?.upload?.item.partName || '—' }}</td><td>{{ row.source?.upload?.item.processName || '—' }}</td>
-                  <td>{{ row.source?.upload?.item.materialNo || '—' }}</td><td>{{ row.name }}</td><td>{{ row.source?.upload?.item.priceExcludingTax ?? '—' }}</td>
-                  <td>{{ row.source?.upload?.item.volumeOrArea ?? '—' }}</td><td>{{ row.source?.upload?.item.processableQuantity ?? '—' }}</td><td>{{ row.source?.upload?.item.category || '—' }}</td>
-                  <td>{{ row.source?.upload?.item.secondarySubjectName || '待财务归类' }}</td><td>{{ row.source?.upload?.item.remark || '—' }}</td>
-                </template>
-                <td class="source-amount">{{ row.sourceAmount == null ? '未提供' : auxiliaryAmountText(row.sourceAmount) }}</td>
-                <td><input v-model="row.amount" :aria-label="`第${index + 1}行本次金额`" type="number" min="0" step="any" :disabled="!canEdit || busy" placeholder="请填写" /></td>
-              </tr>
-              <tr v-if="!form.items.length"><td :colspan="mode === 'UPLOAD' ? 13 : 5" class="empty">{{ mode === 'UPLOAD' ? '上传后在此核对辅料明细' : '查询并选择参考成品' }}</td></tr>
-            </tbody>
-          </table>
+        <div v-if="mode === 'MANUAL'" class="manual-amount">
+          <label for="manual-auxiliary-amount">辅料合计（元／只）</label>
+          <el-input id="manual-auxiliary-amount" v-model="form.items[0].amount" inputmode="decimal"
+            :disabled="!canEdit || !workspace.manualEntryAllowed || busy" />
         </div>
-        <p class="total">本次辅料合计：<strong>{{ auxiliaryTotal(form.items) }}</strong> 元／只</p>
+        <template v-else>
+          <template v-if="mode === 'REFERENCE'">
+            <div v-if="canEdit || previewData" class="search-bar">
+              <el-input v-model="keyword" :disabled="!canEdit || busy" placeholder="成品料号 / 名称 / 型号 / 规格" @keyup.enter="search" />
+              <el-button :loading="searching" :disabled="!canEdit || busy" @click="search">查询辅料</el-button>
+            </div>
+            <el-table v-if="searched && canEdit" :data="references" border class="auxiliary-references">
+              <el-table-column prop="materialNo" label="成品料号" min-width="160" />
+              <el-table-column prop="name" label="名称" min-width="150" />
+              <el-table-column prop="model" label="型号／图号" min-width="150" />
+              <el-table-column label="辅料科目" width="100"><template #default="{ row }">{{ row.items.length }}</template></el-table-column>
+              <el-table-column label="操作" width="80"><template #default="{ row }"><el-button link type="primary" :disabled="!canEdit || busy" @click="selectReference(row)">选择</el-button></template></el-table-column>
+              <template #empty><el-empty description="没有找到可用辅料，请更换成品或上传辅料表" /></template>
+            </el-table>
+            <p v-if="form.reference" class="source-note">参考成品：{{ form.reference.materialNo }} {{ form.reference.name }} {{ form.reference.model }}</p>
+          </template>
+
+          <template v-else>
+            <TechnicalWorkbookActions :show-upload="canEdit || !!previewData" :download-disabled="!!previewData || busy"
+              :upload-disabled="!canEdit || busy" :uploading="uploading" @download="download('template')" @choose="fileInput.click()">
+              <el-button v-if="savedFile" :disabled="!!previewData || busy" @click="download('file')">导出已保存数据（原表）</el-button>
+              <template #instructions>支持公式。原归类会保留。二级科目名称可留空，由财务归类。</template>
+            </TechnicalWorkbookActions>
+            <input ref="fileInput" type="file" accept=".xlsx" hidden @change="upload" />
+            <p v-if="form.upload" class="source-note">文件：{{ form.upload.fileName }} · 工作表：{{ form.upload.sheetName }}</p>
+            <el-alert v-if="uploadIssues.length" type="error" :closable="false" title="文件未通过检查，请修正后重新上传">
+              <ul><li v-for="(issue, index) in uploadIssues" :key="index">{{ issue.sheetName || '工作表' }}{{ issue.row ? ` 第 ${issue.row} 行` : '' }}：{{ issue.message }}</li></ul>
+            </el-alert>
+          </template>
+
+          <p class="hint">原金额供对照。本次金额可直接修改，单位：元／只。</p>
+          <div class="table-scroll">
+            <table class="auxiliary-items" :class="{ uploaded: mode === 'UPLOAD' }">
+              <thead><tr>
+                <template v-if="mode === 'REFERENCE'"><th>科目编码</th><th>科目名称</th><th>来源期间</th></template>
+                <template v-else><th>序号</th><th>部件名称</th><th>工序名称</th><th>辅料料号</th><th>辅料名称</th><th>辅料价格（不含税）</th><th>体积／表面积</th><th>可加工数量（只）</th><th>原归类</th><th>二级科目名称</th><th>备注</th></template>
+                <th>原金额（元／只）</th><th>本次金额（元／只）<em>*</em></th>
+              </tr></thead>
+              <tbody>
+                <tr v-for="(row, index) in form.items" :key="row.itemKey" :data-item-key="row.itemKey">
+                  <template v-if="mode === 'REFERENCE'"><td>{{ row.source?.cms?.item.subjectCode || '未提供' }}</td><td>{{ row.name }}</td><td>{{ row.source?.cms?.item.sourcePeriod || '未提供' }}</td></template>
+                  <template v-else>
+                    <td>{{ row.source?.upload?.item.sequence }}</td><td>{{ row.source?.upload?.item.partName || '—' }}</td><td>{{ row.source?.upload?.item.processName || '—' }}</td>
+                    <td>{{ row.source?.upload?.item.materialNo || '—' }}</td><td>{{ row.name }}</td><td>{{ row.source?.upload?.item.priceExcludingTax ?? '—' }}</td>
+                    <td>{{ row.source?.upload?.item.volumeOrArea ?? '—' }}</td><td>{{ row.source?.upload?.item.processableQuantity ?? '—' }}</td><td>{{ row.source?.upload?.item.category || '—' }}</td>
+                    <td>{{ row.source?.upload?.item.secondarySubjectName || '待财务归类' }}</td><td>{{ row.source?.upload?.item.remark || '—' }}</td>
+                  </template>
+                  <td class="source-amount">{{ row.sourceAmount == null ? '未提供' : auxiliaryAmountText(row.sourceAmount) }}</td>
+                  <td><input v-model="row.amount" :aria-label="`第${index + 1}行本次金额`" type="number" min="0" step="any" :disabled="!canEdit || busy" placeholder="请填写" /></td>
+                </tr>
+                <tr v-if="!form.items.length"><td :colspan="mode === 'UPLOAD' ? 13 : 5" class="empty">{{ mode === 'UPLOAD' ? '上传后在此核对辅料明细' : '查询并选择参考成品' }}</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="total">本次辅料合计：<strong>{{ auxiliaryTotal(form.items) }}</strong> 元／只</p>
+        </template>
+        <FurnaceCostEditor v-if="!previewData || workspace.furnace" :key="loadSequence" v-model="furnace"
+          :product-id="productId" :version-id="versionId ?? workspace.draftVersionId" :editable="canEdit"
+          :saved="workspace.furnace" :disabled="busy" @busy="furnaceUploading = $event" />
       </template>
-      <FurnaceCostEditor v-if="!previewData || workspace.furnace" :key="loadSequence" v-model="furnace"
-        :product-id="productId" :version-id="versionId ?? workspace.draftVersionId" :editable="canEdit"
-        :saved="workspace.furnace" :disabled="busy" @busy="furnaceUploading = $event" />
-      <el-alert v-if="workspace.issues.length" type="warning" :closable="false" :title="workspace.issues.join('；')" />
+      <el-alert v-if="workspace.issues.length && !dirty" type="warning" :closable="false" :title="workspace.issues.join('；')" />
     </template>
   </section>
 </template>
@@ -83,6 +88,7 @@ import { ElMessage } from 'element-plus'
 import { discardTemporaryTechnicalAttachment, fetchTechnicalDataAuxiliary, fetchTechnicalDataAuxiliaryReferences, previewTechnicalDataAuxiliaryUpload, saveTechnicalDataAuxiliary, downloadTechnicalDataAuxiliary } from '../../api/technicalDataTasks'
 import { emptyAuxiliary, manualAuxiliary, auxiliaryAmountText, auxiliaryFromCms, auxiliaryFromUpload, auxiliaryPayload, auxiliaryTotal } from '../../utils/technicalDataAuxiliary'
 import { showErrorOnce } from '../../utils/errorHandler'
+import TechnicalVacuumFields from './TechnicalVacuumFields.vue'
 import FurnaceCostEditor from './FurnaceCostEditor.vue'
 import { furnaceState, furnaceKey, furnacePayload } from '../../utils/furnaceCosts'
 import TechnicalWorkbookActions from './TechnicalWorkbookActions.vue'
@@ -96,8 +102,13 @@ const buffers = reactive({})
 const savedInput = ref('')
 const furnace = ref(furnaceState()), furnaceUploading = ref(false)
 const loadSequence = ref(0)
+const vacuum = reactive({ choice: '', quantity: '' })
+const vacuumKey = () => [vacuum.choice, vacuum.choice === 'YES' ? vacuum.quantity : '']
 function currentInput() {
-  return { ...auxiliaryPayload(mode.value, form.value, workspace.value.expectedVersion), furnace: furnacePayload(furnace.value) }
+  const { expectedVersion, vacuumOnly, vacuumModel } = workspace.value
+  if (vacuumOnly) return auxiliaryPayload('PLATE_VACUUM_ONLY', null, expectedVersion, vacuum)
+  return { ...auxiliaryPayload(mode.value, form.value, expectedVersion, vacuumModel ? vacuum : undefined),
+    furnace: furnacePayload(furnace.value) }
 }
 function resetBuffers() {
   for (const name of Object.keys(modeLabels)) {
@@ -106,7 +117,7 @@ function resetBuffers() {
 }
 resetBuffers()
 const form = computed(() => buffers[mode.value])
-const inputKey = computed(() => JSON.stringify([mode.value, form.value, furnaceKey(furnace.value)]))
+const inputKey = computed(() => JSON.stringify([mode.value, form.value, furnaceKey(furnace.value), vacuumKey()]))
 const dirty = computed(() => inputKey.value !== savedInput.value || mode.value === 'UPLOAD' && uploadIssues.value.length > 0)
 const canEdit = computed(() => !props.previewData && (props.trial && workspace.value && !workspace.value.historical || props.editable && workspace.value?.editable))
 const busy = computed(() => loading.value || saving.value || searching.value || uploading.value || furnaceUploading.value)
@@ -126,7 +137,9 @@ function restore(data, initial = false) {
     : { reference: source?.cms ?? null, upload: source?.upload ?? null,
         items: data.items.map(row => ({ ...row, amount: auxiliaryAmountText(row.amount) })) }
   furnace.value = furnaceState(data.furnace)
-  savedInput.value = JSON.stringify([savedMode, buffers[savedMode], furnaceKey(furnace.value)])
+  vacuum.choice = !data.vacuum ? '' : data.vacuum.required ? 'YES' : 'NO'
+  vacuum.quantity = String(data.vacuum?.quantity ?? '')
+  savedInput.value = JSON.stringify([savedMode, buffers[savedMode], furnaceKey(furnace.value), vacuumKey()])
   emit('dirty', dirty.value)
 }
 watch(() => [props.productId, props.versionId, props.previewData], async () => {
@@ -183,7 +196,8 @@ async function save(next) {
   try {
     const data = await saveTechnicalDataAuxiliary(props.productId, currentInput())
     restore(data)
-    ElMessage.success(data.issues.length ? '草稿已保存，请补齐金额后提交' : '辅料资料已保存')
+    ElMessage.success(data.issues.length ? '草稿已保存，请补齐金额后提交'
+      : data.vacuumOnly ? '板换真空炉用电已保存' : data.vacuumModel ? '辅料和真空炉用电已保存' : '辅料资料已保存')
     emit('saved', { next: next && !data.issues.length })
   } catch (error) { showErrorOnce(error, '辅料保存失败，本次输入已保留') }
   finally { saving.value = false }
@@ -191,7 +205,7 @@ async function save(next) {
 
 // The workbench owns the shared footer; validation and saving stay in this form.
 defineExpose({ getPreviewInputs: () => props.trial && mode.value === 'UPLOAD' ? {} : ({ auxiliary: currentInput() }), save, canSave: computed(() => !props.trial && canEdit.value && !busy.value &&
-  (!furnace.value.enabled || !!furnace.value.sheet) && (mode.value !== 'MANUAL' || workspace.value.manualEntryAllowed && form.value.items[0].amount.trim() !== '')) })
+  (workspace.value.vacuumOnly || !furnace.value.enabled || !!furnace.value.sheet) && (mode.value !== 'MANUAL' || workspace.value.manualEntryAllowed && form.value.items[0].amount.trim() !== '')) })
 </script>
 
 <style scoped>

@@ -8,9 +8,9 @@ import * as solder from '../src/utils/technicalDataSolder.js'
 const { descriptor } = parse(fs.readFileSync(new URL('../src/components/technical-data/TechnicalDataSolderForm.vue', import.meta.url), 'utf8'))
 const script = compileScript(descriptor, { id: 'solder-form-test' }).content.replace(/^import .+ from .+$/gm, '').replace('export default', 'return')
 const renderer = Vue.createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode: () => null, nextSibling: () => null })
-async function mount(inspection, lookup = async () => ({}), content = null) {
-  const deps = { ...Vue, TechnicalMaterialUpload: {}, readMaterialWorkbook: null, ...solder, ElMessage: { warning() {}, success() {} }, showErrorOnce() {},
-    fetchTechnicalDataSolder: async () => ({ editable: true, content, expectedVersion: 0, priceRequirements: [{ materialNo: 'OLD', status: 'MISSING' }], issues: [] }),
+async function mount(inspection, lookup = async () => ({}), content = null, workspace = {}) {
+  const deps = { ...Vue, TechnicalVacuumFields: {}, TechnicalMaterialUpload: {}, readMaterialWorkbook: null, ...solder, ElMessage: { warning() {}, success() {} }, showErrorOnce() {},
+    fetchTechnicalDataSolder: async () => ({ editable: true, content, expectedVersion: 0, priceRequirements: [{ materialNo: 'OLD', status: 'MISSING' }], issues: [], ...workspace }),
     fetchTechnicalDataSolderMaterial: lookup, fetchTechnicalDataSolderReferences: async () => [], saveTechnicalDataSolder: async () => ({}) }
   const component = new Function(...Object.keys(deps), script)(...Object.values(deps));component.render = () => null
   const app = renderer.createApp(component, { productId: 46, editable: true, priceInspection: inspection });const instance = app.mount({}).$
@@ -74,4 +74,36 @@ test('更换料号后先返回的新结果保留，晚到的旧查询不能覆�
     pending.get('B')(result('B'));await b;pending.get('A')(result('A'));await a
     assert.equal(row.materialNo, 'B');assert.equal(row.name, '焊料B');assert.equal(row.drawingNo, '图号B');assert.equal(row.materialFingerprint, 'B')
   } finally { screen.app.unmount() }
+})
+
+test('退回补用电时沿用首轮焊料，填写满炉数和切换免收不会重发焊料明细', async () => {
+  const workspace = { vacuumOnly: true, vacuumModel: 'S11AH-62L-04' }
+  const screen = await mount(undefined, undefined, { entryMode: 'NONE', items: [] }, workspace)
+  try {
+    assert.equal(screen.state.vacuum.choice, '')
+    assert.equal(screen.state.inputKey, screen.state.savedInput)
+    screen.state.vacuum.choice = 'YES'
+    screen.state.vacuum.quantity = '240'
+    assert.notEqual(screen.state.inputKey, screen.state.savedInput)
+    assert.deepEqual(screen.form.getPreviewInputs().solder, {
+      expectedVersion: 0, entryMode: 'PLATE_VACUUM_ONLY', items: [], vacuumChoice: 'YES', vacuumQuantity: 240,
+    })
+    screen.state.vacuum.choice = 'NO'
+    assert.deepEqual(screen.form.getPreviewInputs().solder, {
+      expectedVersion: 0, entryMode: 'PLATE_VACUUM_ONLY', items: [], vacuumChoice: 'NO',
+    })
+  } finally { screen.app.unmount() }
+})
+
+test('重新打开板换用电稿时，是否用电和满炉数恢复为已保存状态', async () => {
+  for (const required of [true, false]) {
+    const content = { entryMode: 'PLATE_VACUUM_ONLY', items: [], vacuum: { required, quantity: required ? 240 : null } }
+    const screen = await mount(undefined, undefined, content, { vacuumOnly: true, vacuumModel: 'S11AH-62L-04' })
+    try {
+      assert.equal(screen.state.vacuum.choice, required ? 'YES' : 'NO')
+      assert.equal(screen.state.vacuum.quantity, required ? '240' : '')
+      assert.equal(screen.state.inputKey, screen.state.savedInput)
+      assert.equal(screen.form.canSave.value, true)
+    } finally { screen.app.unmount() }
+  }
 })

@@ -1,3 +1,5 @@
+import { vacuumFields } from './technicalVacuumPower.js'
+
 import { createUuid } from './uuid.js'
 export const emptySolder = () => ({ reference: null, items: [] })
 
@@ -15,8 +17,9 @@ export function solderRow(item = {}) {
     lookupMessage: material ? (material.drawingNo ? '料品档案自动带出' : '料品档案未维护图号') : '输入料号后自动带出' }
 }
 
-export function solderPayload(mode, form, expectedVersion) {
-  if (mode === 'NONE') return { expectedVersion, entryMode: mode, items: [] }
+export function solderPayload(mode, form, expectedVersion, vacuum) {
+  const fields = vacuum || mode === 'PLATE_VACUUM_ONLY' ? vacuumFields(vacuum) : {}
+  if (mode === 'NONE' || mode === 'PLATE_VACUUM_ONLY') return { expectedVersion, entryMode: mode, items: [], ...fields }
   if (!['REFERENCE', 'MANUAL', 'UPLOAD'].includes(mode)) throw new Error('请选择焊料录入方式')
   if (mode === 'REFERENCE' && !form.reference?.fingerprint) throw new Error('请选择参考成品')
   if (form.items.length > 500) throw new Error('焊料明细最多 500 行')
@@ -39,6 +42,6 @@ export function solderPayload(mode, form, expectedVersion) {
     seen.add(key)
     return { materialNo: row.materialNo.trim(), materialFingerprint: row.materialFingerprint, quantityPerProduct: quantity || null }
   })
-  return { expectedVersion, entryMode: mode,
+  return { expectedVersion, entryMode: mode, ...fields,
     ...(mode === 'REFERENCE' ? { referenceMaterialNo: form.reference.materialNo, referenceFingerprint: form.reference.fingerprint } : {}), items }
 }
