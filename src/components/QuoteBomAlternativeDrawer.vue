@@ -160,6 +160,7 @@ import { computed, ref, watch } from 'vue'
 import {
   alternativeReviewWarning,
   alternativeSelectionDisabled,
+  savedAlternativeCode,
   sortAlternativeCandidates,
 } from '../utils/quoteBomAlternativeUtils'
 
@@ -227,7 +228,7 @@ watch(
 function resetDraftSelections() {
   const next = {}
   groups.value.forEach((group) => {
-    next[group.alternativeGroupKey] = group.selectedMaterialCode || ''
+    next[group.alternativeGroupKey] = savedAlternativeCode(group)
   })
   draftSelections.value = next
 }
@@ -239,7 +240,7 @@ function candidatesOf(group) {
 function candidateTags(candidate, group) {
   const childType = String(candidate?.childType || '').toUpperCase()
   const materialCode = String(candidate?.materialCode || '')
-  const savedMaterialCode = String(group?.selectedMaterialCode || '')
+  const savedMaterialCode = savedAlternativeCode(group)
   const draftMaterialCode = String(draftSelections.value[group.alternativeGroupKey] || '')
   const tags = [{
     text: childType === 'ALTERNATIVE' ? '替代方案' : '标准方案',
@@ -264,7 +265,7 @@ function groupDisabled(group) {
 
 function selectionChanged(group) {
   return String(draftSelections.value[group.alternativeGroupKey] || '')
-    !== String(group?.selectedMaterialCode || '')
+    !== savedAlternativeCode(group)
 }
 
 function saveGroup(group) {
@@ -278,7 +279,7 @@ function previewGroup(group) {
   groups.value.forEach((candidateGroup) => {
     if (candidateGroup.alternativeGroupKey !== group.alternativeGroupKey) {
       draftSelections.value[candidateGroup.alternativeGroupKey]
-        = candidateGroup.selectedMaterialCode || ''
+        = savedAlternativeCode(candidateGroup)
     }
   })
   if (!selectionChanged(group)) {
@@ -292,7 +293,7 @@ function previewGroup(group) {
 }
 
 function restoreGroup(group) {
-  draftSelections.value[group.alternativeGroupKey] = group?.selectedMaterialCode || ''
+  draftSelections.value[group.alternativeGroupKey] = savedAlternativeCode(group)
   emit('restore-preview', group)
 }
 
@@ -317,6 +318,7 @@ function groupLocationText(group) {
 }
 
 function groupStatusText(group) {
+  if (group.choiceRequired && !group.reviewRequired) return '待选择标准料或替代料'
   if (group?.reviewRequired || String(group?.selectionStatus || '').toUpperCase() === 'STALE') {
     return '需要复核'
   }
@@ -326,6 +328,7 @@ function groupStatusText(group) {
 }
 
 function groupStatusType(group) {
+  if (group.choiceRequired) return 'danger'
   if (group?.reviewRequired || String(group?.selectionStatus || '').toUpperCase() === 'STALE') {
     return 'danger'
   }

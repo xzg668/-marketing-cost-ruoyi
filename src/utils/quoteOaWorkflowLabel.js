@@ -3,6 +3,10 @@ export function quoteOaWorkflowLabel(workflow, submission, calculationStatus) {
   if (!workflow) return ''
   if (submission?.status === 'PENDING') return '成本提交中'
   if (submission?.status === 'UNKNOWN') return 'OA 提交结果待确认'
+  if (submission?.status === 'PARTIAL') {
+    if (submission.resubmittableItemIds?.length) return '部分已提交，可补交或再次提交'
+    return submission.personalSelection || submission.canHandle ? '部分已提交' : '部分已提交，等待其他事业部'
+  }
   if (submission?.status === 'SUBMITTED') return '成本审批中'
   if (submission?.status === 'COMPLETED') return '已完成'
   if (['COSTING', 'RECOSTING'].includes(workflow.state)

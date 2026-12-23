@@ -1,5 +1,10 @@
+export function isOutsourceRecoveryGap(row) {
+  return row?.sourceTable === 'OutsourceScrapPreparation'
+}
+
 /** 缺口按实际取价类型统计；供货比率审核和结构问题不冒充缺少单价。 */
 export function isSupplierRatioGap(row, reviews = []) {
+  if (isOutsourceRecoveryGap(row)) return false
   if (row?.displayReasonCode === 'SUPPLIER_RATIO_REVIEW_REQUIRED') return true
   if (row?.reasonCode === 'SUPPLIER_RATIO_REVIEW_REQUIRED') return true
   const materialCode = row?.gapMaterialCode || row?.materialCode
@@ -22,6 +27,7 @@ export function isMissingScrapMappingGap(row) {
 }
 
 export function priceSourceGapKind(row) {
+  if (row?.gapType === 'OUTSOURCE_WEIGHT') return 'OUTSOURCE_WEIGHT'
   if (isMissingScrapMappingGap(row)) return 'SCRAP_MAPPING'
   if (['MISSING_RAW_PRICE', 'RAW_PRICE_ERROR'].includes(row?.reasonCode)) return 'RAW_PRICE'
   if (['MISSING_SCRAP_PRICE', 'SCRAP_PRICE_ERROR'].includes(row?.reasonCode)) return 'SCRAP_PRICE'
@@ -73,6 +79,7 @@ export function summarizePriceSourceGaps(gaps, reviews = []) {
       RAW_PRICE: 'raw',
       SCRAP_PRICE: 'scrap',
       SCRAP_MAPPING: 'scrapMapping',
+      OUTSOURCE_WEIGHT: 'unresolved',
       UNRESOLVED: 'unresolved',
     }[priceSourceGapKind(row)]
     summary[key] += 1

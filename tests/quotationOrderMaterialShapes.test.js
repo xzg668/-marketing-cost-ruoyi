@@ -164,3 +164,18 @@ test('quotation staff, directors and administrators can edit shapes; read-only a
     }
   }
 })
+
+test('未人工选择前留空，主动沿用 BOM 默认形态也能保存，保存后不再产生待选草稿', () => {
+  const deps = { canEdit: ref(true), saving: ref(false), props: { busy: false }, drafts: {}, rowKey: row => row.materialCode }
+  const row = { materialCode: 'A', allowedShapes: ['MANUFACTURE', 'PURCHASE'], selectedShape: null, version: 0, choiceRequired: true }
+  const current = actual('currentShape', deps)
+  const select = actual('setShape', deps)
+  assert.equal(current(row), undefined)
+  select(row, 'DEFAULT')
+  assert.equal(deps.drafts.A, 'DEFAULT')
+  row.choiceRequired = false
+  row.version = 1
+  select(row, 'DEFAULT')
+  assert.deepEqual(deps.drafts, {})
+  assert.equal(current(row), 'DEFAULT')
+})

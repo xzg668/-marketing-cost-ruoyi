@@ -61,3 +61,9 @@ test('a mismatched API version is rejected and a previous order response is igno
   const read = switched.load(); switched.props.oaNo = 'B'; resolve({ sheet: { identity: { versionId: 185 } } }); await read
   assert.equal(switched.sheet.value, null)
 })
+
+test('物料尚未选定时不把旧的自动方案标为本单当前结果', () => {
+  const previous = item(185)
+  assert.equal(currentVersion({ ...previous, materialChoice: { shapes: ['A'], alternatives: [] } }), null)
+  assert.equal(currentVersion(previous), 185)
+})

@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { parse } from '@vue/compiler-sfc'
 import { compile, createSSRApp, h } from 'vue'
 import { renderToString } from '@vue/server-renderer'
+import { requiresProductSelection } from '../src/composables/useQuoteFinalSubmission.js'
 
 const { template } = parse(readFileSync(new URL('../src/pages/QuoteRequestDetailPage.vue', import.meta.url), 'utf8')).descriptor
 const start = template.content.lastIndexOf('<el-table', template.content.indexOf('id="quote-product-table"'))
@@ -12,6 +13,7 @@ const render = compile(template.content.slice(start, template.content.indexOf('<
 async function renderProductColumns(row, overrides = {}) {
   const app = createSSRApp({ render, setup: () => ({
     filteredProductRows: [row], rowClassName: () => '', showProductFields: false,
+    submittedCost: () => null, finalState: null, showValidity: false, requiresProductSelection,
     canEditOem: true, batchRun: null, oemSavingId: '', actionLoadingId: '',
     ...overrides,
   }) })
@@ -23,7 +25,7 @@ async function renderProductColumns(row, overrides = {}) {
     setup: props => () => h('select', { disabled: props.disabled }, props.modelValue ? '是' : '否'),
   })
   app.component('el-button', (_, { slots }) => h('button', slots.default()))
-  for (const name of ['el-tag', 'el-option', 'DrawingVerificationPanel']) app.component(name, () => null)
+  for (const name of ['el-tag', 'el-option', 'el-checkbox', 'DrawingVerificationPanel']) app.component(name, () => null)
   return renderToString(app)
 }
 
@@ -35,6 +37,12 @@ test('产品明细默认显示是否 OEM，展开更多字段后仍只有一个�
   const expanded = await renderProductColumns(row, { showProductFields: true })
   assert.match(expanded, /客户图号/)
   assert.equal(expanded.match(/<select/g)?.length, 1)
+})
+
+test('已交接的一行只能查看原 OEM 选择', async () => {
+  const html = await renderProductColumns({ oem: true }, { submittedCost: () => ({ validMonth: 3 }) })
+  assert.match(html, /是否 OEM.*是/)
+  assert.doesNotMatch(html, /<select/)
 })
 
 test('选择 OEM 后区分压缩机专用费率和三项费用率表，无需按料号配置，辅料仍可独立选择', async () => {

@@ -1,14 +1,14 @@
 <template>
   <div class="monthly-price-page price-source-page">
     <el-card>
-      <template #header><h2>月度物料核算价</h2><p>普通询价和家用询价重传后，只更新当月已锁价的范围。未锁价的物料在首次核算时取价。已保存的成本保留原价。</p></template>
+      <template #header><h2>月度物料核算价</h2><p v-if="list.state.data">当前核算月 {{ list.state.data.activeMonth }}。重新核算时月价有变，同月用到该物料且未提交过 OA 的报价产品会自动重算。</p></template>
       <el-form inline @submit.prevent="search" aria-label="月价筛选">
         <el-form-item label="核算月份"><el-date-picker v-model="filter.month" type="month" value-format="YYYY-MM" placeholder="选择核算月份" style="width:150px" /></el-form-item>
         <el-form-item label="料号"><el-input v-model="filter.materialCode" placeholder="精确料号，保留前导零" clearable @keyup.enter="search" /></el-form-item>
         <el-form-item label="型号"><el-input v-model="filter.model" placeholder="输入型号，支持部分匹配" clearable @keyup.enter="search" @clear="search" /></el-form-item>
         <el-form-item label="适用组织"><el-select v-model="filter.organization" clearable placeholder="全部组织" style="width:150px"><el-option label="210 商用" value="210" /><el-option label="220 板换" value="220" /></el-select></el-form-item>
         <el-form-item label="计价类型"><el-select v-model="filter.pricingType" clearable placeholder="全部类型" style="width:150px"><el-option label="普通物料" value="NORMAL" /><el-option label="家用询价" value="HOUSEHOLD_INQUIRY" /></el-select></el-form-item>
-        <el-button type="primary" native-type="submit">查询</el-button><el-button @click="list.load(filter)">刷新月价</el-button>
+        <el-button type="primary" native-type="submit">查询</el-button><el-button @click="refreshPrices">刷新月价</el-button>
         <el-collapse class="conditions"><el-collapse-item title="更多适用条件" name="conditions">
           <el-form-item v-for="field in fields" :key="field.key" :label="field.label"><el-input v-model="filter[field.key]" :placeholder="field.placeholder" clearable /></el-form-item>
           <el-form-item label="税口径"><el-select v-model="filter.taxBasis" clearable placeholder="全部" style="width:160px"><el-option label="含税" value="INCLUDED" /><el-option label="不含税" value="EXCLUDED" /></el-select></el-form-item>
@@ -27,9 +27,10 @@
         <el-table-column label="计价口径" min-width="175"><template #default="{ row }">{{ row.unit }} / {{ row.currency }} / {{ inquiryTaxLabel(row.taxBasis) }}</template></el-table-column>
         <el-table-column label="采用来源" min-width="150"><template #default="{ row }">{{ monthlySource(row.source.type) }}</template></el-table-column>
         <el-table-column prop="createdAt" label="首次采用时间" min-width="185" />
-        <el-table-column v-if="canQuery || canVoid" label="操作" fixed="right" :width="canQuery && canVoid ? 190 : 115">
+        <el-table-column v-if="canQuery || canVoid" label="操作" fixed="right" :width="(canQuery && canVoid ? 190 : 115) + (showQuotations ? 108 : 0)">
           <template #default="{ row }">
             <el-button v-if="canQuery" link type="primary" @click="open(row.id)">详情 / 追溯</el-button>
+            <el-button v-if="showQuotations" link type="primary" @click="openQuotations(row)">涉及报价明细</el-button>
             <el-button v-if="canVoid" link type="danger" :disabled="voidingId !== null"
               :loading="voidingId === row.id" @click="voidPrice(row)">失效月价</el-button>
           </template>
@@ -37,6 +38,37 @@
       </el-table>
       <el-pagination v-if="list.state.data?.total" v-model:current-page="filter.page" v-model:page-size="filter.size" :page-sizes="[10,20,50,100]" :total="list.state.data.total" layout="total, sizes, prev, pager, next" @current-change="navigate" @size-change="search" />
     </el-card>
+    <el-dialog :model-value="!!quotationPrice && canReferences" title="涉及报价明细" width="min(1240px, 96vw)" destroy-on-close @close="closeQuotations">
+      <template v-if="quotationPrice">
+        <div class="quotation-summary">
+          <strong>{{ quotationPrice.month }} · {{ monthlyMaterialLabel(quotationPrice) || quotationPrice.specification }} · 月价 {{ quotationPrice.price }} {{ quotationPrice.currency }}/{{ quotationPrice.unit }}</strong>
+          <span v-if="quotations.state.data">共 {{ quotations.state.data.length }} 个报价产品</span>
+          <el-button link type="primary" :loading="quotations.state.loading" @click="quotations.load(quotationPrice.id)">刷新明细</el-button>
+        </div>
+        <p>本核算月用到该物料的报价产品。已提交过 OA 的产品保留原成本，退回后可自行决定是否重新核算。</p>
+        <el-alert v-if="quotations.state.error" :title="quotations.state.error" type="error" :closable="false" />
+        <el-table v-else v-loading="quotations.state.loading" :data="quotations.state.data || []" border row-key="itemId"
+          max-height="56vh" aria-label="涉及报价产品" empty-text="本核算月暂无用到该物料的报价产品">
+          <el-table-column label="OA 单号" min-width="215">
+            <template #default="{ row }">
+              <router-link class="quotation-link" :to="{ name: 'ingest-quote-request-detail', params: { oaNo: row.oaNo } }">{{ row.oaNo }}</router-link>
+            </template>
+          </el-table-column>
+          <el-table-column label="产品名称" min-width="155"><template #default="{ row }">{{ row.productName || '—' }}</template></el-table-column>
+          <el-table-column label="型号" min-width="155"><template #default="{ row }">{{ row.model || '—' }}</template></el-table-column>
+          <el-table-column label="成品料号" min-width="155"><template #default="{ row }">{{ row.materialNo || '—' }}</template></el-table-column>
+          <el-table-column prop="usedPrices" label="实际用价" min-width="110" />
+          <el-table-column label="是否提交过 OA" width="152">
+            <template #default="{ row }">
+              <el-tag :type="monthlyQuotationSubmission(row.submissionStatus).type">{{ monthlyQuotationSubmission(row.submissionStatus).text }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="核算状态" min-width="116">
+            <template #default="{ row }">{{ row.workspaceStatus === 'SUCCESS' ? '已核算' : '待更新' }}</template>
+          </el-table-column>
+        </el-table>
+      </template>
+    </el-dialog>
     <el-drawer :model-value="!!selectedId && canQuery" title="月价采用依据与核算引用" size="min(1160px, 96vw)" destroy-on-close @close="close">
       <el-alert title="以下为该月已采用的价格和保存依据。查看来源版本可对照当前来源；对照不会重新取价。" type="info" :closable="false" />
       <el-alert v-if="detail.state.error" :title="detail.state.error" type="error" :closable="false" />
@@ -78,16 +110,15 @@
   </div>
 </template>
 <script setup>
-import { businessPricingMonth } from '../utils/businessTime.js'
 import '../styles/priceSources.css'
 import { computed, reactive, ref, watch, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '../store/modules/user'
-import { fetchMonthlyMaterialPrices, fetchMonthlyMaterialPrice, fetchMonthlyMaterialReferences, voidMonthlyMaterialPrice } from '../api/monthlyMaterialPrices'
+import { fetchMonthlyMaterialPrices, fetchMonthlyMaterialPrice, fetchMonthlyMaterialQuotations, fetchMonthlyMaterialReferences, voidMonthlyMaterialPrice } from '../api/monthlyMaterialPrices'
 import { fetchHouseholdInquiry } from '../api/householdInquiries'
 import { inquiryPercent, inquiryTaxLabel, inquiryScope } from './householdInquiryUtils'
-import { createMonthlyRead, monthlyMaterialLabel, monthlyType, monthlySource, monthlyQuantity, monthlyAnnualUsage, monthlyCondition, monthlyFilter } from './monthlyMaterialPriceQuery'
+import { createMonthlyRead, monthlyMaterialLabel, monthlyQuotationSubmission, monthlyType, monthlySource, monthlyQuantity, monthlyAnnualUsage, monthlyCondition, monthlyFilter } from './monthlyMaterialPriceQuery'
 import HouseholdInquiryDetail from '../components/household-inquiry/HouseholdInquiryDetail.vue'
 const route = useRoute(), router = useRouter(), user = useUserStore()
 const allowed = point => user.permissions.includes('*:*:*') || user.permissions.includes(point)
@@ -99,15 +130,39 @@ const canSource = computed(() => canQuery.value && allowed('price:household-inqu
 const scope = computed(() => user.userId && user.username && ['COMMERCIAL','HOUSEHOLD'].includes(user.businessUnitType) ? inquiryScope(user) : '')
 const create = (fetch, permission) => createMonthlyRead({ fetch, scope: () => scope.value, allowed: () => permission.value })
 const list = create(fetchMonthlyMaterialPrices, canList), detail = create(fetchMonthlyMaterialPrice, canQuery), references = create(fetchMonthlyMaterialReferences, canReferences), source = create(fetchHouseholdInquiry, canSource)
-const defaultMonth = businessPricingMonth()
-const filter = reactive(monthlyFilter(route.query, defaultMonth)), referencePage = ref(1), sourceOpen = ref(false)
+const filter = reactive(monthlyFilter(route.query, '')), referencePage = ref(1), sourceOpen = ref(false)
+const showQuotations = computed(() => {
+  const data = list.state.data
+  return canReferences.value && data && data.rows[0]?.month === data.activeMonth
+})
 const voidingId = ref(null)
+const quotationPrice = ref(null)
+const quotations = create(fetchMonthlyMaterialQuotations, canReferences)
+function openQuotations(row) {
+  quotationPrice.value = row
+  quotations.load(row.id)
+}
+function closeQuotations() {
+  quotationPrice.value = null
+  quotations.clear()
+}
+watch([scope, canReferences, () => route.fullPath], closeQuotations, { flush: 'sync' })
 let alive = true
 const selectedId = computed(() => /^[1-9]\d*$/.test(String(route.query.id || '')) ? String(route.query.id) : '')
 const selected = computed(() => detail.state.data?.price), origin = computed(() => detail.state.data?.firstUse?.origin || {})
 const publication = computed(() => detail.state.data?.firstUse?.inquiryPublication)
 const fields = [{ key: 'specification', label: '精确规格', placeholder: '完整规格' }, { key: 'unit', label: '计价单位', placeholder: '如：件' }, { key: 'currency', label: '币种', placeholder: '如：CNY' }, { key: 'supplier', label: '指定供应商条件', placeholder: '供应商编码' }]
-watch([() => route.fullPath, scope, canList], () => { Object.assign(filter, monthlyFilter(route.query, defaultMonth)); list.load(filter) }, { immediate: true })
+function refreshPrices() {
+  if (!route.query.month && filter.month === list.state.data?.activeMonth) filter.month = ''
+  list.load(filter)
+}
+watch([() => route.fullPath, scope, canList], () => {
+  Object.assign(filter, monthlyFilter(route.query, ''))
+  list.load(filter)
+}, { immediate: true })
+watch(() => list.state.data, data => {
+  if (data && !filter.month) filter.month = data.activeMonth
+})
 watch([selectedId, scope, canQuery, canReferences], () => {
   detail.clear(); references.clear(); source.clear(); sourceOpen.value = false; referencePage.value = 1
   if (selectedId.value && canQuery.value) { detail.load(selectedId.value); loadReferences() }
@@ -115,7 +170,7 @@ watch([selectedId, scope, canQuery, canReferences], () => {
 watch(() => source.state.data, data => { sourceOpen.value = !!data }, { flush: 'sync' })
 onBeforeUnmount(() => {
   alive = false
-  for (const read of [list, detail, references, source]) read.dispose()
+  for (const read of [list, detail, references, quotations, source]) read.dispose()
 })
 function organizations(row) { return [...new Set(row.applicability.fragments.flatMap(f => f.organizations))].sort().join(' / ') }
 async function voidPrice(row) {
@@ -164,5 +219,9 @@ function loadReferences() { if (selectedId.value && canReferences.value) referen
 function goToCost(row) { router.push({ name: 'cost-run-detail', params: { oaNo: row.oaNo, itemId: String(row.oaFormItemId) }, query: { productCode: row.productCode, versionId: String(row.versionId), costRunNo: row.costRunNo } }) }
 </script>
 <style scoped>
+.quotation-summary { display:flex; align-items:center; flex-wrap:wrap; gap:16px; }
+.quotation-summary strong { margin-right:auto; color:var(--el-text-color-primary); }
+.quotation-link { color:var(--el-color-primary); text-decoration:none; overflow-wrap:anywhere; }
+.quotation-link:hover { text-decoration:underline; }
 .monthly-price-page { padding:20px; } h2 { margin:0; } p { color:#606266; font-size:14px; }.conditions { width:100%; margin-bottom:16px; }.el-pagination { margin-top:18px; }.el-alert { margin-bottom:14px; } h3 { margin:22px 0 14px; }.actions { margin:16px 0; } pre { white-space:pre-wrap; word-break:break-word; font-size:12px; max-height:450px; overflow:auto; }.count { margin:14px 0; }
 </style>

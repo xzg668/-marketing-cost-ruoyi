@@ -20,13 +20,15 @@ export const sortAlternativeCandidates = (candidates) =>
     return String(left?.materialCode || '').localeCompare(String(right?.materialCode || ''))
   })
 
+export const savedAlternativeCode = group => group?.choiceRequired ? '' : String(group?.selectedMaterialCode || '')
+
 export const isAlternativeCandidateSelected = (candidate, group) =>
-  Boolean(candidate?.selected)
+  !group?.choiceRequired && (Boolean(candidate?.selected)
   || (
     String(candidate?.materialCode || '').trim() !== ''
     && String(candidate?.materialCode || '').trim()
-      === String(group?.selectedMaterialCode || '').trim()
-  )
+      === savedAlternativeCode(group).trim()
+  ))
 
 export const alternativeCandidateTags = (candidate, group) => {
   const childType = String(candidate?.childType || '').toUpperCase()

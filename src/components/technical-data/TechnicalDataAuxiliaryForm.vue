@@ -69,6 +69,9 @@
         </div>
         <p class="total">本次辅料合计：<strong>{{ auxiliaryTotal(form.items) }}</strong> 元／只</p>
       </template>
+      <FurnaceCostEditor v-if="!previewData || workspace.furnace" :key="loadSequence" v-model="furnace"
+        :product-id="productId" :version-id="versionId ?? workspace.draftVersionId" :editable="canEdit"
+        :saved="workspace.furnace" :disabled="busy" @busy="furnaceUploading = $event" />
       <el-alert v-if="workspace.issues.length" type="warning" :closable="false" :title="workspace.issues.join('；')" />
     </template>
   </section>
@@ -80,6 +83,8 @@ import { ElMessage } from 'element-plus'
 import { discardTemporaryTechnicalAttachment, fetchTechnicalDataAuxiliary, fetchTechnicalDataAuxiliaryReferences, previewTechnicalDataAuxiliaryUpload, saveTechnicalDataAuxiliary, downloadTechnicalDataAuxiliary } from '../../api/technicalDataTasks'
 import { emptyAuxiliary, manualAuxiliary, auxiliaryAmountText, auxiliaryFromCms, auxiliaryFromUpload, auxiliaryPayload, auxiliaryTotal } from '../../utils/technicalDataAuxiliary'
 import { showErrorOnce } from '../../utils/errorHandler'
+import FurnaceCostEditor from './FurnaceCostEditor.vue'
+import { furnaceState, furnaceKey, furnacePayload } from '../../utils/furnaceCosts'
 import TechnicalWorkbookActions from './TechnicalWorkbookActions.vue'
 
 const props = defineProps({ productId: Number, editable: Boolean, trial: Boolean, versionId: Number, previewData: Object })
@@ -89,6 +94,11 @@ const keyword = ref(''), searched = ref(false), references = ref([]), fileInput 
 const modeLabels = { REFERENCE: '参考辅料', UPLOAD: '上传辅料表', MANUAL: '直接填写' }
 const buffers = reactive({})
 const savedInput = ref('')
+const furnace = ref(furnaceState()), furnaceUploading = ref(false)
+const loadSequence = ref(0)
+function currentInput() {
+  return { ...auxiliaryPayload(mode.value, form.value, workspace.value.expectedVersion), furnace: furnacePayload(furnace.value) }
+}
 function resetBuffers() {
   for (const name of Object.keys(modeLabels)) {
     buffers[name] = name === 'MANUAL' ? manualAuxiliary() : emptyAuxiliary()
@@ -96,10 +106,10 @@ function resetBuffers() {
 }
 resetBuffers()
 const form = computed(() => buffers[mode.value])
-const inputKey = computed(() => JSON.stringify([mode.value, form.value]))
+const inputKey = computed(() => JSON.stringify([mode.value, form.value, furnaceKey(furnace.value)]))
 const dirty = computed(() => inputKey.value !== savedInput.value || mode.value === 'UPLOAD' && uploadIssues.value.length > 0)
 const canEdit = computed(() => !props.previewData && (props.trial && workspace.value && !workspace.value.historical || props.editable && workspace.value?.editable))
-const busy = computed(() => loading.value || saving.value || searching.value || uploading.value)
+const busy = computed(() => loading.value || saving.value || searching.value || uploading.value || furnaceUploading.value)
 const savedFile = computed(() => workspace.value?.items[0]?.source?.upload)
 watch(busy, value => emit('busy', value))
 watch(dirty, value => emit('dirty', value))
@@ -115,14 +125,23 @@ function restore(data, initial = false) {
   buffers[savedMode] = savedMode === 'MANUAL' ? manualAuxiliary(data.items[0]?.amount)
     : { reference: source?.cms ?? null, upload: source?.upload ?? null,
         items: data.items.map(row => ({ ...row, amount: auxiliaryAmountText(row.amount) })) }
-  savedInput.value = JSON.stringify([savedMode, buffers[savedMode]])
+  furnace.value = furnaceState(data.furnace)
+  savedInput.value = JSON.stringify([savedMode, buffers[savedMode], furnaceKey(furnace.value)])
   emit('dirty', dirty.value)
 }
 watch(() => [props.productId, props.versionId, props.previewData], async () => {
+  const generation = ++loadSequence.value
   loading.value = true
-  try { restore(props.previewData || await fetchTechnicalDataAuxiliary(props.productId, props.versionId), true) }
-  catch (error) { showErrorOnce(error, '辅料资料加载失败') }
-  finally { loading.value = false }
+  workspace.value = null
+  furnaceUploading.value = false
+  try {
+    const data = props.previewData || await fetchTechnicalDataAuxiliary(props.productId, props.versionId)
+    if (generation === loadSequence.value) restore(data, true)
+  } catch (error) {
+    if (generation === loadSequence.value) showErrorOnce(error, '辅料资料加载失败')
+  } finally {
+    if (generation === loadSequence.value) loading.value = false
+  }
 }, { immediate: true })
 
 async function search() {
@@ -162,7 +181,7 @@ async function save(next) {
   if (mode.value === 'UPLOAD' && uploadIssues.value.length) return ElMessage.warning('请先修正本次上传文件的错误')
   saving.value = true
   try {
-    const data = await saveTechnicalDataAuxiliary(props.productId, auxiliaryPayload(mode.value, form.value, workspace.value.expectedVersion))
+    const data = await saveTechnicalDataAuxiliary(props.productId, currentInput())
     restore(data)
     ElMessage.success(data.issues.length ? '草稿已保存，请补齐金额后提交' : '辅料资料已保存')
     emit('saved', { next: next && !data.issues.length })
@@ -171,8 +190,8 @@ async function save(next) {
 }
 
 // The workbench owns the shared footer; validation and saving stay in this form.
-defineExpose({ getPreviewInputs: () => props.trial && mode.value === 'UPLOAD' ? {} : ({ auxiliary: auxiliaryPayload(mode.value, form.value, workspace.value.expectedVersion) }), save, canSave: computed(() => !props.trial && canEdit.value && !busy.value &&
-  (mode.value !== 'MANUAL' || workspace.value.manualEntryAllowed && form.value.items[0].amount.trim() !== '')) })
+defineExpose({ getPreviewInputs: () => props.trial && mode.value === 'UPLOAD' ? {} : ({ auxiliary: currentInput() }), save, canSave: computed(() => !props.trial && canEdit.value && !busy.value &&
+  (!furnace.value.enabled || !!furnace.value.sheet) && (mode.value !== 'MANUAL' || workspace.value.manualEntryAllowed && form.value.items[0].amount.trim() !== '')) })
 </script>
 
 <style scoped>

@@ -62,7 +62,7 @@ const categories = [
 ]
 const pendingCount = computed(() => new Set([
   ...props.products.filter(hasQuoteItemCostingGap).map(row => String(row.id)),
-  ...props.checks.filter(row => !['READY', 'SUCCESS'].includes(row.pipelineStatus)).map(row => String(row.oaFormItemId)),
+  ...props.checks.filter(row => row.errorCode !== 'MATERIAL_CHOICE_REQUIRED' && !['READY', 'SUCCESS'].includes(row.pipelineStatus)).map(row => String(row.oaFormItemId)),
 ]).size)
 const availability = useCostingGapAvailability(computed(() => props.oaNo), pendingCount,
   computed(() => [props.state, props.products.map(row => [row.id, row.costingWorkspace?.workspaceStatus,

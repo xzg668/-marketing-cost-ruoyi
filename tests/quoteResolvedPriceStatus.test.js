@@ -17,7 +17,7 @@ function pageComputed(name, deps, fallback) {
 }
 function harness() {
   const deps = {
-    item: ref({}), pricePrepareGaps: ref([]), technicalBomWait, presentedEffectiveBom: ref({ nodes: [], blockIssues: [] }),
+    pendingMaterialChoice: ref(null), item: ref({}), pricePrepareGaps: ref([]), technicalBomWait, presentedEffectiveBom: ref({ nodes: [], blockIssues: [] }),
     drawingWorkspace: ref(null), drawingLoading: ref(false), oaNo: ref('TEST-006'), itemId: ref('12'),
     effectiveBom: ref({ nodes: [] }), effectiveBomCanPrepare, effectiveBomPreviewActive: ref(false), bomRows: ref([]),
     drawingCodeIssueResolved: drawingRules.drawingCodeIssueResolved,
@@ -325,4 +325,26 @@ test('OEM 压缩机不提示取图，实际缺价时提示补固定价', () => {
   assert.equal(h.costingStatusSummary.value, '缺少整机固定价，待补录')
   h.pricePrepareGaps.value = [{ gapType: 'PRICE_SOURCE_ERROR', reasonCode: 'INVALID_INPUT' }]
   assert.equal(h.compressorGap.value, false)
+})
+
+test('待选择物料只覆盖当前工作台状态，历史成本仍保持只读', () => {
+  const h = harness()
+  h.pendingMaterialChoice.value = { itemId: 12, shapes: ['A'], alternatives: ['B'] }
+  assert.equal(h.costingStatusSummary.value, '待选择物料')
+  assert.equal(h.costingNextAction.value, '')
+  h.historyViewMode.value = true
+  assert.equal(h.costingStatusSummary.value, '原报价结果 · 只读')
+})
+
+test('工作台区分自动带出的标准料、预览和已保存的标准料', () => {
+  const h = harness()
+  h.presentedEffectiveBom.value.alternativeSelections = [{ selectedChildType: 'STANDARD' }]
+  h.pendingMaterialChoice.value = { alternatives: ['201850659'], shapes: [] }
+  const summary = pageComputed('effectiveAlternativeSummaryText', h)
+  assert.equal(summary.value, '1 组标准／替代料待选择')
+  h.effectiveBomPreviewActive.value = true
+  assert.equal(summary.value, '1 组，均使用标准料')
+  h.effectiveBomPreviewActive.value = false
+  h.pendingMaterialChoice.value = null
+  assert.equal(summary.value, '1 组，均使用标准料')
 })

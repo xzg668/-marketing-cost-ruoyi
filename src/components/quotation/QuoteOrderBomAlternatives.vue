@@ -8,9 +8,10 @@
     </el-alert>
     <el-alert v-if="unavailableProducts.length" type="info" :closable="false" :title="`${unavailableProducts.length} 个产品本月已确认无 BOM，不影响下方已有替代关系的统一选择。技术补齐后请重新核对。`" />
     <div class="alternative-actions">
+      <el-tag v-if="focusItemId" type="info" closable @close="$emit('clear-focus')">{{ focusLabel || '当前产品' }}</el-tag>
       <el-input v-model="search" placeholder="搜索标准料、替代料或产品" clearable style="width: 270px" />
       <el-button :disabled="loading || saving" @click="load()">刷新清单</el-button>
-      <el-button v-if="canEdit && view.problems.some(problem => problem.preparable)" :disabled="loading || saving || busy || hasDrafts" @click="load(true, true)">加载缺少的 BOM</el-button>
+      <el-button v-if="canEdit && view.problems.some(problem => problem.preparable)" type="primary" plain :disabled="loading || saving || busy || hasDrafts" @click="load(true, true)">加载缺少的 BOM</el-button>
       <el-button v-if="refreshRequired" :disabled="loading || saving" @click="load(true)">重新加载并清除未保存选择</el-button>
       <template v-if="canEdit">
         <span class="selection-summary">已调整 {{ changes.length }} 组，涉及 {{ affectedProducts }} 个产品</span>
@@ -33,20 +34,21 @@
         <el-popover trigger="click" width="480"><template #reference><el-button link type="primary">{{ productCount(row) }} 个产品</el-button></template>
           <div v-for="occurrence in row.occurrences" :key="`${occurrence.itemId}:${occurrence.group.alternativeGroupKey}`" class="occurrence">
             <b>{{ occurrence.productCode }}</b> · {{ occurrence.productName }}
-            <div>父件 {{ occurrence.group.parentMaterialCode }} · 当前位置采用 {{ occurrence.group.selectedMaterialCode }}</div>
+            <div>父件 {{ occurrence.group.parentMaterialCode }} · {{ occurrence.group.choiceRequired ? '待选择' : '当前位置采用 ' + occurrence.group.selectedMaterialCode }}</div>
           </div>
         </el-popover>
       </template></el-table-column>
       <el-table-column label="本单统一采用" min-width="310" fixed="right"><template #default="{ row }">
+        <div v-if="row.choiceRequired" class="choice-needed">{{ drafts[row.key] ? '已选择，待保存' : '待选择标准料或替代料' }}</div>
         <el-select v-if="canEdit" :model-value="currentSelection(row)" :aria-label="`${row.standardMaterialCode} 本单标准或替代料`"
           :placeholder="row.mixedSelection ? '各产品选择不一致，请统一选择' : '请选择标准件或替代料'"
           :disabled="loading || saving || busy || refreshRequired || !!blockingProblems.length" @change="value => choose(row, value)">
           <el-option v-for="candidate in row.candidates" :key="candidate.materialCode" :value="candidate.materialCode" :label="candidateLabel(candidate)" />
         </el-select>
-        <span v-else>{{ row.mixedSelection ? '各产品选择不一致' : selectedLabel(row) }}</span>
+        <span v-else-if="!row.choiceRequired">{{ row.mixedSelection ? '各产品选择不一致' : selectedLabel(row) }}</span>
         <div v-if="row.reviewRequired" class="review-note">BOM 关系已变化，请重新选择并保存</div>
       </template></el-table-column>
-      <template #empty><p class="table-empty-message" role="status">{{ blockingProblems.length ? '请先加载完整 BOM' : error ? '清单读取失败，请重试' : '本单没有可选择的替代料' }}</p></template>
+      <template #empty><p class="table-empty-message" role="status">{{ loading ? '正在读取标准／替代料…' : blockingProblems.length ? '请先加载完整 BOM' : error ? '清单读取失败，请重试' : '本单没有可选择的替代料' }}</p></template>
     </el-table>
   </section>
 </template>
@@ -56,8 +58,8 @@ import { computed, onScopeDispose, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useUserStore } from '../../store/modules/user'
 import { fetchQuoteOrderBomAlternatives, prepareQuoteOrderBomAlternatives, saveQuoteOrderBomAlternatives } from '../../api/quoteRequests'
-const props = defineProps({ oaNo: { type: String, required: true }, active: Boolean, readonly: Boolean, busy: Boolean })
-const emit = defineEmits(['saved', 'cost'])
+const props = defineProps({ oaNo: { type: String, required: true }, active: Boolean, readonly: Boolean, busy: Boolean, focusItemId: String, focusLabel: String })
+const emit = defineEmits(['saved', 'cost', 'clear-focus'])
 const user = useUserStore()
 const permitted = permission => user.permissions?.includes('*:*:*') || user.permissions?.includes(permission)
 const view = ref({ rows: [], problems: [], fingerprint: null, enabled: true })
@@ -75,9 +77,12 @@ const affectedProducts = computed(() => new Set(view.value.rows.filter(row => dr
 const saveBlocked = computed(() => !canEdit.value || loading.value || saving.value || props.busy || refreshRequired.value || !!blockingProblems.value.length || !changes.value.length)
 const filteredRows = computed(() => {
   const term = search.value.trim().toLowerCase()
-  return view.value.rows.filter(row => [row.standardMaterialCode, row.materialName, row.materialSpec,
+  return view.value.rows
+    .filter(row => !props.focusItemId || row.occurrences.some(p => String(p.itemId) === props.focusItemId))
+    .filter(row => [row.standardMaterialCode, row.materialName, row.materialSpec,
     ...row.candidates.flatMap(candidate => [candidate.materialCode, candidate.materialName, candidate.materialSpec]),
     ...row.occurrences.flatMap(occurrence => [occurrence.productCode, occurrence.productName])].join(' ').toLowerCase().includes(term))
+    .sort((a, b) => Number(b.choiceRequired) - Number(a.choiceRequired))
 })
 const productCount = row => new Set(row.occurrences.map(occurrence => occurrence.itemId)).size
 const candidateLabel = candidate => `${candidate.childType === 'STANDARD' ? '标准件' : '替代料'} · ${candidate.materialCode} · ${candidate.materialSpec || candidate.materialName || ''}`
@@ -85,13 +90,13 @@ const selectedLabel = row => {
   const candidate = row.candidates.find(candidate => candidate.materialCode === row.selectedMaterialCode)
   return candidate ? candidateLabel(candidate) : row.selectedMaterialCode
 }
-const currentSelection = row => drafts[row.key] ?? row.selectedMaterialCode
+const currentSelection = row => drafts[row.key] ?? (row.choiceRequired ? undefined : row.selectedMaterialCode)
 let generation = 0
 const identity = () => JSON.stringify([props.oaNo, user.userId, user.businessUnitType])
 function clearDrafts() { Object.keys(drafts).forEach(key => delete drafts[key]) }
 function choose(row, code) {
   if (!canEdit.value || loading.value || saving.value || props.busy || refreshRequired.value || blockingProblems.value.length || !row.candidates.some(c => c.materialCode === code)) return
-  if (!row.mixedSelection && !row.reviewRequired && row.selectedMaterialCode === code) delete drafts[row.key]
+  if (!row.choiceRequired && !row.mixedSelection && !row.reviewRequired && row.selectedMaterialCode === code) delete drafts[row.key]
   else drafts[row.key] = code
 }
 async function load(discard = false, prepare = false) {
@@ -126,6 +131,7 @@ async function save(cost) {
     if (current === generation && scope === identity()) { saving.value = false; if (!error.value) await load() }
   }
 }
+watch(() => props.focusItemId, () => { search.value = '' })
 watch(() => [identity(), props.active, props.readonly, JSON.stringify(user.roles), JSON.stringify(user.permissions)], (current, previous) => {
   generation++; loading.value = false; saving.value = false
   if (current[0] !== previous?.[0]) {
@@ -146,5 +152,6 @@ onScopeDispose(() => { generation++ })
 .order-bom-alternatives :deep(.el-table__empty-text) { width: 100%; }
 .table-empty-message { margin: 0; padding: 24px 16px; color: #697386; font-size: 14px; line-height: 1.6; }
 .occurrence { margin-bottom: 10px; }
-.review-note { color: #b88230; font-size: 12px; margin-top: 6px; }
+.choice-needed, .review-note { color: #b42318; font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+.review-note { font-size: 12px; margin-top: 6px; }
 </style>

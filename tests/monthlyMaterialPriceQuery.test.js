@@ -3,6 +3,16 @@ import { test } from 'node:test'
 import { reactive } from 'vue'
 import { createMonthlyRead, monthlyFilter, monthlyQuantity, monthlyAnnualUsage, monthlySource, monthlyCondition } from '../src/pages/monthlyMaterialPriceQuery.js'
 import { inquiryPercent } from '../src/pages/householdInquiryUtils.js'
+import { monthlyQuotationSubmission } from '../src/pages/monthlyMaterialPriceQuery.js'
+
+test('涉及报价明细区分未提交、部分提交中的已交产品、已退回和回执未明', () => {
+  assert.equal(monthlyQuotationSubmission(null).text, '未提交')
+  for (const status of ['PARTIAL', 'SUBMITTED', 'COMPLETED']) {
+    assert.equal(monthlyQuotationSubmission(status).text, '已提交')
+  }
+  assert.equal(monthlyQuotationSubmission('RETURNED').text, '已提交 · 已退回')
+  for (const status of ['PENDING', 'UNKNOWN']) assert.equal(monthlyQuotationSubmission(status).text, '回执待确认')
+})
 
 function setup() {
   const access = reactive({ scope: 'finance/COMMERCIAL', allowed: true }), pending = []

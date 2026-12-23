@@ -18,8 +18,14 @@ test('完成成本不能覆盖流程同步问题或其他办理节点', () => {
   assert.equal(quoteOaWorkflowLabel({ state: 'COSTING', label: '待核算', syncError: '未同步' }, ready), '待核算')
   assert.equal(quoteOaWorkflowLabel({ state: 'CANCELLED', label: '已取消' }, ready), '已取消')
 })
+test('已提交本人产品时显示可补交，其他个人办理人只显示当前进度', () => {
+  const partial = { status: 'PARTIAL', personalSelection: true }
+  assert.equal(quoteOaWorkflowLabel({}, partial), '部分已提交')
+  assert.equal(quoteOaWorkflowLabel({}, { ...partial, resubmittableItemIds: [7, 9] }), '部分已提交，可补交或再次提交')
+})
+
 test('提交处理、未知、审批和完成显示真实提交状态', () => {
-  for (const [status, label] of Object.entries({ PENDING: '成本提交中', UNKNOWN: 'OA 提交结果待确认', SUBMITTED: '成本审批中', COMPLETED: '已完成' })) {
+  for (const [status, label] of Object.entries({ PARTIAL: '部分已提交，等待其他事业部', PENDING: '成本提交中', UNKNOWN: 'OA 提交结果待确认', SUBMITTED: '成本审批中', COMPLETED: '已完成' })) {
     assert.equal(quoteOaWorkflowLabel({ state: 'COSTING', label: '待核算' }, { ...ready, status }), label)
   }
 })

@@ -277,6 +277,11 @@ export const fetchSavedPricingBom = (oaNo, itemId, versionId) =>
     params: { versionId }, suppressErrorToast: true,
   })
 
+export const fetchQuoteMaterialChoices = (oaNo, itemId) =>
+  request(`/api/v1/quote-requests/${encodePath(oaNo)}/material-choices`, {
+    params: itemId ? { itemId } : undefined, timeout: 600000, suppressErrorToast: true,
+  })
+
 export const fetchQuoteOrderMaterialShapes = oaNo =>
   request(`/api/v1/quote-requests/${encodePath(oaNo)}/material-shapes`, { suppressErrorToast: true })
 export const prepareQuoteOrderMaterialShapes = oaNo =>

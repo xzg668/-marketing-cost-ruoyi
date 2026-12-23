@@ -1,11 +1,12 @@
 <template>
   <section v-loading="loading" class="order-material-shapes">
-    <p>本单只选择物料采用形态，所有涉及产品按各自 BOM 用量核算。价格来源的形态属性由财务在“物料多形态属性价格表”维护；沿用 BOM 默认形态的物料按原规则取价。</p>
+    <p>同一物料在本单选一次，各产品按自己的 BOM 用量核算。如需保留原形态，请选「沿用各产品 BOM 默认形态」并保存。</p>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <el-alert v-if="view.problems.length" type="warning" :closable="false" :title="`${view.problems.length} 个产品的 BOM 尚未齐全，暂未计入汇总；补齐后沿用本单选择并校验`">
       <div v-for="problem in view.problems" :key="problem.itemId">{{ problem.productCode || problem.itemId }}：{{ problem.message }}</div>
     </el-alert>
     <div class="shape-actions">
+      <el-tag v-if="focusItemId" type="info" closable @close="$emit('clear-focus')">{{ focusLabel || '当前产品' }}</el-tag>
       <el-input v-model="search" placeholder="筛选料号或名称" clearable style="width:230px" />
       <el-button :disabled="saving || refreshing" @click="load">刷新物料来源</el-button>
       <span v-if="refreshing" role="status" class="refresh-note">正在更新物料来源…</span>
@@ -45,13 +46,14 @@
         </el-popover>
       </template></el-table-column>
       <el-table-column label="本单采用形态" min-width="190" fixed="right"><template #default="{ row }">
-        <el-select v-if="canEdit && row.allowedShapes.length" :model-value="currentShape(row)"
+        <div v-if="row.choiceRequired" class="choice-needed">{{ drafts[rowKey(row)] ? '已选择，待保存' : '待选择形态' }}</div>
+        <el-select v-if="canEdit && (row.allowedShapes.length || row.choiceRequired)" :model-value="currentShape(row)" :placeholder="row.legacySelection && !row.choiceRequired ? '沿用已保存的单品选择' : '请选择采用形态'"
           :aria-label="`${row.materialCode} 本单采用形态`" :disabled="saving || busy" @change="value => setShape(row, value)">
           <el-option v-for="shape in row.allowedShapes" :key="shape" :label="labels[shape]" :value="shape" />
-          <el-option value="DEFAULT" label="沿用各产品BOM默认形态" />
+          <el-option value="DEFAULT" label="沿用各产品 BOM 默认形态" />
         </el-select>
-        <span v-else>{{ labels[row.selectedShape || 'DEFAULT'] }}</span>
-        <div v-if="row.legacySelection" class="legacy-note">存在原单品选择，请在此统一维护</div>
+        <span v-else-if="!row.choiceRequired">{{ row.legacySelection ? '沿用已保存的单品选择' : labels[row.selectedShape || 'DEFAULT'] }}</span>
+        <div v-if="row.legacySelection" class="legacy-note">在此保存会统一更新本单相关产品</div>
       </template></el-table-column>
       <template #empty><p class="table-empty-message" role="status">{{ refreshing ? '正在查找多源物料…' : error ? '读取失败，请重试' : '本单没有符合条件的多源物料' }}</p></template>
     </el-table>
@@ -63,27 +65,30 @@ import { computed, onScopeDispose, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useUserStore } from '../../store/modules/user'
 import { fetchQuoteOrderMaterialShapes, prepareQuoteOrderMaterialShapes, saveQuoteOrderMaterialShapes } from '../../api/quoteRequests'
-const props = defineProps({ oaNo: { type: String, required: true }, active: Boolean, readonly: Boolean, busy: Boolean, materialCode: String })
-const emit = defineEmits(['saved', 'cost'])
+const props = defineProps({ oaNo: { type: String, required: true }, active: Boolean, readonly: Boolean, busy: Boolean, materialCode: String, focusItemId: String, focusLabel: String })
+const emit = defineEmits(['saved', 'cost', 'clear-focus'])
 const user = useUserStore()
 const permitted = permission => user.permissions.includes('*:*:*') || user.permissions.includes(permission)
 const canEdit = computed(() => !props.readonly && (user.roles.some(role => ['admin', 'bu_director', 'bu_staff'].includes(role)) ||
   permitted('quote:costing:bom:alternative-select') ||
   (user.roles.includes('finance_reviewer') && permitted('price:material-sources:edit'))))
-const labels = { MANUFACTURE: '自制件', PURCHASE: '采购件', OUTSOURCE: '委外加工件', DEFAULT: '沿用各产品BOM默认形态' }
+const labels = { MANUFACTURE: '自制件', PURCHASE: '采购件', OUTSOURCE: '委外加工件', DEFAULT: '沿用各产品 BOM 默认形态' }
 const view = ref({ rows: [], problems: [], fingerprint: null })
 const loading = ref(false), saving = ref(false), error = ref(''), selected = ref([]), batchShape = ref('')
 const refreshing = ref(false), refreshRequired = ref(false), hasView = ref(false)
 const search = ref(props.materialCode || ''), drafts = reactive({})
 const rowKey = row => `${row.periodMonth}:${row.organization}:${row.materialCode}`
-const filteredRows = computed(() => view.value.rows.filter(row => `${row.materialCode} ${row.materialName || ''}`.includes(search.value.trim())))
+const filteredRows = computed(() => view.value.rows
+  .filter(row => !props.focusItemId || row.products.some(p => String(p.itemId) === props.focusItemId))
+  .filter(row => `${row.materialCode} ${row.materialName || ''}`.includes(search.value.trim()))
+  .sort((a, b) => Number(b.choiceRequired) - Number(a.choiceRequired)))
 const changes = computed(() => view.value.rows.filter(row => drafts[rowKey(row)] !== undefined).map(row => ({
   periodMonth: row.periodMonth, organization: row.organization, materialCode: row.materialCode,
   selectedShape: drafts[rowKey(row)] === 'DEFAULT' ? null : drafts[rowKey(row)], expectedVersion: row.version,
 })))
 let generation = 0
 function clearDrafts() { Object.keys(drafts).forEach(key => delete drafts[key]); selected.value = [] }
-function currentShape(row) { return drafts[rowKey(row)] ?? row.selectedShape ?? 'DEFAULT' }
+function currentShape(row) { return drafts[rowKey(row)] ?? (row.choiceRequired || row.legacySelection ? undefined : row.selectedShape ?? 'DEFAULT') }
 function priceText(price) {
   if (price.value == null) return '待算价'
   return `${price.value} ${price.currency || 'CNY'}/${price.unit || '单位未注明'}${price.taxBasis === 'INCLUDED' ? ' 含税' : price.taxBasis === 'EXCLUDED' ? ' 不含税' : ''}`
@@ -125,7 +130,7 @@ function installView(result) {
 }
 function setShape(row, shape) {
   if (!canEdit.value || saving.value || props.busy || (shape !== 'DEFAULT' && !row.allowedShapes.includes(shape))) return
-  if (!row.legacySelection && (row.selectedShape || 'DEFAULT') === shape) delete drafts[rowKey(row)]
+  if (!row.choiceRequired && !row.legacySelection && (row.selectedShape || 'DEFAULT') === shape) delete drafts[rowKey(row)]
   else drafts[rowKey(row)] = shape
 }
 function applyBatch() {
@@ -152,6 +157,7 @@ watch(() => [props.oaNo, props.active], ([number], previous) => {
   }
   if (props.active) load()
 }, { immediate: true, flush: 'sync' })
+watch(() => props.focusItemId, () => { search.value = '' })
 watch(() => props.materialCode, value => { search.value = value || '' })
 onScopeDispose(() => { generation++ })
 </script>
@@ -165,6 +171,7 @@ onScopeDispose(() => { generation++ })
 .order-material-shapes :deep(td.el-table__cell) { padding: 9px 0; }
 .order-material-shapes :deep(.el-table__empty-text) { width: 100%; }
 .table-empty-message { margin: 0; padding: 24px 16px; color: #697386; font-size: 14px; line-height: 1.6; }
+.choice-needed { color: #b42318; font-size: 13px; font-weight: 600; margin-bottom: 4px; }
 .legacy-note { color: #b88230; font-size: 12px; margin-top: 6px; }
 .refresh-note { color: #606266; font-size: 13px; }
 </style>

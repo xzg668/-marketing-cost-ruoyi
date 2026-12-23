@@ -105,3 +105,21 @@ test('late save from another order or hidden tab cannot trigger costing', async 
     } finally { f.app.unmount() }
   }
 })
+
+test('预览标准件仍须明确选择，原料号可以作为首次人工选择送交保存', async () => {
+  const f = fixture({ row: { ...row(), choiceRequired: true } })
+  try {
+    await settle()
+    const preview = f.state.view.rows[0]
+    assert.equal(f.state.currentSelection(preview), undefined)
+    f.state.choose(preview, 'STD')
+    assert.equal(f.state.saveBlocked, false)
+    assert.deepEqual(f.state.changes, [{ key: 'relation', selectedMaterialCode: 'STD' }])
+    await f.state.save(false)
+    await settle()
+    assert.equal(f.state.currentSelection(f.state.view.rows[0]), 'STD')
+    assert.equal(f.state.hasDrafts, false)
+    f.state.choose(f.state.view.rows[0], 'STD')
+    assert.equal(f.state.hasDrafts, false)
+  } finally { f.app.unmount() }
+})

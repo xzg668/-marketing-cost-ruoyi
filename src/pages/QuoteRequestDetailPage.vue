@@ -69,6 +69,13 @@
       :title="'OA流程：' + quoteOaWorkflowLabel(detail.oaWorkflow, finalState, detail.calcStatus)"
       :description="oaWorkflowMessage" />
 
+    <section v-if="choiceSummary.products.length" class="choice-alert" role="alert">
+      <strong><el-icon><WarningFilled /></el-icon>{{ choiceSummary.products.length }} 款产品待选择物料</strong>
+      <span>选好并保存后才能核算{{ choiceSummary.products.length < productRows.length ? '，其他产品可正常核算' : '' }}。</span>
+      <el-button v-if="choiceSummary.alternativeCount" link type="danger" @click="openChoices('bom-alternatives')">标准／替代料 {{ choiceSummary.alternativeCount }} 组</el-button>
+      <el-button v-if="choiceSummary.shapeCount" link type="danger" @click="openChoices('material-shapes')">多源物料形态 {{ choiceSummary.shapeCount }} 项</el-button>
+    </section>
+    <el-alert v-if="choiceReadError" type="warning" :closable="false" title="物料选择状态读取失败，请刷新状态。核算时会逐款检查。" />
     <QuoteCostingPreparationPanel :oa-no="oaNo" :state="materialState" :checks="materialChecks" :products="productRows" :error="materialError" :exporting="gapExporting" @refresh="materials.refresh" @view-gap="openCostingGap" @export-gap="exportCostingGaps" />
     <el-alert v-if="drawingReviewCount" :title="`${drawingReviewCount} 个产品的电子图库有差异，请在产品明细中点击“去修正”。`" type="warning" :closable="false" show-icon />
 
@@ -111,6 +118,10 @@
             placeholder="输入产品料号或型号，支持模糊搜索" aria-label="搜索产品料号或型号" />
           <span class="product-search-count" role="status">显示 {{ filteredProductRows.length }} / {{ productRows.length }} 个产品</span>
           <el-button v-if="productSearch" link type="primary" @click="productSearch = ''">清除搜索</el-button>
+          <span v-if="requiresProductSelection(finalState) && (finalState.canHandle || canResubmit(finalState))" class="division-scope">
+            <template v-if="finalState.multiDivision">{{ finalState.currentDivisions.join('、') }} · </template>
+            已选 {{ selectedProducts.size }} 款，{{ canResubmit(finalState) ? '只提交本次勾选的产品' : '请勾选您负责的全部产品' }}
+          </span>
           <el-button class="product-fields-toggle" size="small" :aria-expanded="showProductFields"
             aria-controls="quote-product-table" @click="toggleProductFields">
             {{ showProductFields ? '收起更多字段' : '更多字段' }}
@@ -128,6 +139,17 @@
           max-height="max(440px, calc(100vh - 280px))"
           scrollbar-always-on
         >
+          <el-table-column v-if="requiresProductSelection(finalState)" label="提交" :width="canResubmit(finalState) ? 94 : 62" align="center" fixed="left">
+            <template #default="{ row }">
+              <el-checkbox v-if="canPickRow(row)" :model-value="selectedProducts.has(String(row.id))"
+                :aria-label="'提交第 ' + row.seq + ' 行产品'" :disabled="finalSending || !canSelectProduct(row)"
+                @change="finalSubmission.select(row.id, $event)">
+                <span v-if="submittedCost(row)" class="cost-sent">已提交</span>
+              </el-checkbox>
+              <span v-else-if="submittedCost(row)" class="cost-sent">已提交</span>
+              <span v-else>—</span>
+            </template>
+          </el-table-column>
           <el-table-column label="序号" width="48" fixed="left">
             <template #default="{ row }">
               <span class="product-seq">{{ row.seq || '-' }}</span>
@@ -145,7 +167,7 @@
           <el-table-column label="是否 OEM" :width="filteredProductRows.some(item => item.oem) ? 134 : 94" align="center">
             <template #default="{ row }">
               <div class="oem-cell" :title="row.oem ? '压缩机按专用费率计算营业费用，其他 OEM 产品取三项费用率表中的 OEM 费用率' : undefined">
-                <el-select v-if="canEditOem" :model-value="Boolean(row.oem)" aria-label="是否 OEM" size="small"
+                <el-select v-if="canEditOem && !submittedCost(row)" :model-value="Boolean(row.oem)" aria-label="是否 OEM" size="small"
                   :disabled="batchRun?.active || oemSavingId !== '' || Boolean(actionLoadingId)"
                   @change="saveOemSelection(row, { oem: $event })">
                   <el-option label="否" :value="false" />
@@ -154,7 +176,7 @@
                 <span v-else>{{ row.oem ? '是' : '否' }}</span>
                 <template v-if="row.oem">
                   <span class="oem-aux-label">是否需要辅料</span>
-                  <el-select v-if="canEditOem" :model-value="Boolean(row.oemAuxiliaryRequired)" aria-label="是否需要辅料" size="small"
+                  <el-select v-if="canEditOem && !submittedCost(row)" :model-value="Boolean(row.oemAuxiliaryRequired)" aria-label="是否需要辅料" size="small"
                     :disabled="batchRun?.active || oemSavingId !== '' || Boolean(actionLoadingId)"
                     @change="saveOemSelection(row, { auxiliaryRequired: $event })">
                     <el-option label="否" :value="false" />
@@ -162,7 +184,7 @@
                   </el-select>
                   <span v-else>{{ row.oemAuxiliaryRequired ? '是' : '否' }}</span>
                   <span class="oem-aux-label" title="选否后，大修费和工装零星修理费均按 0 元计入">是否含有工装大修费</span>
-                  <el-select v-if="canEditOem" :model-value="row.oemToolingOverhaulIncluded !== false"
+                  <el-select v-if="canEditOem && !submittedCost(row)" :model-value="row.oemToolingOverhaulIncluded !== false"
                     aria-label="是否含有工装大修费" size="small"
                     :disabled="batchRun?.active || oemSavingId !== '' || Boolean(actionLoadingId)"
                     @change="saveOemSelection(row, { toolingOverhaulIncluded: $event })">
@@ -177,6 +199,9 @@
           <el-table-column label="当前状态" min-width="96">
             <template #default="{ row }">
               <el-tag class="product-status-tag" v-if="closedVersion(row)" type="success" effect="plain">已结账</el-tag>
+              <div v-else-if="row.materialChoice" class="choice-reason">
+                <span v-for="label in materialChoiceLabels(row.materialChoice)" :key="label">待选{{ label }}</span>
+              </div>
               <el-tag class="product-status-tag" v-else :type="workflowStatusTagType(displayCostStatus(row).code)" effect="plain">
                 {{ displayCostStatus(row).label }}
               </el-tag>
@@ -189,12 +214,13 @@
               </el-tag>
               <DrawingVerificationPanel v-if="!row.oemCompressor && row.electronicDrawingAccountingMonth" inline class="product-drawing"
                 :oa-no="oaNo" :item-id="row.id" :accounting-month="row.electronicDrawingAccountingMonth"
-                :readonly="detail.oaWorkflow?.canCost === false || !!closedVersion(row) || batchRun?.active || batchSubmitting || actionLoadingId === rowActionKey(row)" @state-change="onDrawingState" />
+                :readonly="detail.oaWorkflow?.canCost === false || !!submittedCost(row) || !!closedVersion(row) || batchRun?.active || batchSubmitting || actionLoadingId === rowActionKey(row)" @state-change="onDrawingState" />
             </template>
           </el-table-column>
           <el-table-column label="价格状态" min-width="82">
             <template #default="{ row }">
-              <el-tag class="product-status-tag" :type="workflowStatusTagType(row.workflow?.priceStatus === 'READY' ? 'AVAILABLE' : row.workflow?.currentStatus)" effect="plain">
+              <span v-if="row.materialChoice">待核算</span>
+              <el-tag v-else class="product-status-tag" :type="workflowStatusTagType(row.workflow?.priceStatus === 'READY' ? 'AVAILABLE' : row.workflow?.currentStatus)" effect="plain">
                 {{ row.workflow?.priceStatusLabel || '待检查' }}
               </el-tag>
             </template>
@@ -232,13 +258,23 @@
               <template #default="{ row }">{{ row.quoterName || '-' }}</template>
             </el-table-column>
           </template>
+          <el-table-column v-if="showValidity" label="成本有效期" width="114" align="center" fixed="right">
+            <template #default="{ row }">
+              <span v-if="submittedCost(row) && !(canPickRow(row) && selectedProducts.has(String(row.id)))">{{ submittedCost(row).validMonth }} 个月</span>
+              <el-select v-else-if="canChooseValidity && canSelectProduct(row)" v-model="validMonths[row.id]" size="small" clearable
+                :aria-label="'第 ' + row.seq + ' 行成本有效期'" placeholder="请选择" :disabled="finalSending">
+                <el-option v-for="month in finalState.validityMonths" :key="month" :label="month + ' 个月'" :value="month" />
+              </el-select>
+              <span v-else>—</span>
+            </template>
+          </el-table-column>
           <el-table-column label="核算成本（元/只）" width="128" align="right" fixed="right">
             <template #header>
               <span>核算成本（元/只）</span>
               <div class="cost-unit-note">不含税、不含运费</div>
             </template>
             <template #default="{ row }">
-              <span class="product-cost">{{ quoteItemCostAmount(finalCosts.get(String(row.id))) ?? '—' }}</span>
+              <span class="product-cost">{{ row.materialChoice && !submittedCost(row) ? '—' : quoteItemCostAmount(finalCosts.get(String(row.id))) ?? '—' }}</span>
             </template>
           </el-table-column>
           <el-table-column label="操作" width="120" fixed="right">
@@ -247,6 +283,14 @@
                 <el-button v-if="closedVersion(row)" link type="primary"
                   @click="openCostingWorkbench(row, { tab: 'COST_RUN', versionId: closedVersion(row), historyResult: 'quote' })">
                   查看结账成本
+                </el-button>
+                <el-button v-else-if="submittedCost(row)" link type="primary"
+                  @click="openCostingWorkbench(row, { tab: 'COST_RUN', versionId: submittedCost(row).costVersionId, historyResult: 'quote' })">
+                  查看提交成本
+                </el-button>
+                <el-button v-else-if="row.materialChoice" link type="danger" class="choose-material"
+                  @click="openChoices(row.materialChoice.alternatives.length ? 'bom-alternatives' : 'material-shapes', row.id)">
+                  去选择
                 </el-button>
                 <el-button v-else-if="needsCostRecalculation(row) || canRegenerateCost(row)" link type="primary"
                   :disabled="detail.oaWorkflow?.canCost === false"
@@ -263,11 +307,11 @@
                 >
                   {{ row.workflow?.nextActionLabel }}
                 </el-button>
-                <el-button v-if="!closedVersion(row) && hasQuoteItemCostingGap(row)" link type="warning" @click="openCostingGap(row)">
+                <el-button v-if="!closedVersion(row) && !submittedCost(row) && !row.materialChoice && hasQuoteItemCostingGap(row)" link type="warning" @click="openCostingGap(row)">
                   查看缺口
                 </el-button>
                 <el-button
-                  v-if="!closedVersion(row) && hasHistoricalCostResult(row) && (needsCostRecalculation(row) || canRegenerateCost(row) || row.workflow?.nextAction !== 'VIEW_COSTING_RESULT')"
+                  v-if="!closedVersion(row) && !submittedCost(row) && hasHistoricalCostResult(row) && (row.materialChoice || needsCostRecalculation(row) || canRegenerateCost(row) || row.workflow?.nextAction !== 'VIEW_COSTING_RESULT')"
                   link
                   type="primary"
                   :loading="costResultDialog.loading && costResultDialog.itemId === row.id"
@@ -279,7 +323,7 @@
                   @click="openCostingWorkbench(row, { auxiliaryClassification: '1' })">
                   {{ auxiliaryStatuses[row.id].message }}
                 </el-button>
-                <span v-if="!row.workflow?.actionEnabled && !hasHistoricalCostResult(row) && auxiliaryStatuses[row.id]?.status !== 'PENDING'" class="no-action">—</span>
+                <span v-if="!row.materialChoice && !row.workflow?.actionEnabled && !hasHistoricalCostResult(row) && auxiliaryStatuses[row.id]?.status !== 'PENDING'" class="no-action">—</span>
               </div>
             </template>
           </el-table-column>
@@ -288,16 +332,18 @@
       </el-tab-pane>
 
       <el-tab-pane label="多源物料形态" name="material-shapes" lazy>
-        <QuoteOrderMaterialShapes :oa-no="oaNo" :active="activeTab === 'material-shapes'"
+        <template #label>多源物料形态<span v-if="choiceSummary.shapeCount" class="choice-count">{{ choiceSummary.shapeCount }} 待选</span></template>
+        <QuoteOrderMaterialShapes :oa-no="oaNo" :focus-item-id="choiceItemId" :focus-label="choiceLabel" @clear-focus="choiceItemId = ''" :active="activeTab === 'material-shapes'"
           :readonly="detail.oaWorkflow?.canCost === false" :busy="batchRun?.active || batchSubmitting"
           :material-code="String(route.query.materialCode || '')" @saved="refreshQuoteState(false)" @cost="submitWholeQuoteCosting" />
-        <QuoteOrderCostResults :oa-no="oaNo" :items="productRows" :active="activeTab === 'material-shapes'" />
+        <QuoteOrderCostResults :oa-no="oaNo" :items="productRows" :focus-item-id="choiceItemId" :active="activeTab === 'material-shapes'" />
       </el-tab-pane>
       <el-tab-pane label="标准／替代料" name="bom-alternatives" lazy>
-        <QuoteOrderBomAlternatives :oa-no="oaNo" :active="activeTab === 'bom-alternatives'"
+        <template #label>标准／替代料<span v-if="choiceSummary.alternativeCount" class="choice-count">{{ choiceSummary.alternativeCount }} 待选</span></template>
+        <QuoteOrderBomAlternatives :oa-no="oaNo" :focus-item-id="choiceItemId" :focus-label="choiceLabel" @clear-focus="choiceItemId = ''" :active="activeTab === 'bom-alternatives'"
           :readonly="detail.oaWorkflow?.canCost === false" :busy="batchRun?.active || batchSubmitting"
           @saved="refreshQuoteState(false)" @cost="submitWholeQuoteCosting" />
-        <QuoteOrderCostResults :oa-no="oaNo" :items="productRows" :active="activeTab === 'bom-alternatives'" />
+        <QuoteOrderCostResults :oa-no="oaNo" :items="productRows" :focus-item-id="choiceItemId" :active="activeTab === 'bom-alternatives'" />
       </el-tab-pane>
       <el-tab-pane label="操作日志" name="logs">
         <el-descriptions :column="2" border>
@@ -313,7 +359,7 @@
 
     <QuoteFinalSubmissionPanel v-if="detail.oaNo && activeTab === 'items'" v-hasPermi="['ingest:quote:cost-run:execute']"
       :state="finalState" :total-products="detail.items?.length || 0" :loading="finalLoading"
-      :sending="finalSending" :error="finalError" :can-submit="canSubmitFinal" @submit="submitFinalCosts" />
+      :sending="finalSending" :error="finalError" @submit="submitFinalCosts" />
 
 
     <el-dialog
@@ -460,10 +506,11 @@ import { useDrawingCostingContinuation } from '../composables/useDrawingCostingC
 import { drawingInputChanged } from '../utils/drawingVerification'
 import { useUserStore } from '../store/modules/user'
 import { fetchAuxiliaryClassifications } from '../api/auxiliaryClassification'
-import { computed, nextTick, onMounted, onScopeDispose, reactive, ref, watch } from 'vue'
+import { computed, h, nextTick, onMounted, onScopeDispose, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
-import { ArrowLeft, Search } from '@element-plus/icons-vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { ArrowLeft, Search, WarningFilled } from '@element-plus/icons-vue'
+import { useQuoteMaterialChoices, materialChoiceLabels } from '../composables/useQuoteMaterialChoices'
 import QuoteFinalSubmissionPanel from '../components/quotation/QuoteFinalSubmissionPanel.vue'
 import QuoteOrderMaterialShapes from '../components/quotation/QuoteOrderMaterialShapes.vue'
 import QuoteOrderBomAlternatives from '../components/quotation/QuoteOrderBomAlternatives.vue'
@@ -479,13 +526,16 @@ import {
   fetchQuoteMonthlyCostResultDetail,
   fetchCurrentQuoteBatchCostRun,
   fetchQuoteRequestDetail,
+  fetchQuoteMaterialChoices,
   updateQuoteItemOem,
   submitQuoteProductCostRun,
   exportQuoteCostingGaps,
 } from '../api/quoteRequests'
 import QuoteCostingPreparationPanel from '../components/quotation/QuoteCostingPreparationPanel.vue'
 import QuoteOrderCostResults from '../components/quotation/QuoteOrderCostResults.vue'
-import { useQuoteFinalSubmission } from '../composables/useQuoteFinalSubmission'
+import {
+  canResubmit, COST_SUBMISSION_REMINDER, REVIEW_REMARK_LIMIT, requiresProductSelection, useQuoteFinalSubmission, validateReviewRemark,
+} from '../composables/useQuoteFinalSubmission'
 import { useQuoteCostingPreparation } from '../composables/useQuoteCostingPreparation'
 import { useQuoteBatchCosting } from '../composables/useQuoteBatchCosting'
 import { withQuoteItemWorkflow, hasQuoteItemCostingGap, quoteItemCostStatus, quoteItemCostAmount, quoteCurrentCostSummary } from '../utils/quoteItemWorkflow'
@@ -526,10 +576,18 @@ async function exportCostingGaps(category) {
   finally { if (isCurrent()) gapExporting.value = '' }
 }
 const detailTabs = ['items', 'material-shapes', 'bom-alternatives', 'logs']
+const choiceItemId = ref(String(route.query.choiceItemId || ''))
+function openChoices(tab, itemId = '') {
+  choiceItemId.value = String(itemId)
+  activeTab.value = tab
+}
 const activeTab = ref(detailTabs.includes(route.query.tab) ? route.query.tab : 'items')
 watch(() => route.query.tab, value => { activeTab.value = detailTabs.includes(value) ? value : 'items' })
-watch(activeTab, value => {
-  if (value !== (route.query.tab || 'items')) router.replace({ query: { ...route.query, tab: value === 'items' ? undefined : value } })
+watch([activeTab, choiceItemId], ([value]) => {
+  if (value === 'items' || value === 'logs') choiceItemId.value = ''
+  if (value === (route.query.tab || 'items') && choiceItemId.value === (route.query.choiceItemId || '')) return
+  router.replace({ query: { ...route.query, tab: value === 'items' ? undefined : value,
+    choiceItemId: choiceItemId.value || undefined } })
 })
 const detail = ref({})
 const oaWorkflowMessage = computed(() => detail.value.oaWorkflow?.syncError || detail.value.oaWorkflow?.reason || '')
@@ -540,7 +598,15 @@ const oemSavingId = ref('')
 const canEditOem = computed(() => detail.value.oaWorkflow?.canCost !== false &&
   user.roles.some(role => ['admin', 'bu_director', 'bu_staff'].includes(String(role).toLowerCase())))
 const drawingStates = reactive({})
-const productRows = computed(() => withQuoteItemWorkflow(detail.value, drawingStates, materialState.value).items)
+const { choiceSummary, choicesByItem, choiceReadError } = useQuoteMaterialChoices(detail,
+  computed(() => [user.userId, user.businessUnitType, oaNo.value].join('|')), fetchQuoteMaterialChoices,
+  () => batchRun.value?.active)
+const productRows = computed(() => withQuoteItemWorkflow(detail.value, drawingStates, materialState.value).items
+  .map(row => ({ ...row, materialChoice: choicesByItem.value.get(String(row.id)) })))
+const choiceLabel = computed(() => {
+  const product = productRows.value.find(row => String(row.id) === choiceItemId.value)
+  return product?.materialNo || product?.sunlModel
+})
 const productSearch = ref('')
 const filteredProductRows = computed(() => filterQuoteProducts(productRows.value, productSearch.value))
 
@@ -604,7 +670,26 @@ watch(productSearch, async () => {
   itemsTableRef.value?.setScrollTop(0)
 })
 const finalSubmission = useQuoteFinalSubmission(oaNo, { fetch: fetchQuoteFinalSubmission, submit: confirmQuoteFinalSubmission })
-const { state: finalState, loading: finalLoading, sending: finalSending, error: finalError, canSubmit: canSubmitFinal, costsByItem: finalCosts } = finalSubmission
+const { state: finalState, loading: finalLoading, sending: finalSending, error: finalError, canSubmit: canSubmitFinal,
+  costsByItem: finalCosts, selected: selectedProducts, months: validMonths } = finalSubmission
+const canChooseValidity = computed(() => (finalState.value?.canHandle || canResubmit(finalState.value))
+  && finalState.value.validityMonths.length > 0)
+function canPickRow(row) {
+  const state = finalState.value
+  if (submittedCost(row)) return canResubmit(state) && state.resubmittableItemIds.includes(row.id)
+  return state?.canHandle || canResubmit(state)
+}
+const showValidity = computed(() => finalState.value?.validityMonths?.length > 0 ||
+  finalState.value?.costs?.some(line => line.validMonth != null))
+function canSelectProduct(row) {
+  if (submittedCost(row)) return canPickRow(row)
+  return !(finalState.value?.personalSelection || canResubmit(finalState.value)) ||
+    (!row.materialChoice && finalCosts.value.get(String(row.id))?.status === 'READY')
+}
+function submittedCost(row) {
+  const line = finalCosts.value.get(String(row.id))
+  return line?.submittedDivisions == null ? null : line
+}
 function needsCostRecalculation(row) { return finalCosts.value.get(String(row.id))?.status === 'STALE' }
 function displayCostStatus(row) { return quoteItemCostStatus(row, finalCosts.value.get(String(row.id))) }
 function canRegenerateCost(row) {
@@ -614,11 +699,40 @@ function canRegenerateCost(row) {
     && detail.value.oaWorkflow?.canCost !== false
 }
 watch(detail, () => { if (detail.value.oaNo) finalSubmission.refresh() })
+async function confirmProducts(state, products, draft) {
+  const scope = state.multiDivision ? '请核对' + state.currentDivisions.join('、') + '的勾选范围。' : ''
+  const next = state.nextQuoters.length ? '提交后转交给' + state.nextQuoters.join('、') + '。' : ''
+  const repeat = canResubmit(state)
+  const repeated = products.filter(row => state.resubmittableItemIds?.includes(row.itemId)).length
+  const added = products.length - repeated
+  const remaining = state.costs.filter(row => row.submittedDivisions == null).length - added
+  const progress = state.personalSelection && remaining > 0 ? '提交后还有 ' + remaining + ' 款未提交。' : ''
+  const counts = repeat ? `其中再次提交 ${repeated} 款，补交 ${added} 款。` : ''
+  const reminder = '本次提交 ' + products.length + ' 款产品。' + counts + scope + next + progress + COST_SUBMISSION_REMINDER
+  const message = h('div', [
+    h('div', reminder),
+    h('div', { class: 'review-label' }, [
+      h('strong', '评审意见'), `（必填，最多 ${REVIEW_REMARK_LIMIT} 字）`,
+    ]),
+  ])
+  return ElMessageBox.prompt(message, repeat ? '确认再次提交成本' : '确认提交成本', {
+    inputType: 'textarea', inputValue: draft, inputValidator: validateReviewRemark,
+    inputPlaceholder: '请填写本次提交给 OA 的评审意见',
+    confirmButtonText: repeat ? '确认再次提交' : '确认提交', cancelButtonText: '返回核对', closeOnClickModal: false,
+    customClass: 'cost-review-prompt',
+  }).then(({ value }) => value, () => null)
+}
 async function submitFinalCosts() {
+  if (!canSubmitFinal.value) {
+    ElMessage.warning(finalLoading.value ? '正在读取成本，请稍候' : finalError.value || finalState.value?.error || '请先完成产品核算')
+    return
+  }
   try {
-    const state = await finalSubmission.submit()
+    const state = await finalSubmission.submit(confirmProducts)
     if (!state) return
-    if (state.status === 'SUBMITTED') ElMessage.success('成本已提交 OA，等待审批')
+    if (canResubmit(state) && state.error) ElMessage.warning(state.error)
+    else if (state.status === 'SUBMITTED') ElMessage.success('成本已提交 OA，等待审批')
+    else if (state.status === 'PARTIAL') ElMessage.success('所选产品已提交 OA，其余产品仍待提交')
     else if (state.status === 'UNKNOWN' || state.status === 'PENDING') ElMessage.warning('OA 提交结果待确认，请核实原流程')
     else if (state.status === 'REJECTED' || state.status === 'NOT_SENT') ElMessage.warning(state.error || '提交未成功，请核对后重试')
     await loadDetail()
@@ -744,10 +858,13 @@ const { batchRun, batchSubmitting, loadBatchProgress, submitWholeQuoteCosting, c
     onSubmitted: (next) => ElMessage.success(next?.message || `整单核算已提交，共 ${next?.totalCount || 0} 个产品`),
     onError: (error) => ElMessage.error(error?.message || '整单核算提交失败'),
     onFinished: (next) => {
+      // 红色待选提示会随最新清单持续展示，避免把报价员的选择误报成资料缺口。
+      if (next?.waitingInputCount > 0 && !next.failedCount &&
+          next.waitingInputCount === choiceSummary.value.products.length) return
       if (next?.businessOutcome === 'WAITING_INPUT') {
         ElMessage.warning('整单处理结束，但产品仍在等待业务资料补齐')
       } else if (next?.businessOutcome === 'PARTIAL_SUCCESS') {
-        ElMessage.warning('整单仅部分产品核算成功，请处理资料缺口或失败项')
+        ElMessage.warning('整单部分产品已核算，请在产品明细中查看待处理项')
       } else if (next?.status === 'FAILED') {
         ElMessage.error(next.message || '整单核算执行失败，请处理后重新发起')
       } else if (next?.status === 'PARTIAL_FAILED') {
@@ -948,6 +1065,15 @@ async function submitSingleProductCosting(row, reason, periodMonth) {
     if (outcome) await drawingContinuation.remember(outcome, options)
     const result = reason === 'ELECTRONIC_DRAWING_RESOLVED'
       ? await submitQuoteProductCostRun(scope.oaNo, row.id, { reason }) : outcome?.product
+    if (!scope.isCurrent()) return
+    if (result?.monthlyPriceNotice) ElMessage.info({ message: result.monthlyPriceNotice, duration: 6000 })
+    const choice = result?.errorCode === 'MATERIAL_CHOICE_REQUIRED' ? result : outcome?.checks?.find(check =>
+      String(check.oaFormItemId) === String(row.id) && check.errorCode === 'MATERIAL_CHOICE_REQUIRED')
+    if (choice) {
+      ElMessage.error(choice.message)
+      await loadDetail()
+      return
+    }
     if (outcome && !result) {
       const oemGap = outcome.checks?.find(check =>
         String(check.oaFormItemId) === String(row.id) && check.errorCode === 'OEM_RATE_MISSING')
@@ -955,7 +1081,6 @@ async function submitSingleProductCosting(row, reason, periodMonth) {
       await loadDetail()
       return
     }
-    if (!scope.isCurrent()) return
     if (result?.pipelineStatus === 'SUCCESS') {
       ElMessage.success(result.reusedSuccess ? '当前结果已是最新，无需重复核算' : '本产品核算完成')
       if (reason === 'DRAWING_CONFIRMED') { await loadDetail(); return }
@@ -1010,6 +1135,7 @@ async function locateReturnRow() {
 }
 
 watch(oaNo, () => {
+  choiceItemId.value = ''
   productSearch.value = ''
   showProductFields.value = false
   Object.keys(drawingStates).forEach(key => delete drawingStates[key])
@@ -1024,9 +1150,18 @@ onMounted(loadDetail)
 </script>
 
 <style scoped>
+:global(.cost-review-prompt.el-message-box) { width: min(500px, 94vw); max-width: 94vw; }
+:global(.cost-review-prompt .review-label) { margin-top: 16px; color: var(--el-text-color-primary); }
+:global(.cost-review-prompt .el-textarea__inner) { min-height: 96px !important; }
 .oem-cell { display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .oem-cell .el-select { width: 64px; }
 .oem-aux-label { font-size: 12px; line-height: 18px; white-space: nowrap; }
+.choice-alert { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 10px 16px; border: 1px solid #f7b3ad; border-radius: 6px; background: #fff5f4; color: #912018; font-size: 13px; }
+.choice-alert strong { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; }
+.choice-alert .el-button, .choose-material, .choice-reason, .current-cost-metric--choosing b { color: #b42318; font-weight: 600; }
+.choice-alert .el-button { margin-left: 0; text-decoration: underline; text-underline-offset: 3px; }
+.choice-count { margin-left: 6px; padding: 1px 6px; border-radius: 5px; color: #b42318; background: #fee4e2; font-size: 12px; line-height: 18px; }
+.choice-reason { display: flex; flex-direction: column; font-size: 12px; line-height: 1.6; }
 .current-cost-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 24px; padding: 12px 16px; border: 1px solid #e4e9f1; border-radius: 6px; background: #fff; font-size: 13px; }
 .current-cost-summary__title { font-size: 14px; font-weight: 600; color: #344054; }
 .current-cost-summary--error .current-cost-summary__title { color: #b42318; }
@@ -1226,6 +1361,8 @@ onMounted(loadDetail)
 .product-status-tag :deep(.el-tag__content) { line-height: 1.45; }
 .product-drawing { margin-top: 5px; }
 .cost-unit-note { color: #697386; font-size: 11px; line-height: 1.5; font-weight: 400; }
+.division-scope { color: #335a86; font-size: 13px; }
+.cost-sent { color: #267250; font-size: 12px; white-space: nowrap; }
 .product-cost { color: #344054; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
 
 .items-table :deep(.el-table__empty-text) { width: 100%; }

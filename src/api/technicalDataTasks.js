@@ -267,6 +267,22 @@ export const saveTechnicalDataAuxiliary = (productId, body) =>
 export const downloadTechnicalDataAuxiliary = (productId, kind, fileName, versionId) =>
   downloadTechnicalDataFile(productId, 'auxiliary', kind, fileName, versionId)
 
+const furnacePath = productId => '/api/v2/technical-data/products/' + id(productId) + '/auxiliary/furnace'
+export const previewFurnaceCosts = (productId, parts) =>
+  request(furnacePath(productId) + '/calculate', { method: 'POST', body: { parts }, suppressErrorToast: true })
+
+export function uploadFurnaceCosts(productId, file) {
+  const body = new FormData()
+  body.append('file', file)
+  return request(furnacePath(productId) + '/upload-preview', { method: 'POST', body, suppressErrorToast: true })
+}
+
+export const downloadFurnaceTemplate = productId =>
+  downloadTechnicalDataPath(furnacePath(productId) + '/template', '炉焊退火填写模板.xlsx')
+
+export const downloadFurnaceCosts = (productId, year, versionId, draft) =>
+  downloadTechnicalDataPath(furnacePath(productId) + '/file', year + '年炉焊费用计算表.xlsx', { versionId }, draft)
+
 export const downloadTechnicalDataSalary = (productId, kind, fileName, versionId) =>
   kind === 'template' ? downloadTechnicalDataPath('/api/v2/technical-data/salary/template', fileName)
     : downloadTechnicalDataFile(productId, 'salary', kind, fileName, versionId)
@@ -286,14 +302,19 @@ async function downloadTechnicalDataFile(productId, module, kind, fileName, vers
   if (!['template', 'file'].includes(kind)) throw new Error('补录文件类型无效')
   return downloadTechnicalDataPath(`/api/v2/technical-data/products/${id(productId)}/${module}/${kind}`, fileName, { versionId, ...extra })
 }
-async function downloadTechnicalDataPath(path, fileName, parameters = {}) {
+async function downloadTechnicalDataPath(path, fileName, parameters = {}, payload) {
   const token = requestToken(window.location.pathname)
   const query = new URLSearchParams()
   for (const [key, value] of Object.entries(parameters)) if (value != null) query.set(key, String(value))
   const params = query.size ? `?${query}` : ''
-  const response = await fetch(`${import.meta.env.VITE_API_BASE_URL || ''}${path}${params}`, {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-  })
+  const headers = token ? { Authorization: 'Bearer ' + token } : {}
+  const options = { headers }
+  if (payload) {
+    options.method = 'POST'
+    options.body = JSON.stringify(payload)
+    headers['Content-Type'] = 'application/json'
+  }
+  const response = await fetch((import.meta.env.VITE_API_BASE_URL || '') + path + params, options)
   if (!response.ok || response.headers.get('content-type')?.includes('application/json')) {
     const error = await response.json().catch(() => null)
     throw new Error(error?.msg || '补录文件下载失败')

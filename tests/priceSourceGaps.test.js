@@ -3,6 +3,22 @@ import { describe, it } from 'node:test'
 import { isSupplierRatioGap, priceSourceGapKind, summarizePriceSourceGaps, buildPriceSourceGapTree } from '../src/utils/priceSourceGaps.js'
 
 describe('报价价格缺口分类', () => {
+  it('委外件的回收映射和重量缺项独立展示，同一原料的比率审核不能盖掉缺项', () => {
+    const gap = { materialCode: '201601164', gapMaterialCode: '1007000300163',
+      gapType: 'MISSING_SCRAP_MAPPING', reasonCode: 'OUTSOURCE_MAPPING_MISSING', sourceTable: 'OutsourceScrapPreparation' }
+    const weight = { ...gap, gapType: 'OUTSOURCE_WEIGHT', reasonCode: 'OUTSOURCE_WEIGHT_INVALID', priceType: 'LINKED' }
+    const reviews = [{ scope: { materialCode: gap.gapMaterialCode }, status: 'PENDING' }]
+    assert.equal(isSupplierRatioGap(gap, reviews), false)
+    assert.equal(priceSourceGapKind(weight), 'OUTSOURCE_WEIGHT')
+    const summary = summarizePriceSourceGaps([gap, weight, { gapMaterialCode: gap.gapMaterialCode }], reviews)
+    assert.equal(summary.scrapMapping, 1)
+    assert.equal(summary.ratioReview, 1)
+    assert.equal(summary.linked, 0)
+    assert.equal(summary.total, 2)
+    const [parent] = buildPriceSourceGapTree([gap], [{ materialCode: gap.materialCode, materialName: '密封圈' }])
+    assert.equal(parent.gapMaterialCode, gap.materialCode)
+    assert.equal(parent.children[0].gapMaterialCode, gap.gapMaterialCode)
+  })
   it('后端真实展示原因优先，制造件缺比率不能再次归入缺少原料价', () => {
     const gap = { gapMaterialCode: '301260158', reasonCode: 'RAW_PRICE_ERROR', displayReasonCode: 'SUPPLIER_RATIO_REVIEW_REQUIRED' }
     const raw = { gapMaterialCode: '301070080', reasonCode: 'MISSING_RAW_PRICE' }

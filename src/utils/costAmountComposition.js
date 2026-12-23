@@ -1,3 +1,4 @@
+import { furnaceColumns } from './furnaceCosts.js'
 import * as XLSX from 'xlsx'
 
 export const compositionColumns = Object.freeze([
@@ -39,6 +40,7 @@ export function referenceColumns(reference) {
 }
 
 export function visibleCompositionColumns(view) {
+  if (view?.composition?.origin === 'TECH_FURNACE') return furnaceColumns
   const packaging = ['OTHER_EXP_PACKAGE','BOM_BUCKET_PACKAGE'].includes(view?.costCode)
   const columns = compositionColumns.filter(column => view?.composition?.rows?.some(row => row[column.key] != null && row[column.key] !== ''))
     .map(column => packaging && column.key === 'path' ? { ...column, label: '保存的包装BOM路径' }

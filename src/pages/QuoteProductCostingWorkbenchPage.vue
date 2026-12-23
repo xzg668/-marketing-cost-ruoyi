@@ -52,6 +52,11 @@
       </div>
     </div>
 
+    <el-alert v-if="pendingMaterialChoice" class="material-choice-alert" type="error" show-icon :closable="false"
+      :title="`请先选择并保存${materialChoiceLabels(pendingMaterialChoice).join('、')}，再核算本产品`">
+      <el-button link type="danger" @click="openMaterialChoices">去选择</el-button>
+    </el-alert>
+
     <FinanceDirectWageEditor v-if="!historyViewMode && item.materialNo"
       :item-id="itemId" :product-code="item.materialNo" :month="displayedPeriodMonth" />
 
@@ -693,11 +698,11 @@
                     v-hasPermi="['price:inquiry:import','price:inquiry:upload']" @click="openGapInquiry">去询价导入</el-button>
                 </template>
                 <el-button
-                  v-if="!priceSourceChecked || priceSourceDetailsMissing || priceSourceCheckError"
+                  v-if="!priceSourceChecked || priceSourceDetailsMissing || priceSourceCheckError || recoveryIssues.length"
                   type="primary"
                   :loading="pricePrepareActionLoading || autoPriceSourceChecking"
                   :disabled="!canCheckGapMaterials || isBlockedTab(tab)"
-                  @click="runPriceSourceCheck()"
+                  @click="runPriceSourceCheck('价格源已重新检查', recoveryIssues.length > 0)"
                 >
                   {{ pricePrepareActionLoading || autoPriceSourceChecking ? '自动检查中' : '重新检查价格源' }}
                 </el-button>
@@ -730,6 +735,11 @@
             </el-collapse>
 
             <el-alert v-if="priceSourceCheckError" :title="priceSourceCheckError" type="error" show-icon :closable="false" class="inline-alert" />
+            <el-alert v-else-if="recoveryIssues.length" type="warning" show-icon :closable="false" class="inline-alert"
+              :title="recoveryIssues[0].message">
+              <div v-for="(issue, index) in recoveryIssues.slice(1)" :key="index">{{ issue.message }}</div>
+              <div>请按下方缺项明细补齐资料，再点击「重新检查价格源」。回收金额确定后才能生成最终价格。</div>
+            </el-alert>
 
             <SupplierPriceReviewPanel
               :oa-no="oaNo"
@@ -809,7 +819,7 @@
               class="inline-alert"
             />
             <el-alert
-              v-else-if="!priceSourceChecked"
+              v-else-if="!priceSourceChecked && !recoveryIssues.length"
               type="warning"
               show-icon
               :closable="false"
@@ -852,7 +862,7 @@
                 <el-table-column label="价格类型" width="130">
                   <template #default="{ row }">{{ priceSourceGapTypeText(row) }}</template>
                 </el-table-column>
-                <el-table-column label="缺口类型" width="140" show-overflow-tooltip><template #default="{ row }">{{ financeGapLabel(row) || row.displayGapType || row.gapType }}</template></el-table-column>
+                <el-table-column label="缺口类型" width="160" show-overflow-tooltip><template #default="{ row }">{{ isOutsourceRecoveryGap(row) ? row.displayGapType : financeGapLabel(row) || row.displayGapType || row.gapType }}</template></el-table-column>
                 <el-table-column label="说明" min-width="260" show-overflow-tooltip><template #default="{ row }">{{ technicalFormulaReason(row, formulaReasons) || row.financeMaterial?.reason || row.displayMessage || row.message }}</template></el-table-column>
                 <el-table-column label="建议处理" min-width="180" show-overflow-tooltip>
                   <template #default="{ row }">{{ technicalFormulaReason(row, formulaReasons) ? '财务核对并修正补录公式' : row.displayAction || priceSourceGapActionText(row) }}</template>
@@ -862,7 +872,7 @@
                     <div v-if="!row.isGapContext" class="row-actions">
                       <template v-if="isMissingScrapMappingGap(row)">
                         <el-button link type="primary" @click="goSupplementScrapMapping(row)">
-                          补充废料映射
+                          {{ row.reasonCode === 'OUTSOURCE_MAPPING_CONFLICT' ? '核对废料映射' : '补充废料映射' }}
                         </el-button>
                         <el-button
                           v-if="canConfirmNoScrap(row)"
@@ -877,6 +887,7 @@
                           已确认按0处理
                         </el-tag>
                       </template>
+                      <span v-else-if="isOutsourceRecoveryGap(row)">{{ row.displayAction }}</span>
                       <el-button v-else link type="primary" @click="openPriceSource(row)">
                         {{ priceSourceGapButtonText(row) }}
                       </el-button>
@@ -1381,6 +1392,7 @@
 
 <script setup>
 import FinanceDirectWageEditor from '../components/FinanceDirectWageEditor.vue'
+import { useQuoteMaterialChoices, materialChoiceLabels } from '../composables/useQuoteMaterialChoices'
 import { costingGapMessage, takeQuoteGap } from '../utils/quoteCostingGapEntry'
 import { checkTechnicalDataSources } from '../api/technicalDataTasks'
 import { fetchQuoteCostingPreparation, prepareQuoteCosting, fetchDrawingVerificationWorkspace, fetchElectronicDrawingMaterialResolution } from '../api/quoteRequests'
@@ -1421,6 +1433,7 @@ import {
   fetchQuoteCostRun,
   fetchQuoteCostingWorkbench,
   fetchQuoteRequestDetail,
+  fetchQuoteMaterialChoices,
   prepareQuoteModelProduct,
   fetchQuoteEffectiveBom,
   removeQuoteDrawingPurchase,
@@ -1477,7 +1490,7 @@ import { drawingPriceLabel } from '../utils/technicalDataPrice'
 import { materialDifferenceWorkbook, materialDifferenceFilename } from '../utils/materialDifferenceExport'
 import { saveWorkbook } from '../utils/workbookTransfer'
 import SupplierPriceReviewPanel from '../components/SupplierPriceReviewPanel.vue'
-import { isSupplierRatioGap, isMissingScrapMappingGap, priceSourceGapKind, summarizePriceSourceGaps, buildPriceSourceGapTree } from '../utils/priceSourceGaps'
+import { isOutsourceRecoveryGap, isSupplierRatioGap, isMissingScrapMappingGap, priceSourceGapKind, summarizePriceSourceGaps, buildPriceSourceGapTree } from '../utils/priceSourceGaps'
 
 const route = useRoute()
 const router = useRouter()
@@ -1860,6 +1873,8 @@ const effectiveAlternativeGroupKeys = computed(() => new Set(
 const effectiveAlternativeSummaryText = computed(() => {
   const selections = presentedEffectiveBom.value.alternativeSelections || []
   if (selections.length === 0) return '无候选组'
+  const pending = pendingMaterialChoice.value?.alternatives.length
+  if (pending && !effectiveBomPreviewActive.value) return `${pending} 组标准／替代料待选择`
   const alternativeCount = selections.filter(
     (selection) => String(selection?.selectedChildType || '').toUpperCase() === 'ALTERNATIVE',
   ).length
@@ -1918,6 +1933,12 @@ const visiblePricePrepareDifferences = computed(() => onlyDifferentPricePrepare.
 const pricePrepareDifferenceSummary = computed(() => pricePrepare.value.differenceSummary || {})
 const oaCuPricePerKg = computed(() => normalizeCuPricePerKg(header.value.copperPrice))
 const pricePrepareGaps = computed(() => currentPriceGaps(pricePrepare.value.gaps?.records, supplement.value))
+// 进入第 4 步前先展示工作台识别到的缺项。检查完成后只用本轮结果，补齐后不再显示旧提示。
+const recoveryIssues = computed(() => {
+  if (historyViewMode.value) return []
+  if (autoPriceSourceCheckedKey.value === priceSourceAutoCheckKey()) return pricePrepareGaps.value.filter(isOutsourceRecoveryGap)
+  return latestPriceType.value.priceInputIssues || []
+})
 const sourceMaintenanceGaps = computed(() => pricePrepareGaps.value.filter(row => row.financeMaterial
   ? row.financeMaterial.category !== '缺供货比率' : !isSupplierRatioGap(row, pricePrepare.value.supplierPriceReviews || [])))
 const sourceMaintenanceGapTree = computed(() => buildPriceSourceGapTree(sourceMaintenanceGaps.value,
@@ -1926,7 +1947,7 @@ const priceSourceGapSummary = computed(() => summarizePriceSourceGaps(pricePrepa
 const oaPricePrepareReady = computed(() => {
   const readiness = pricePrepare.value.readiness || {}
   const gapCount = Number(readiness.gapCount ?? pricePrepareGaps.value.length)
-  return readiness.status === 'READY' && gapCount === 0
+  return readiness.status === 'READY' && gapCount === 0 && !recoveryIssues.value.length
 })
 const financePricePrepareReady = computed(() => (
   financePrepareBatch.value.status === 'SUCCESS'
@@ -1961,6 +1982,17 @@ const costRunRepriceLocked = computed(() => workbench.value.quotationBlockedByRe
 const quotationWritesAllowed = computed(() => !historyViewMode.value && !workbenchLoadError.value
   && workbench.value.header?.oaNo === oaNo.value && String(workbench.value.item?.id) === itemId.value
   && workbench.value.quotationBlockedByReprice === false)
+const choiceDetail = computed(() => quotationWritesAllowed.value
+  ? { oaNo: oaNo.value, items: [item.value], monthClose: header.value.monthClose, oaWorkflow: header.value.oaWorkflow } : {})
+const { choicesByItem } = useQuoteMaterialChoices(choiceDetail,
+  computed(() => [userStore.userId, userStore.businessUnitType, oaNo.value, itemId.value].join('|')),
+  number => fetchQuoteMaterialChoices(number, itemId.value))
+const pendingMaterialChoice = computed(() => choicesByItem.value.get(itemId.value))
+function openMaterialChoices() {
+  const tab = pendingMaterialChoice.value.alternatives.length ? 'bom-alternatives' : 'material-shapes'
+  router.push({ path: `/ingest/quote-requests/${encodeURIComponent(oaNo.value)}`,
+    query: { tab, choiceItemId: itemId.value, itemId: itemId.value } })
+}
 const removingDrawingPurchase = ref(false)
 const canRemoveDrawingPurchase = computed(() => quotationWritesAllowed.value && !effectiveBomPreviewActive.value)
 const technicalBlockMessage = computed(() => costingWorkspace.value.workspaceStatus === 'WAIT_TECH_DATA'
@@ -2212,6 +2244,7 @@ const costingStatusSummary = computed(() => {
   if (historyViewMode.value) return `${historyResultLabel.value} · 只读`
   if (materialError.value) return '资料状态读取失败'
   if (costRunActionLoading.value || hasRunningCostVersion.value) return '正在核算'
+  if (pendingMaterialChoice.value) return '待选择物料'
   if (hierarchyRejected.value) return '图库层级错误，待技术重新上传'
   if (compressorPending.value && !compressorGap.value && !costingWorkspace.value.currentCostVersionId
       && ['STALE', ''].includes(costingWorkspace.value.workspaceStatus || '')) return '按整机单价核算'
@@ -2233,7 +2266,7 @@ const costingStatusSummary = computed(() => {
   return costRunWorkbenchStatusText.value
 })
 const costingNextAction = computed(() => {
-  if (historyViewMode.value || costRunActionLoading.value || hasRunningCostVersion.value
+  if (pendingMaterialChoice.value || historyViewMode.value || costRunActionLoading.value || hasRunningCostVersion.value
       || materialError.value || workbenchLoadError.value || materialState.value?.canCost === false) return ''
   const { applies, type, phase, pendingImport, issues, dataIssue, message } = drawingPreparation.value
   if (hasPriceGaps.value && !phase && !pendingImport && !issues?.length && technicalPriceCorrection.value?.items?.length) {
@@ -2823,8 +2856,9 @@ function currentMissingSourceCount() {
 }
 
 function currentPriceSourceGapCount() {
-  return currentPriceGapCount(pricePrepare.value.readiness?.gapCount,
+  const count = currentPriceGapCount(pricePrepare.value.readiness?.gapCount,
     pricePrepare.value.gaps?.records, supplement.value)
+  return Math.max(count, recoveryIssues.value.length)
 }
 
 function guidePriceTypeAfterBomBuild() {
@@ -3496,6 +3530,7 @@ function priceSourceSupplementText(tab) {
   if (isBlockedTab(tab)) {
     return tab.blockedReason || '请先生成报价物料，再检查取价来源'
   }
+  if (recoveryIssues.value.length) return '委外废料回收资料待补齐'
   if (pricePrepare.value.supplierPriceReviews?.some(row => row.scope?.priceType === 'SRM_PURCHASE')) {
     return pricePrepare.value.supplierPriceReviewMaterials?.some(row => row.quickRatios && !row.quickRatios.highestSupplierCode)
       ? '可直接选择供应商，也可导入供货比率。价格补齐后自动继续核算'
@@ -3524,6 +3559,8 @@ function priceSourceSupplementText(tab) {
 
 function priceSourceGapTypeText(row) {
   const type = row?.priceType
+  if (row.isGapContext) return type || ''
+  if (row.gapType === 'OUTSOURCE_WEIGHT') return '委外回收重量'
   if (isMaterialLinkageGap(row)) return '联动价'
   if (isMissingScrapMappingGap(row)) return '废料映射'
   if (priceSourceGapKind(row) === 'RAW_PRICE') return '原材料'
@@ -3636,6 +3673,7 @@ function isNoScrapConfirmed(row) {
 
 function canConfirmNoScrap(row) {
   return isMissingScrapMappingGap(row)
+    && !isOutsourceRecoveryGap(row)
     && row?.canConfirmNoScrap !== false
     && !isNoScrapConfirmed(row)
 }
@@ -3665,6 +3703,7 @@ async function submitProductCosting(reason = 'USER_REQUEST') {
       await loadWorkbench({ resetTab: false, loadChildren: true })
     }
     if (order !== oaNo.value || product !== itemId.value || historyViewMode.value || scope.periodMonth !== workbench.value.periodMonth) return
+    if (result?.monthlyPriceNotice) ElMessage.info({ message: result.monthlyPriceNotice, duration: 6000 })
     if (outcome && !result) {
       localWorkflowGuideText.value = outcome.preparation.message
       ElMessage.warning(outcome.preparation.message)
@@ -3682,6 +3721,10 @@ async function submitProductCosting(reason = 'USER_REQUEST') {
       delete nextQuery.productFeeMonth
       await router.replace({ query: nextQuery })
       ElMessage.success(result.reusedSuccess ? '当前结果已是最新，无需重复核算' : '本产品核算完成并生成成功版本')
+      return
+    }
+    if (result?.errorCode === 'MATERIAL_CHOICE_REQUIRED') {
+      ElMessage.error(result.message)
       return
     }
     localWorkflowGuideText.value = costingGapMessage(result)
@@ -3957,6 +4000,7 @@ function tabBadgeLabel(tab) {
   }
   if (code === 'PRICE_PREPARE') {
     if (technicalPricePreview.value) return '已试算'
+    if (recoveryIssues.value.length) return '待第 4 步补齐'
     if (tab?.status === 'STALE' && latestPrepare.value.status === 'SUCCESS') return '已生成（需更新）'
     const gapCount = currentPriceSourceGapCount()
     if (gapCount > 0) return `缺 ${gapCount} 项`
@@ -3968,6 +4012,7 @@ function tabBadgeLabel(tab) {
     const versionNo = currentSuccessVersion.value?.displayVersionNo || currentSuccessVersion.value?.versionNo
     if (hasRunningCostVersion.value && versionNo) return '正在重新核算'
     if (hasRunningCostVersion.value) return '正在核算'
+    if (recoveryIssues.value.length && !currentSuccessVersion.value?.id) return '待生成价格'
     if (currentCostingBlockText.value) return currentSuccessVersion.value?.id ? '已核算（需更新）' : '待重新核算'
     // 当前无阻断时，保留已确认成功版本，不受旧步骤 PENDING 标记影响。
     if (currentSuccessVersion.value?.id && versionNo) return '核算成功'

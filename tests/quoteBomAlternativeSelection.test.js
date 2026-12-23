@@ -168,3 +168,14 @@ describe('QBA-11 标准/替代选择页面契约', () => {
     assert.match(workbenchContent, /alternativeSummary\.value = emptyAlternativeSummary\(\)/)
   })
 })
+
+it('系统带出的标准料需要显式选择，单品已选标准料或替代料继续沿用', async () => {
+  const { savedAlternativeCode } = await import('../src/utils/quoteBomAlternativeUtils.js')
+  const standard = { materialCode: 'STD', selected: true }
+  const fallback = { selectedMaterialCode: 'STD', selectionSource: 'AUTO_STANDARD', selectionPersisted: true, choiceRequired: true }
+  assert.equal(savedAlternativeCode(fallback), '')
+  assert.equal(isAlternativeCandidateSelected(standard, fallback), false)
+  assert.equal(savedAlternativeCode({ ...fallback, selectionPersisted: false }), '')
+  assert.equal(savedAlternativeCode({ ...fallback, choiceRequired: false, selectionSource: 'MANUAL_STANDARD' }), 'STD')
+  assert.equal(savedAlternativeCode({ ...fallback, choiceRequired: false, selectionSource: 'MANUAL_ALTERNATIVE', selectedMaterialCode: 'ALT' }), 'ALT')
+})

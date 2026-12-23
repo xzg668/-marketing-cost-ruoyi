@@ -17,17 +17,20 @@ test('HTTP 环境没有 randomUUID 时，焊料行和提交请求仍能生成安
     assert.match(first.uiId, uuid)
     assert.notEqual(first.uiId, second.uiId)
     const sent = []
-    const ready = { canConfirm: true, fingerprint: 'same-input', periodMonth: '2026-10' }
+    const ready = { canHandle: true, canConfirm: true, fingerprint: 'same-input', periodMonth: '2026-10',
+      costs: [{ itemId: 51, status: 'READY' }], validityMonths: [1, 3, 6] }
     const submission = scope.run(() => useQuoteFinalSubmission(ref('HTTP-QUOTE'), {
       fetch: async () => ready,
       submit: async (_, body) => { sent.push(body); if (sent.length === 1) throw Error('网络中断'); return { canConfirm: false } },
     }))
     await flush()
-    await assert.rejects(submission.submit(), /网络中断/)
+    submission.months.value[51] = 3
+    await assert.rejects(submission.submit(async () => '已确认成本'), /网络中断/)
     assert.equal(submission.sending.value, false)
-    await submission.submit()
+    await submission.submit(async () => '已确认成本')
     assert.match(sent[0].requestKey, uuid)
     assert.equal(sent[0].requestKey, sent[1].requestKey)
+    assert.deepEqual(sent[1].products, [{ itemId: 51, validMonth: 3 }])
     assert.equal(submission.sending.value, false)
   } finally {
     scope.stop()

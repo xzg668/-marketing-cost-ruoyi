@@ -66,15 +66,25 @@ export function quoteItemCostAmount(cost) {
   return cost?.status === 'READY' ? cost.totalCost ?? null : null
 }
 
+// 保存选择也会使工作区变成 STALE，尚无成本的产品仍是首次核算。
+function firstCostAfterChoice(item) {
+  const workspace = item.costingWorkspace
+  return workspace?.workspaceStatus === 'STALE' && !workspace.currentCostVersionId &&
+    !item.confirmedCostVersionId && item.calcStatus !== '已核算' &&
+    ['MATERIAL_SHAPE_CHANGED', 'BOM_ALTERNATIVE_CHANGED'].includes(workspace.staleReasonCode)
+}
+
 /** Current product results, independent of any earlier whole-order execution. */
 export function quoteCurrentCostSummary(items = []) {
-  const counts = { total: items.length, success: 0, running: 0, waiting: 0, failed: 0, stale: 0, pending: 0 }
+  const counts = { total: items.length, success: 0, running: 0, choosing: 0, waiting: 0, failed: 0, stale: 0, pending: 0 }
   for (const item of items) {
     const workspace = item.costingWorkspace || {}
     const state = item.workflow || quoteItemWorkflow(item)
     if (['QUEUED', 'RUNNING'].includes(workspace.workspaceStatus)) counts.running++
+    else if (item.materialChoice) counts.choosing++
     else if (workspace.workspaceStatus === 'SYSTEM_FAILED') counts.failed++
     else if (hasQuoteItemCostingGap(item)) counts.waiting++
+    else if (firstCostAfterChoice(item)) counts.pending++
     else if (workspace.inputChanged || workspace.workspaceStatus === 'STALE') counts.stale++
     else if (workspace.workspaceStatus === 'SUCCESS' && workspace.currentCostVersionId
         && !workspace.gapCount && state.currentStatus === 'COMPLETED') counts.success++
@@ -84,10 +94,10 @@ export function quoteCurrentCostSummary(items = []) {
   const allFailed = counts.total > 0 && counts.failed === counts.total
   const label = allSuccess ? '全部已核算' : counts.running ? '核算中' : counts.success ? '部分已核算'
     : allFailed ? '有产品核算失败' : counts.failed ? '有产品待处理'
-    : counts.waiting ? '有产品待补资料' : counts.stale ? '有产品待重新核算' : '待核算'
+    : counts.choosing ? '有产品待选择物料' : counts.waiting ? '有产品待补资料' : counts.stale ? '有产品待重新核算' : '待核算'
   const type = allSuccess ? 'success' : counts.running ? 'info' : allFailed ? 'error'
-    : counts.success || counts.failed || counts.waiting || counts.stale ? 'warning' : 'info'
-  const metrics = [['success', '已核算'], ['running', '核算中'], ['waiting', '待补资料'],
+    : counts.success || counts.failed || counts.choosing || counts.waiting || counts.stale ? 'warning' : 'info'
+  const metrics = [['success', '已核算'], ['running', '核算中'], ['choosing', '待选择物料'], ['waiting', '待补资料'],
     ['failed', '失败'], ['stale', '待重新核算'], ['pending', '待核算']]
     .filter(([key]) => counts[key] > 0).map(([key, label]) => ({ key, label, count: counts[key] }))
   const description = [`共 ${counts.total} 个产品`, ...metrics.map(metric => `${metric.label} ${metric.count}`)].join(' · ')
@@ -115,6 +125,10 @@ export function quoteItemWorkflow(item, drawingWorkspace) {
     assigneeName: item?.technicianName || '',
   }
 
+  if (firstCostAfterChoice(item) && !drawing?.pending) {
+    return state(base, 'PENDING', '待核算', 'READY_FOR_COSTING', '待核算',
+      'START_COSTING', '核算本产品', '物料选择已保存，可以核算本产品')
+  }
   if (drawing?.bomStatus !== 'DRAWING_HIERARCHY_INVALID' && (workspace?.inputChanged || workspaceStatus === 'STALE')
       && !['QUEUED', 'RUNNING', 'WAIT_BOM', 'WAIT_TECH_DATA', 'WAIT_PRICE_TYPE', 'WAIT_PRICE', 'SYSTEM_FAILED'].includes(workspaceStatus)) {
     return state(base, 'STALE', '核算输入已变化', 'STALE', '待重新核算',
@@ -129,6 +143,12 @@ export function quoteItemWorkflow(item, drawingWorkspace) {
   if (drawing?.pending) {
     return state(base, 'PENDING', '待检查', drawing.currentStatus, drawing.currentStatusLabel,
       drawing.nextAction, drawing.nextActionLabel, drawing.message)
+  }
+  // 上次核算等待选择。是否还有待选项由本单实时清单决定，保存后允许直接再算。
+  if (workspaceStatus === 'WAIT_MATERIAL_CHOICE') {
+    return state(base, 'PENDING', '待核算', 'READY_FOR_COSTING', '待核算',
+      calculated ? 'RESTART_COSTING' : 'START_COSTING', calculated ? '重新核算本产品' : '核算本产品',
+      '核算时将使用本单已保存的物料选择')
   }
   if (workspaceStatus === 'BOM_READY') {
     return state(base, 'PENDING', '在核算工作台处理', 'READY_FOR_COSTING', '可核算',

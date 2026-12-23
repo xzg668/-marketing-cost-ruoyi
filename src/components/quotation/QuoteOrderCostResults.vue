@@ -3,7 +3,7 @@
     <h3>本单当前核算结果</h3>
     <el-select v-if="items.length > 1" v-model="selectedId" aria-label="选择查看核算结果的产品" style="width: 420px; max-width: 100%">
       <el-option v-for="item in items" :key="item.id" :value="String(item.id)"
-        :label="`${item.materialNo || '新品'} · ${item.productName || ''} · ${item.workflow?.currentStatusLabel || '待核算'}`" />
+        :label="`${item.materialNo || '新品'} · ${item.productName || ''} · ${item.materialChoice ? '待选择物料' : item.workflow?.currentStatusLabel || '待核算'}`" />
     </el-select>
     <p v-if="current">{{ current.materialNo || '新品' }} · {{ current.productName || current.sunlModel || '' }}</p>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
@@ -17,6 +17,7 @@
         <JjbSheet :sheet="sheet" :can-supplement-fees="active && sheet.identity.oaNo === oaNo
           && String(sheet.identity.oaFormItemId) === selectedId && String(sheet.identity.versionId) === String(currentVersion(current))" @trace="openTrace" />
       </template>
+      <p v-else-if="current?.materialChoice" class="result-empty-message" role="status">本产品待选择物料，核算成功后在此显示结果</p>
       <p v-else-if="!loading && !error" class="result-empty-message" role="status">{{ current?.workflow?.currentStatusLabel
         ? `当前产品${current.workflow.currentStatusLabel}，核算成功后在此显示结果` : '核算成功后在此显示结果' }}</p>
     </div>
@@ -31,17 +32,20 @@ import { fetchQuoteCostRun } from '../../api/quoteRequests'
 import { hasQuoteItemCostingGap } from '../../utils/quoteItemWorkflow'
 import JjbSheet from '../JjbSheet.vue'
 import CostRunTraceDrawer from '../CostRunTraceDrawer.vue'
-const props = defineProps({ oaNo: { type: String, required: true }, items: { type: Array, default: () => [] }, active: Boolean })
+const props = defineProps({ oaNo: { type: String, required: true }, items: { type: Array, default: () => [] }, active: Boolean, focusItemId: String })
 const selectedId = ref(''), sheet = ref(null), loading = ref(false), error = ref(''), traceVisible = ref(false), trace = ref(null)
 const current = computed(() => props.items.find(item => String(item.id) === selectedId.value))
 let generation = 0
 function currentVersion(item) {
   const workspace = item?.costingWorkspace
-  return workspace?.workspaceStatus === 'SUCCESS' && !workspace.inputChanged && !hasQuoteItemCostingGap(item)
+  return !item?.materialChoice && workspace?.workspaceStatus === 'SUCCESS' && !workspace.inputChanged && !hasQuoteItemCostingGap(item)
     ? workspace.currentCostVersionId : null
 }
-watch(() => [props.oaNo, props.items], (_, previous) => {
-  if (props.oaNo !== previous?.[0] || !props.items.some(item => String(item.id) === selectedId.value)) {
+watch(() => [props.oaNo, props.items, props.focusItemId], (_, previous) => {
+  if (props.focusItemId && (props.focusItemId !== previous?.[2] || !selectedId.value)
+      && props.items.some(item => String(item.id) === props.focusItemId)) {
+    selectedId.value = props.focusItemId
+  } else if (props.oaNo !== previous?.[0] || !props.items.some(item => String(item.id) === selectedId.value)) {
     selectedId.value = String((props.items.find(item => currentVersion(item)) || props.items[0])?.id || '')
   }
 }, { immediate: true, flush: 'sync' })
