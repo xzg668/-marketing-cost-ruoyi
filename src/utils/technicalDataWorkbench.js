@@ -226,12 +226,18 @@ export function workbenchRowKey(row) {
   return row.taskId ? `task:${row.taskId}` : `quote:${row.product.oaFormItemId}:${row.accountingMonth}`
 }
 
+const reusableSource = source => ['SUBMITTED', 'APPROVED'].includes(source.status)
+
+// 已生效的补录只覆盖对应模块，不能抵消同款产品的其他缺项。
+function remainingModules(modules, sources) {
+  const shared = new Set((sources || []).filter(source => reusableSource(source)
+    || ['ERROR', 'SOURCE_CHANGED'].includes(source.status)).map(source => source.moduleType))
+  return modules.filter(module => module.required && !shared.has(module.moduleType))
+}
+
 export function canDispatchWorkbenchRow(row) {
   if (!row || row.sourceSystem === 'QUOTE_ADMIN_DIRECT') return false
-  const shared = new Set((row.sourceCheck?.sharedModules || [])
-    .filter(module => ['SUBMITTED', 'APPROVED', 'ERROR', 'SOURCE_CHANGED'].includes(module.status))
-    .map(module => module.moduleType))
-  if (row.taskStatus === 'UNASSIGNED') return row.product.modules.some(module => module.required && !shared.has(module.moduleType))
+  if (row.taskStatus === 'UNASSIGNED') return remainingModules(row.product.modules, row.sourceCheck?.sharedModules).length > 0
   // 原产品由一位技术员办理，退回后在原表单补齐，不再发起第二次分派。
   const owners = new Set(row.product.modules.map(module => module.assigneeUserId).filter(Boolean))
   if (owners.size === 1 && row.product.modules.some(module =>
@@ -276,9 +282,15 @@ export function dispatchFailureMessage(result) {
   return result?.message || 'OA 分派结果尚未确认，请核实原流程。'
 }
 
-export function dispatchPreviewModules(row) {
-  return (row.check?.modules || []).filter(module => module.required
-    && (!row.dispatchModuleTypes || row.dispatchModuleTypes.includes(module.moduleType)))
+export function dispatchPreviewModules({ check, dispatchModuleTypes }) {
+  const gaps = remainingModules(check?.modules || [], check?.sharedModules)
+  return dispatchModuleTypes ? gaps.filter(module => dispatchModuleTypes.includes(module.moduleType)) : gaps
+}
+
+// 首次分派与退回追加都以本次复查为准。来源核验失败、已变更时保留原拦截。
+export function canDispatchCheckedRow(row) {
+  return !row.error && dispatchPreviewModules(row).length > 0
+    && (row.check.sharedModules || []).every(reusableSource)
 }
 
 export function firstRequiredTechnicalModule(product) {

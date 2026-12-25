@@ -1,5 +1,5 @@
 <template>
-  <nav class="sidebar" :class="{ collapsed: effectiveCollapsed }" aria-label="主导航">
+  <nav ref="sidebar" class="sidebar" :class="{ collapsed: effectiveCollapsed }" aria-label="主导航">
     <div class="sidebar-logo">
       <span v-if="!effectiveCollapsed">产品成本核算</span>
       <span v-else>成本</span>
@@ -20,6 +20,7 @@
         :collapse="effectiveCollapsed"
         :collapse-transition="false"
         :unique-opened="false"
+        @open="handleMenuOpen"
         @select="handleMenuSelect"
       >
         <sidebar-item
@@ -34,14 +35,16 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { usePermissionStore } from '../../store/modules/permission'
 import { useAppStore } from '../../store/modules/app'
 import SidebarItem from './SidebarItem.vue'
+import { shouldRevealFurnace, revealFurnaceDirectory } from '../utils/furnaceMenu'
 import '../styles/sidebar.css'
 
+const sidebar = ref(null)
 const route = useRoute()
 const appStore = useAppStore()
 const permissionStore = usePermissionStore()
@@ -79,6 +82,12 @@ const displayRoutes = computed(() =>
 
 const activeMenu = computed(() => route.meta?.activeMenu || route.path)
 const effectiveCollapsed = computed(() => appStore.sidebarCollapsed || isNarrowViewport.value)
+
+async function handleMenuOpen(index) {
+  if (!shouldRevealFurnace(index, route.matched, effectiveCollapsed.value)) return
+  await nextTick()
+  if (sidebar.value) await revealFurnaceDirectory(sidebar.value)
+}
 
 function handleMenuSelect(_index, _indexPath, _item, routerResult) {
   if (!routerResult || typeof routerResult.catch !== 'function') return

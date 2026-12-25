@@ -20,6 +20,7 @@
           <el-button v-if="!historyViewMode && (materialState?.hasOrderSupplement || materialState?.hasSupplement || technicalBlockMessage)" link type="primary" @click="openProductSupplement">
             技术补录
           </el-button>
+          <TechnicalBomOriginals :files="bomOriginals[itemId]" />
         </div>
         <p v-if="route.query.productFeeMonth && workbench.periodMonth && route.query.productFeeMonth !== workbench.periodMonth" class="gap-message">费用属于 {{ route.query.productFeeMonth }}，当前核算月份已变更。</p>
         <p v-if="costingNextAction" class="gap-message">{{ costingNextAction }}</p>
@@ -1423,6 +1424,8 @@ import { savedMoney } from '../utils/jjbSheet'
 import QuoteBomAlternativeDrawer from '../components/QuoteBomAlternativeDrawer.vue'
 import TableTopScrollbar from '../components/TableTopScrollbar.vue'
 import { useUserStore } from '../store/modules/user'
+import TechnicalBomOriginals from '../components/technical-data/TechnicalBomOriginals.vue'
+import { useTechnicalBomOriginals } from '../composables/useTechnicalBomOriginals'
 import {
   confirmQuoteScrapMappings,
   fetchQuoteGapMaterials,
@@ -1486,7 +1489,7 @@ import {
   formatSnapshotDecimal,
 } from './quoteCuCostingUtils'
 
-import { drawingPriceLabel } from '../utils/technicalDataPrice'
+import { materialIdentityLabel } from '../utils/technicalDataPrice'
 import { materialDifferenceWorkbook, materialDifferenceFilename } from '../utils/materialDifferenceExport'
 import { saveWorkbook } from '../utils/workbookTransfer'
 import SupplierPriceReviewPanel from '../components/SupplierPriceReviewPanel.vue'
@@ -1662,6 +1665,7 @@ const workbench = ref({
 
 const header = computed(() => workbench.value.header || {})
 const item = computed(() => workbench.value.item || {})
+const bomOriginals = useTechnicalBomOriginals(userStore, () => workbench.value.item ? [itemId.value] : [])
 const bomRows = computed(() => Array.isArray(workbench.value.bomRows) ? workbench.value.bomRows : [])
 const workbenchTables = shallowReactive({})
 const workbenchTableRefs = Object.fromEntries(
@@ -3135,14 +3139,6 @@ async function regenerateCurrentBom() {
 function openBomNodeDetail(node) {
   selectedBomNode.value = node
   bomNodeDrawerVisible.value = true
-}
-
-function materialIdentityLabel(node) {
-  const code = String(node?.materialCode || '')
-  if (code.startsWith('DRAWING:') || code.startsWith('DRAWING#')) {
-    return `图号：${node.drawingNo || node.drawingCode || code.replace(/^DRAWING[:#]/, '')}`
-  }
-  return drawingPriceLabel(code, node?.materialSpec || node?.specification, node?.drawingNo || node?.model) || '-'
 }
 
 function expandBomTree() {

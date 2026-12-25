@@ -158,6 +158,7 @@
             </div>
           </el-tooltip>
           <div class="module-actions">
+            <TechnicalBomOriginals v-if="canManage && module.code === 'BOM'" :files="bomOriginals[row.product.oaFormItemId]" />
             <el-button v-if="!fixedSubmission && hasEditableModuleDraft(row, module.code)" type="primary" plain size="small"
               :disabled="submissionBusy" @click="openPanel(row.taskId, module.code)">修改已填资料</el-button>
             <el-button v-else-if="(module.code !== 'PRICE' || priceGapCount(row) == null) && adminEntryAvailable(row, module.code)" type="primary" plain size="small"
@@ -242,6 +243,8 @@ import { useQuoteBatchCosting } from '../../../composables/useQuoteBatchCosting'
 import { fetchCurrentQuoteBatchCostRun } from '../../../api/quoteRequests'
 import { fetchTechnicalDataProducts, openTechnicalMaterialGaps, checkTechnicalDataSources, fetchTechnicalDataTask, fetchTechnicalDataWorkflow, fetchTechnicalDataDocument, startAdminTechnicalDataEntry, checkTechnicalDataBomPrices, previewTechnicalData } from '../../../api/technicalDataTasks'
 import TechnicalDataProductEditor from '../../../components/technical-data/TechnicalDataProductEditor.vue'
+import TechnicalBomOriginals from '../../../components/technical-data/TechnicalBomOriginals.vue'
+import { useTechnicalBomOriginals } from '../../../composables/useTechnicalBomOriginals'
 import TechnicalDataDocumentSubmit from '../../../components/technical-data/TechnicalDataDocumentSubmit.vue'
 import { personalInputGuide, submittedDocumentRows } from '../../../utils/technicalDataDocument'
 import TechnicalDataDispatchDialog from '../../../components/technical-data/TechnicalDataDispatchDialog.vue'
@@ -278,6 +281,7 @@ const storageKey = computed(() => `technical-data-product-workbench-state:${user
 const filters = reactive({ taskStatus: '', accountingMonth: '', keyword: '', current: 1 })
 const statuses = computed(() => [...(canViewSupplementOverview.value ? ['UNASSIGNED'] : []), 'PENDING', 'IN_PROGRESS', 'PREPARED', 'SUBMITTED', 'RETURN_PENDING', 'PARTIALLY_RETURNED'])
 const records = ref([]), selected = ref([]), total = ref(0), loading = ref(false), accessDenied = ref(false), canViewSupplementOverview = ref(false)
+const bomOriginals = useTechnicalBomOriginals(user, () => canManage.value ? records.value.map(row => row.product.oaFormItemId) : [])
 const showModuleDetails = ref(false)
 const personalTaskList = computed(() => !canViewSupplementOverview.value && !fixedSubmission.value && records.value.length > 0
   && records.value.every(row => row.taskId != null))

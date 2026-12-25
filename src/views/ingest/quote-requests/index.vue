@@ -69,7 +69,14 @@
       class="quote-request-table"
       v-loading="loading"
     >
-      <el-table-column prop="oaNo" label="报价单号" min-width="180" />
+      <el-table-column prop="oaNo" label="报价单号" min-width="180">
+        <template #default="{ row }">
+          <div>{{ row.oaNo }}</div>
+          <el-button v-if="row.repricing" link type="warning" @click="goDetail(row.oaNo)">
+            {{ row.repricing.periodMonth }} {{ row.repricing.currentProducts < row.repricing.totalProducts ? '待整单核算' : '成本待交 OA' }}
+          </el-button>
+        </template>
+      </el-table-column>
       <el-table-column prop="processCode" label="流程类型" width="130" />
       <el-table-column prop="sourceType" label="来源类型" width="120">
         <template #default="{ row }">

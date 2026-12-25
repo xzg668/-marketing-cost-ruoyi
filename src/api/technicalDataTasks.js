@@ -4,6 +4,12 @@ import { technicalProfilePayload } from '../utils/technicalDataPlateMaterial'
 
 const id = (value) => encodeURIComponent(String(value))
 
+export const fetchTechnicalBomOriginals = itemIds =>
+  request('/api/v2/technical-data/bom-originals', { params: { itemIds: itemIds.join(',') }, suppressErrorToast: true })
+
+export const downloadTechnicalBomOriginal = ({ itemId, productId, sha256, fileName }) =>
+  downloadTechnicalDataPath(`/api/v2/technical-data/bom-originals/${id(itemId)}/${id(productId)}/${id(sha256)}`, fileName)
+
 // Failed best-effort cleanup leaves the upload subject to server expiry; it must not change save feedback.
 export const discardTemporaryTechnicalAttachment = (productId, sha256) =>
   request(`/api/v2/technical-data/products/${id(productId)}/temporary-attachments/${id(sha256)}`, { method: 'DELETE', suppressErrorToast: true })
@@ -28,6 +34,8 @@ export const fetchTechnicalBom = (productId, versionId) =>
   request(`/api/v2/technical-data/products/${id(productId)}/bom`, { params: { versionId }, suppressErrorToast: true })
 export const fetchTechnicalBomCandidates = (productId, hierarchy, expectedVersion) =>
   request(`/api/v2/technical-data/products/${id(productId)}/bom/candidates`, { params: { hierarchy, expectedVersion }, suppressErrorToast: true })
+export const fetchTechnicalBomRecipe = (productId, hierarchy, expectedVersion) =>
+  request('/api/v2/technical-data/products/' + id(productId) + '/bom/recipe', { params: { hierarchy, expectedVersion }, suppressErrorToast: true })
 export const fetchTechnicalBomScrapOptions = (productId, hierarchy, expectedVersion) =>
   request(`/api/v2/technical-data/products/${id(productId)}/bom/material-scrap-options`, { params: { hierarchy, expectedVersion }, suppressErrorToast: true })
 export const searchTechnicalBomReferences = (productId, keyword) =>
@@ -137,6 +145,11 @@ export const recordTechnicalScrapGap = (productId, body) =>
 
 export const fetchDrawingMaterialOptions = (productId, keyword) =>
   request(`/api/v2/technical-data/products/${id(productId)}/manufacturing/drawing-material-options`, {
+    params: { keyword }, suppressErrorToast: true,
+  })
+
+export const fetchDrawingPartSuggestions = (productId, keyword) =>
+  request(`/api/v2/technical-data/products/${id(productId)}/manufacturing/drawing-material-suggestions`, {
     params: { keyword }, suppressErrorToast: true,
   })
 
@@ -268,6 +281,8 @@ export const downloadTechnicalDataAuxiliary = (productId, kind, fileName, versio
   downloadTechnicalDataFile(productId, 'auxiliary', kind, fileName, versionId)
 
 const furnacePath = productId => '/api/v2/technical-data/products/' + id(productId) + '/auxiliary/furnace'
+export const suggestFurnaceParts = productId =>
+  request(furnacePath(productId) + '/suggestions', { suppressErrorToast: true })
 export const previewFurnaceCosts = (productId, parts) =>
   request(furnacePath(productId) + '/calculate', { method: 'POST', body: { parts }, suppressErrorToast: true })
 

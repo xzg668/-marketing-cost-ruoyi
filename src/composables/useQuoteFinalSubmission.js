@@ -19,6 +19,36 @@ export function requiresProductSelection(state) {
   return state?.multiDivision || state?.personalSelection || canResubmit(state)
 }
 
+export function awaitingNewCosts(state) {
+  return !!state?.repricing && state.readyProducts === 0
+}
+
+export function canPickCost(state, itemId) {
+  if (canResubmit(state) && state.resubmittableItemIds.includes(itemId)) return true
+  if (state?.repricing?.previousItemIds.includes(itemId)) return false
+  return state?.canHandle || canResubmit(state)
+}
+
+export function repricingReminder(state) {
+  if (!state?.repricing) return ''
+  const { closedMonth, closedProducts, previousItemIds } = state.repricing
+  const { periodMonth, totalProducts, readyProducts } = state
+  if (readyProducts < totalProducts) {
+    const progress = readyProducts > 0 ? `本月已核算 ${readyProducts}/${totalProducts} 款。` : ''
+    const repeat = previousItemIds.length && !readyProducts ? '上期已交的产品也要重新核算并提交 OA。' : ''
+    return `${closedMonth} 结账时仅 ${closedProducts}/${totalProducts} 款有成本。${periodMonth} 调价已生效。${progress}请点「整单核算」，确保全部 ${totalProducts} 款都按新价核算。${repeat}`
+  }
+  const pending = state.costs.filter(row => row.submittedDivisions == null).length
+  return `${totalProducts} 款均已按 ${periodMonth} 核算，还有 ${pending} 款新成本待提交 OA。请各报价员核对并提交本人负责的产品。`
+}
+
+export function submissionCounts(state, products) {
+  const selected = new Set(products.map(product => product.itemId))
+  const remaining = state.costs.filter(row => row.submittedDivisions == null && !selected.has(row.itemId)).length
+  const repeated = products.filter(row => state.resubmittableItemIds?.includes(row.itemId)).length
+  return { remaining, repeated, added: products.length - repeated }
+}
+
 /** 从整张明细取选择，搜索或排序不会改变本次范围。金额、原行号及接收人由服务端确定。 */
 export function submissionProducts(state, selected, months) {
   const open = state.costs.filter(row => row.submittedDivisions == null)
@@ -27,6 +57,9 @@ export function submissionProducts(state, selected, months) {
     ? state.costs.filter(row => selected.has(String(row.itemId)) && (row.submittedDivisions == null || own.has(row.itemId)))
     : open
   if (!rows.length) throw new Error('请勾选本次负责的产品')
+  if (state.repricing && rows.some(row => !canPickCost(state, row.itemId))) {
+    throw new Error('上期已交的产品只能由原报价员按本月成本再次提交')
+  }
   if (state.multiDivision) {
     const next = state.nextQuoters.length
     const remaining = open.length - rows.filter(row => row.submittedDivisions == null).length
@@ -56,6 +89,7 @@ export function useQuoteFinalSubmission(oaNo, api) {
   let pendingRequest = null
   let reviewDraft = ''
   const canSubmit = computed(() => (canResubmit(state.value) || state.value?.canHandle === true && state.value.canConfirm) &&
+    !awaitingNewCosts(state.value) &&
     !confirming.value && !loading.value && !sending.value && !error.value)
   const costsByItem = computed(() => new Map((state.value?.costs || []).map(row => [String(row.itemId), row])))
 
@@ -81,7 +115,8 @@ export function useQuoteFinalSubmission(oaNo, api) {
     try {
       const next = await api.fetch(number)
       if (scope !== generation || id !== readId) return
-      if (next.submissionId !== state.value?.submissionId || canResubmit(next) !== canResubmit(state.value)
+      if (next.periodMonth !== state.value?.periodMonth || next.submissionId !== state.value?.submissionId
+          || canResubmit(next) !== canResubmit(state.value)
           || next.status === 'RETURNED' && state.value?.status !== 'RETURNED') resetChoices(next)
       state.value = next
       error.value = ''

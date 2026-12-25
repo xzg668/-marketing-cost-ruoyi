@@ -34,6 +34,8 @@
         <el-alert v-if="publication && selected.status !== 'AVAILABLE' && !(selected.status === 'REVISION' && publication.status === 'DRAFT')" :type="publication.status === 'AVAILABLE' ? 'success' : 'warning'" :closable="false" :title="publication.message" />
         <el-button v-if="canEdit && !trial && publication && ['FAILED','UNPUBLISHED'].includes(publication.status)" :disabled="busy" @click="recheck">重新检查补录价格</el-button>
         <p>不含税价格 · {{ selected.unit }} · {{ selected.organizationCode }}</p>
+        <p v-if="selectedQuantities.length">每件成品{{ selectedQuantities.length > 1 ? '各处' : '' }}用量
+          {{ selectedQuantities.map(qty => qty + ' ' + selected.unit).join('、') }}</p>
         <template v-if="selected.status === 'AVAILABLE'">
           <h3>已有不含税单价：{{ selected.unitPrice }} 元/{{ selected.unit }}</h3>
           <el-alert type="success" :closable="false" title="已有可用价格，本项无需补录" />
@@ -118,6 +120,13 @@ const rows = computed(() => workspace.value?.historical
 const resolvedDrafts = computed(() => gapsOnly.value ? rows.value.filter(row => row.status === 'AVAILABLE'
   && workspace.value?.content?.items?.some(saved => saved.itemKey === row.itemKey)) : [])
 const selected = computed(() => visibleRows.value.find(row => row.itemKey === selectedKey.value))
+const selectedQuantities = computed(() => {
+  const item = selected.value, check = props.priceInspection
+  if (!item?.materialNo || workspace.value?.historical || !check?.settlementRows || check.pending || check.checking || check.error) return []
+  return check.settlementRows.filter(row => row.materialCode === item.materialNo
+    && row.priceOrgCode === item.organizationCode && row.unit === item.unit && row.qtyPerTop != null)
+    .map(row => row.qtyPerTop)
+})
 const draft = computed(() => drafts.value[selectedKey.value])
 const publication = computed(() => workspace.value?.publications?.find(row => row.itemKey === selectedKey.value))
 const owner = row => workspace.value?.owners?.find(value => value.itemKey ? value.itemKey === row.itemKey : !!row.materialNo && value.materialNo === row.materialNo)

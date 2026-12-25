@@ -1,15 +1,61 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { effectScope, ref } from 'vue'
-import { useQuoteFinalSubmission, submissionProducts } from '../src/composables/useQuoteFinalSubmission.js'
+import { canPickCost, repricingReminder, submissionCounts, useQuoteFinalSubmission, submissionProducts } from '../src/composables/useQuoteFinalSubmission.js'
 const flush = () => new Promise(resolve => setImmediate(resolve))
 const pending = () => { let resolve, reject; const promise = new Promise((ok, no) => { resolve = ok; reject = no }); return { promise, resolve, reject } }
 const ready = { status: 'READY', canHandle: true, canConfirm: true, periodMonth: '2026-09', fingerprint: 'a'.repeat(64), costs: [{ itemId: 1, totalCost: '152.503400', status: 'READY' }] }
+test('上期四款已交，五款按新价重算后只允许原报价员重交，待交数按本期计算', () => {
+  const state = { ...ready, status: 'PARTIAL', personalSelection: true, totalProducts: 5, readyProducts: 0,
+    repricing: { closedMonth: '2026-08', closedProducts: 4, previousItemIds: [1,2,3,4] },
+    resubmittableItemIds: [1,2,3,4], costs: [1,2,3,4,5].map(itemId => ({ itemId, status: 'READY' })) }
+  assert.match(repricingReminder(state), /2026-08.*4\/5.*2026-09.*整单核算.*全部 5 款/)
+  assert.match(repricingReminder(state), /上期已交/)
+  assert.doesNotMatch(repricingReminder({ ...state, repricing: { ...state.repricing, previousItemIds: [] } }), /上期已交/)
+  assert.match(repricingReminder({ ...state, readyProducts: 1 }), /本月已核算 1\/5 款/)
+  state.readyProducts = 5
+  assert.match(repricingReminder(state), /5 款新成本待提交/)
+  const other = { ...state, resubmittableItemIds: [] }
+  assert.equal(canPickCost(other,1), false)
+  assert.equal(canPickCost(other,5), true)
+  assert.throws(() => submissionProducts(other, new Set(['1']), {}), /原报价员/)
+  const products = submissionProducts(state,new Set(['1','2','3','4','5']),{})
+  assert.deepEqual(submissionCounts(state, products), { remaining: 0, repeated: 4, added: 1 })
+  state.costs[0].submittedDivisions = ['原部门']
+  assert.deepEqual(submissionCounts(state, products.slice(0,2)), { remaining: 3, repeated: 2, added: 0 })
+  assert.equal(repricingReminder(ready), '')
+})
 function harness(api) {
   const scope = effectScope(), oaNo = ref('A')
   const panel = scope.run(() => useQuoteFinalSubmission(oaNo, api))
   return { scope, oaNo, ...panel, submit: (confirm = async () => '报价已复核') => panel.submit(confirm) }
 }
+test('调价后旧提交不计为新成本，一款都没出时不能发 OA', async () => {
+  const state = { ...ready, status: 'PARTIAL', submissionId: 11, resubmittableItemIds: [1], readyProducts: 0,
+    repricing: { closedMonth: '2026-08', closedProducts: 1, previousItemIds: [1] } }
+  const h = harness({ fetch: async () => state, submit: () => assert.fail('不能重发旧成本') })
+  await flush()
+  assert.equal(h.canSubmit.value, false)
+  assert.equal(await h.submit(), null)
+  h.scope.stop()
+})
+test('调价切月后同一条提交记录也要清空上月勾选、评审意见和有效期', async () => {
+  let state = { ...ready, status: 'PARTIAL', personalSelection: true, submissionId: 12,
+    resubmittableItemIds: [1], validityMonths: [1, 3, 6],
+    costs: [{ ...ready.costs[0], submittedDivisions: ['电子产品事业部'], validMonth: 3 }] }
+  const h = harness({ fetch: async () => state, submit: async () => { throw Error('网络中断') } })
+  await flush()
+  h.select(1, true)
+  await assert.rejects(h.submit(() => '上月评审'), /网络中断/)
+  state = { ...state, periodMonth: '2026-10', fingerprint: 'b'.repeat(64), costs: ready.costs }
+  await h.refresh()
+  assert.equal(h.selected.value.size, 0)
+  assert.deepEqual(h.months.value, {})
+  h.select(1, true)
+  h.months.value[1] = 1
+  await h.submit((_, rows, draft) => { assert.equal(draft, ''); return null })
+  h.scope.stop()
+})
 test('整单或勾选提交都需要本人填写意见，空白和超长不发送，取消不清选择', async () => {
   for (const personalSelection of [true, false]) {
     const state = { ...ready, personalSelection, validityMonths: [1, 3, 6] }

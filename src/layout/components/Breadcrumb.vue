@@ -13,6 +13,7 @@
 <script setup>
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
+import { furnaceDirectory, menuDisplayTitle } from '../utils/furnaceMenu'
 
 const route = useRoute()
 
@@ -21,10 +22,11 @@ const breadcrumbs = computed(() => {
   const matched = route.matched || []
   return matched
     .filter((m) => m.meta && m.meta.title && m.path !== '/')
-    .map((m) => ({
+    .map((m, index, items) => ({
       path: m.path || '/',
-      title: m.meta.title,
-      redirect: m.redirect,
+      title: menuDisplayTitle(items[index - 1]?.path, m.meta.title),
+      // 炉焊目录只用于分组，点击它没有独立页面。
+      redirect: m.path === furnaceDirectory ? 'noRedirect' : m.redirect,
     }))
 })
 </script>

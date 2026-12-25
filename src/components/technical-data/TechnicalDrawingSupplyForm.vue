@@ -1,13 +1,15 @@
 <template>
   <section class="supply-form">
-    <header><strong>{{ row.name }}</strong><span>{{ row.drawingNo }}</span></header>
+    <header><strong>{{ row.name }}</strong><span>{{ partNumber(row.drawingNo) || row.specification }}</span></header>
     <template v-if="editing">
+      <TechnicalPartSuggestions v-if="!trial && !partNumber(row.drawingNo)" :product-id="productId" :disabled="saving"
+        :name="row.name" :material="row.specification" :current="itemNo" @choose="useSuggestion" />
       <div class="mode-field"><label>供货方式</label><el-radio-group v-model="mode" :disabled="saving || !!catalogMode" aria-label="供货方式" @change="changed">
         <el-radio-button v-for="(label, code) in supplyLabels" :key="code" :value="code">{{ label }}</el-radio-button>
       </el-radio-group></div>
       <details ref="identityDetails" class="identity"><summary>核算编号 {{ itemNo || row.drawingNo }}</summary>
-      <label class="item-field">核算型号或料号
-        <TechnicalMaterialLookup ref="lookupField" v-model="itemNo" label="本次核算型号或料号"
+      <label class="item-field">核算编号或名称
+        <TechnicalMaterialLookup ref="lookupField" v-model="itemNo" label="本次核算编号或名称"
           :disabled="saving" :lookup="lookup" @result="optionChanged" @update:model-value="changed" />
       </label>
       </details>
@@ -84,6 +86,8 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { fetchDrawingMaterialOptions, fetchTechnicalDataPrice, saveDrawingSupply } from '../../api/technicalDataTasks'
 import { supplyLabels } from '../../utils/technicalBomWorkbench'
 import { perPieceAmount, purchasePreview, purchaseUnits } from '../../utils/drawingPurchaseQuantity.js'
+import { partDescription, partNumber } from '../../utils/drawingPartIdentity.js'
+import TechnicalPartSuggestions from './TechnicalPartSuggestions.vue'
 import TechnicalMaterialLookup from './TechnicalMaterialLookup.vue'
 const props = defineProps({ row: Object, productId: Number, state: Object, editable: Boolean, trial: Boolean, readRaw: Function, priceEditable: Boolean })
 const emit = defineEmits(['dirty', 'mode', 'error', 'busy', 'saved', 'open-price'])
@@ -91,7 +95,9 @@ const modifying = ref(false), saving = ref(false), lookupField = ref(null)
 const editing = computed(() => props.editable && (!props.row.mode || modifying.value))
 const catalogMode = ref('')
 const identityDetails = ref(null), basisPanel = ref(null)
-const mode = ref(props.row.mode || ''), itemNo = ref(props.row.itemNo || props.row.drawingNo || '')
+const initialId = computed(() => partNumber(props.row.itemNo) || partNumber(props.row.drawingNo)
+  || partDescription(props.row.name, props.row.specification))
+const mode = ref(props.row.mode || ''), itemNo = ref(initialId.value)
 watch([editing, mode], async () => {
   await nextTick()
   basisPanel.value?.scrollIntoView({ block: 'nearest' })
@@ -140,7 +146,15 @@ async function checkPurchasePrice() {
 watch(() => [props.productId, props.row.mode, props.row.parentMaterialNo, props.row.supplyUnit, props.state.expectedVersion,
   props.state.historical, editing.value], checkPurchasePrice, { immediate: true })
 onBeforeUnmount(() => { priceRequest++ })
-function lookup(keyword) { return fetchDrawingMaterialOptions(props.productId, keyword) }
+function lookup(keyword) {
+  if (!partNumber(props.row.drawingNo) && keyword === partDescription(props.row.name, props.row.specification)) return []
+  return fetchDrawingMaterialOptions(props.productId, keyword)
+}
+function useSuggestion(option) {
+  itemNo.value = option.materialNo
+  optionChanged({ option })
+  changed()
+}
 function optionChanged(result) {
   const nature = (result.option?.shapeAttr || '').toUpperCase()
   catalogMode.value = /采购|PURCHASE/.test(nature) ? 'PURCHASE' : /委外|OUTSOURCE/.test(nature) ? 'OUTSOURCE'
@@ -150,7 +164,7 @@ function optionChanged(result) {
 function changed() { emit('mode', mode.value); emit('error', ''); emit('dirty', true) }
 function begin() { modifying.value = true; changed() }
 function cancel() {
-  mode.value = props.row.mode; itemNo.value = props.row.itemNo || props.row.drawingNo || ''
+  mode.value = props.row.mode; itemNo.value = initialId.value
   resetPricing()
   modifying.value = false; catalogMode.value = ''; emit('mode', null); emit('error', ''); emit('dirty', false)
 }

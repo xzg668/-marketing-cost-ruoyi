@@ -140,6 +140,15 @@ test('editor refresh failure preserves the loaded task and input component while
   assert.match(deps.refreshError.value, /资料已保留.*刷新失败/)
 })
 
+test('旧任务仅剩已分派的真空炉用电时，打开辅料也要先核对 CMS 电费', async () => {
+  let checks = 0
+  const h = openAssignedEditor({ reconcile: async () => { checks++; return [] } })
+  h.detail.products[0].modules = [{ moduleType: 'AUXILIARY', required: true,
+    moduleStatus: 'PENDING', assigneeUserId: 23, requirementReasonCode: 'PLATE_VACUUM_ONLY' }]
+  await h.load(false, true)
+  assert.equal(checks, 1)
+})
+
 function openAssignedEditor({ lookup, reconcile }) {
   const detail = { id: 88, externalTaskStatus: 'PUBLISHED', products: [{ id: 88, modules: [
     { moduleType: 'PROFILE', required: false }, { moduleType: 'AUXILIARY', required: true, currentVersionId: 122 },

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { babelParse, parse } from '@vue/compiler-sfc'
 import { ref, watch } from 'vue'
+import { technicalBomQuantity } from '../src/utils/technicalBomQuantity.js'
 import { drawingRecipePrice, drawingSupplyRows, pendingDrawingNodes } from '../src/utils/technicalBomWorkbench.js'
 
 const script = parse(readFileSync(new URL('../src/components/technical-data/TechnicalDrawingRecipeForm.vue', import.meta.url), 'utf8')).descriptor.scriptSetup.content
@@ -17,12 +18,12 @@ const epoxy = [
   { model: 'EP119-B', materialNo: '301300031', unit: '千克' },
   { model: 'EP119-A', materialNo: '301300030', unit: '千克' },
 ]
-function editor(recipeComponents = urethane, { editable = true, fail = false } = {}) {
+function editor(recipeComponents = urethane, { editable = true, fail = false, upload = false } = {}) {
   const events = [], requests = []
-  const props = { editable, productId: 83,
+  const props = { editable, upload, productId: 83,
     row: { sourceNodeId: 1658, state: 'RECIPE_NEEDED', quantityPerParent: 1, specification: 'UF-110-1AC:UF-110BC=50%', recipeComponents },
     state: { expectedVersion: 5, source: { sourceVersionId: 66, fingerprint: 'drawing-66' } } }
-  const dependencies = { ref, watch, defineProps: () => props, defineEmits: () => (...args) => events.push(args),
+  const dependencies = { ref, watch, technicalBomQuantity, defineProps: () => props, defineEmits: () => (...args) => events.push(args),
     defineExpose: () => {}, saveDrawingSupply: async (...args) => {
       requests.push(args)
       if (fail) throw Error('图库版本已变化')
@@ -107,4 +108,20 @@ test('prices retain the purchase unit and distinguish missing prices from an uns
   assert.equal(drawingRecipePrice(rows, 'C', '千克'), '价格待核实 · 供货比率待核对')
   assert.equal(drawingRecipePrice(rows, 'DRAW-P:A', '克'), '有价 · 2 元/克')
   assert.equal(drawingRecipePrice(rows, 'DRAW-P:A', '千克'), '价格待核实')
+})
+
+test('上传配方提交两项实际用量，保留小数，不写入图库接口', async () => {
+  const { parts, save, events, requests } = editor(urethane.map(p => ({ ...p, quantityPerParent: 1e-8 })), { upload: true })
+  assert.equal(parts.value[0].quantity, '0.00000001')
+  parts.value[1].quantity = ''
+  await save()
+  assert.equal(events.at(-1)[0], 'error')
+  assert(!events.some(([event]) => event === 'accept'))
+  parts.value[1].quantity = '0.003'
+  await save()
+  assert.deepEqual(events.at(-1), ['accept', [
+    { model: 'UF-110-1AC', materialNo: '301300203', quantityPerParent: '0.00000001' },
+    { model: 'UF-110BC', materialNo: '741300023', quantityPerParent: '0.003' },
+  ]])
+  assert.deepEqual(requests, [])
 })

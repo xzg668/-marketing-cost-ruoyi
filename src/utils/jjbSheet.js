@@ -30,6 +30,10 @@ export function netWeightChangeNote(line) {
   return `原净重 ${grams(line.originalNetWeightG)} g，技术改为 ${grams(line.netWeightG)} g`
 }
 
+function isOemSalesRate(row) {
+  return row.code === 'SALES_EXP' && row.remark?.includes('（OEM）')
+}
+
 export function sheetRowCells(row, group, index) {
   const part = ['PART', 'HOUSEHOLD', 'EXPLANATION'].includes(row.kind) ||
     (['OTHER_EXP_PACKAGE', 'BOM_BUCKET_PACKAGE'].includes(row.code) && row.displayCode != null)
@@ -70,8 +74,9 @@ export function sheetRowCells(row, group, index) {
   if (row.settlementCopperWeightG != null) cells[8].value =
     [cells[8].value, `${row.settlementCopperWeightG} g`, '（家用结算Cu重）'].filter(value => value != null && value !== '').join('\n')
   if (row.kind === 'HOUSEHOLD') cells[13].value = row.priceSource || '询价（家用部件）'
-  if (['LOSS', 'MANUFACTURE'].includes(row.code) ||
-      (row.code === 'SALES_EXP' && row.rate != null && row.remark?.includes('（OEM）'))) {
+  const showExpenseRate = group.code === 'THREE_EXPENSES' && row.rate != null &&
+    (isOemSalesRate(row) || !group.rows.some(isOemSalesRate))
+  if (['LOSS', 'MANUFACTURE'].includes(row.code) || showExpenseRate) {
     cells[3].value = rowBasis(row); cells[3].key = 'rate'
   }
   if (row.processingFee) {
@@ -124,7 +129,7 @@ export function rowBasis(row) {
   if (row.kind === 'FEE') return ({ MISSING: '未填写', EXPLICIT_NONE: '明确无费用', EXPLICIT_AMOUNT: '有效填写金额', LEGACY: '历史保存值' })[row.feeState] || ''
   if (row.code === 'ADJUSTED_MANUFACTURE_COST') return row.rate == null ? '' : `系数 ${row.rate}`
   if (row.rate != null) {
-    const oemNote = row.code === 'SALES_EXP' && row.remark?.includes('（OEM）') ? '（OEM）' : ''
+    const oemNote = isOemSalesRate(row) ? '（OEM）' : ''
     return ratePercent(row.rate) + oemNote
   }
   return row.sources?.map(s => [s.table, s.id].filter(v => v != null).join(' #')).filter(Boolean).join('；') || ''

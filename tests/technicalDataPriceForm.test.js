@@ -18,6 +18,22 @@ async function mount(overrides = {}, priceInspection) {
   const app = renderer.createApp(component, { productId: 46, editable: true, priceInspection }); const state = app.mount({}).$.setupState
   await Promise.resolve(); await Vue.nextTick(); return { app, state }
 }
+test('价格页按本次 BOM、组织和单位列出手工型号各处的成品用量', async () => {
+  const data = workspace()
+  data.requirements.items = [{ ...rows[0], materialNo: 'DRAW-P:ABC', unit: '千克', organizationCode: '210' }]
+  const part = { materialCode: 'DRAW-P:ABC', unit: '千克', priceOrgCode: '210', qtyPerTop: 0.01 }
+  const priceInspection = Vue.reactive({ settlementRows: [part, { ...part, qtyPerTop: 0.2 },
+    { ...part, unit: '克' }, { ...part, priceOrgCode: '211' }, { ...part, materialCode: 'DRAW-P:ABCD' }] })
+  const { app, state } = await mount({ fetchTechnicalDataPrice: async () => data }, priceInspection)
+  try {
+    assert.deepEqual(state.selectedQuantities, [0.01, 0.2])
+    priceInspection.pending = true
+    assert.deepEqual(state.selectedQuantities, [])
+    priceInspection.pending = false
+    state.workspace.historical = true
+    assert.deepEqual(state.selectedQuantities, [])
+  } finally { app.unmount() }
+})
 test('退回包装在价格页只显示本次固定单价，切换时不带入另一行的旧价', async () => {
   const data = workspace()
   data.requirements.items = rows.map(r => ({ ...r, status: 'REVISION' }))

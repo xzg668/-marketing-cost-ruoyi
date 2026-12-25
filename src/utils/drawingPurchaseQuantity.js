@@ -4,6 +4,7 @@ export const purchaseUnits = Object.freeze([
   { value: '千克', label: '千克（kg）' }, { value: '克', label: '克（g）' },
   { value: '米', label: '米（m）' }, { value: '升', label: '升（L）' },
   { value: '毫升', label: '毫升（mL）' }, { value: '平方米', label: '平方米（㎡）' },
+  { value: '卷', label: '卷' },
 ])
 
 // 用十进制位数对齐已保存的数量，避免把 0.000364 × 2 显示成浮点近似值。

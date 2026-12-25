@@ -9,21 +9,21 @@
       <template v-if="snapshot.bom">仍保留已保存的 BOM，引用或上传成功后才会替换。<el-button link type="primary" :disabled="busy" @click="install(snapshot)">返回已保存的 BOM</el-button></template>
       <template v-else>选一个成品参考，或上传图库格式的明细表。只保留最后一次保存的 BOM。</template>
     </p>
-    <p v-if="preview" class="hint">{{ canPreviewInputs ? '输入参考成品料号或型号，查询后点击“查看BOM”核对技术员使用的填写内容；不会保存到本产品。' : '尚未提交BOM，以下展示需要填写的内容。可切换参考或上传方式查看，资料由负责技术员填写并提交。' }}</p>
+    <p v-if="preview" class="hint">{{ canPreviewInputs ? '输入参考成品名称、型号或料号，查询后点击“查看BOM”核对技术员使用的填写内容；不会保存到本产品。' : '尚未提交BOM，以下展示需要填写的内容。可切换参考或上传方式查看，资料由负责技术员填写并提交。' }}</p>
     <template v-if="(editable || preview) && mode === 'REFERENCE'">
-      <div class="reference-line"><label>参考成品料号／型号</label><el-input v-model="keyword" aria-label="参考成品料号／型号" placeholder="输入料号或型号" clearable :disabled="!canQueryReferences || busy" @keyup.enter="search" /><el-button :loading="busy" :disabled="!canQueryReferences || busy" @click="search">查询</el-button></div>
+      <div class="reference-line"><label>参考成品</label><el-input v-model="keyword" aria-label="参考成品" placeholder="输入名称、型号或料号" clearable :disabled="!canQueryReferences || busy" @keyup.enter="search" /><el-button :loading="busy" :disabled="!canQueryReferences || busy" @click="search">查询</el-button></div>
       <el-table v-if="searched" :data="matches" border size="small" class="reference-table">
         <el-table-column prop="code" label="成品料号" /><el-table-column prop="name" label="产品名称" />
         <el-table-column prop="model" label="产品型号" /><el-table-column prop="specification" label="产品规格" />
         <el-table-column label="操作" width="110"><template #default="{ row }"><el-button link type="primary" :disabled="busy" @click="selectReference(row)">{{ preview ? '查看BOM' : '引用BOM' }}</el-button></template></el-table-column>
-        <template #empty>未找到匹配的成品料号或型号，请更换条件查询</template>
+        <template #empty>未找到匹配的成品，请更换条件查询</template>
       </el-table>
     </template>
     <template v-if="(editable || preview) && mode === 'UPLOAD'">
       <TechnicalWorkbookActions :download-disabled="!canFillInputs || busy" :upload-disabled="!canFillInputs || busy"
         :uploading="busy" @download="downloadTemplate()" @choose="fileInput.click()">
         <el-button link type="primary" :disabled="!canFillInputs || busy" @click="templateVisible = true">下载带成品示例的模板</el-button>
-        <template #instructions>在「BOM填写」表按图库九列填写。用 1、1.1、1.2 表示上下级，单重填克。只导入填写表。</template>
+        <template #instructions>只导入「BOM填写」表。序号、图号、名称、数量、材料、单重必填。重要性、风险、备注可留空。用 1、1.1、1.2 表示上下级。数量为 6 时，单重填 5.8 表示每件 5.8 克，填「总重 5.8g」表示六件合计 5.8 克。</template>
       </TechnicalWorkbookActions>
       <input ref="fileInput" type="file" accept=".xlsx" hidden @change="upload" />
     </template>
@@ -37,42 +37,38 @@
     <template v-if="rows.length || preview">
       <div v-if="rows.length" class="bom-source"><b>{{ mode === 'REFERENCE' ? '参考来源' : '上传文件' }}：</b>
         <template v-if="mode === 'REFERENCE'">{{ [reference?.productCode, reference?.model, reference?.versions?.join(' / ')].filter(Boolean).join(' · ') }}</template>
-        <template v-else>{{ file?.fileName }} <el-button v-if="saved && snapshot.bom?.upload" link type="primary" :disabled="busy" @click="downloadOriginal">下载原表</el-button></template>
+        <template v-else>{{ file?.fileName }} <el-button v-if="saved && snapshot.bom?.upload" link type="primary" :disabled="busy" @click="downloadOriginal">下载原表</el-button>
+          <el-button v-if="saved && editable && snapshot.bom?.upload" link type="primary" :disabled="busy" @click="retryCheck">重新检查并保存</el-button>
+        </template>
         <span v-if="saved && state.historical"> · 已提交版本</span>
+      </div>
+      <div v-if="file?.excluded?.length" class="excluded-parts">
+        <strong>以下明细按核算规则排除，不单独计价</strong>
+        <div v-for="line in file.excluded" :key="line.hierarchy">
+          {{ line.hierarchy }} {{ line.name }} · {{ line.materialCode }}
+          <span v-if="line.component">（随配方修改）</span>
+          <el-button v-else-if="editable && saved" link type="primary" :disabled="busy"
+            @click="acceptDecision({ reset: line.hierarchy })">撤销选料</el-button>
+        </div>
       </div>
       <el-form v-if="!editable" label-position="top" class="product-inputs">
         <el-form-item v-for="[key, label] in productFields" :key="key" :label="label"><el-input :model-value="product?.[key] || ''" readonly :placeholder="key === 'code' ? '未提供料号' : '未提供'" /></el-form-item>
       </el-form>
       <TechnicalBomTreeTable :rows="rows" :nodes="nodes" :can-fill="canFillInputs" :preview="preview" :busy="busy" :mode="mode"
-        @quantity="editQuantity" @save-quantity="saveQuantity" @replace="openReplacement" @decide="openDecision" @retry="retryCheck" />
+        @quantity="editQuantity" @save-quantity="saveQuantity" @replace="openReplacement" @add="openReplacement($event, 'ADD')" @remove="removePart" @decide="openDecision" @retry="retryCheck" />
       <p v-if="preview && rows.length" class="hint">填写预览，未保存到本产品。</p>
       <el-button v-if="canPreviewInputs && mode === 'REFERENCE' && reference" type="primary" :loading="busy" @click="checkInputs">检查填写</el-button>
       <el-alert v-if="previewChecked && !issues.length" title="填写检查通过，未保存或提交资料" type="success" :closable="false" />
     </template>
     <TechnicalBomDecisionDialog v-if="decision" :row="decision.row" :kind="decision.kind" :product-id="productId"
       :state="snapshot" :busy="busy" :error="error" @close="closeDecision" @accept="acceptDecision" />
-    <el-dialog v-model="replacementVisible" title="选择替换物料" width="min(820px, 94vw)" append-to-body :close-on-click-modal="false"
-      :show-close="!busy" :close-on-press-escape="!busy">
-      <p v-if="replacementRow">层级 {{ replacementRow.hierarchy }} · {{ replacementRow.materialCode }} · {{ replacementRow.name }}</p>
-      <div class="reference-line">
-        <el-input v-model="replacementKeyword" placeholder="输入新料号或型号" :disabled="busy" aria-label="替换料号或型号" @keyup.enter="searchReplacement" />
-        <el-button type="primary" :loading="busy" @click="searchReplacement">查询</el-button>
-      </div>
-      <el-alert v-if="error" :title="error" type="error" :closable="false" />
-      <el-table v-if="replacementSearched" :data="replacementMatches" size="small" border>
-        <el-table-column prop="code" label="料号" />
-        <el-table-column prop="name" label="名称" />
-        <el-table-column prop="model" label="型号" />
-        <el-table-column prop="specification" label="规格" />
-        <el-table-column label="操作" width="94">
-          <template #default="{ row }"><el-button link type="primary" :disabled="busy" @click="replaceMaterial(row)">选用</el-button></template>
-        </el-table-column>
-        <template #empty>未找到匹配物料</template>
-      </el-table>
-    </el-dialog>
+    <TechnicalBomPartDialog v-if="replacementVisible" v-model:keyword="replacementKeyword" :row="replacementRow"
+      :action="partAction" :matches="replacementMatches" :searched="replacementSearched" :busy="busy" :error="error"
+      :current-manual="edits?.[replacementRow.hierarchy]?.manual" :descendants="descendantCount(replacementRow)"
+      @search="searchReplacement" @reset="resetSearch" @accept="acceptPart" @close="closePart" />
     <el-dialog v-model="templateVisible" title="下载BOM填写模板（含真实成品示例）" width="860px" append-to-body :close-on-click-modal="false">
       <p class="hint">选择一个已有成品作为格式示例。下载后在空白的“BOM填写”表编制自己的完整BOM，示例不会导入。</p>
-      <div class="reference-line"><el-input v-model="exampleKeyword" placeholder="样例成品料号／型号" clearable @keyup.enter="searchExamples" /><el-button :loading="busy" @click="searchExamples">查询成品</el-button></div>
+      <div class="reference-line"><el-input v-model="exampleKeyword" placeholder="样例成品名称、型号或料号" clearable @keyup.enter="searchExamples" /><el-button :loading="busy" @click="searchExamples">查询成品</el-button></div>
       <el-table :data="examples" border size="small" class="reference-table"><el-table-column prop="code" label="成品料号" /><el-table-column prop="name" label="名称" /><el-table-column prop="model" label="型号" /><el-table-column label="操作" width="130"><template #default="{ row }"><el-button link type="primary" :disabled="busy" @click="downloadTemplate(row)">下载填写模板</el-button></template></el-table-column></el-table>
     </el-dialog>
   </section>
@@ -83,7 +79,8 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import TechnicalBomTreeTable from './TechnicalBomTreeTable.vue'
 import TechnicalBomDecisionDialog from './TechnicalBomDecisionDialog.vue'
-import { referenceQuantities, uploadSelections } from '../../utils/technicalBomTree.js'
+import TechnicalBomPartDialog from './TechnicalBomPartDialog.vue'
+import { changeReference, referenceQuantities, uploadSelections } from '../../utils/technicalBomTree.js'
 import TechnicalWorkbookActions from './TechnicalWorkbookActions.vue'
 import { technicalBomQuantity } from '../../utils/technicalBomQuantity.js'
 import { discardTemporaryTechnicalAttachment, searchTechnicalBomReferences, fetchTechnicalBomReference, checkTechnicalBomReference, searchTechnicalBomReplacements, searchQuoteBomPreviewReplacements, searchQuoteBomPreviewReferences, fetchQuoteBomPreviewReference, checkQuoteBomPreviewReference, uploadQuoteBomPreview, downloadQuoteBomPreviewTemplate, previewTechnicalBomUpload, saveTechnicalBom, downloadTechnicalBom } from '../../api/technicalDataTasks'
@@ -96,7 +93,8 @@ const fileInput = ref(null)
 const previewChecked = ref(false)
 const snapshot = ref(props.state)
 const nodes = ref([]), decision = ref(null)
-const replacements = ref({})
+const replacements = ref({}), edits = ref(null)
+const partAction = ref('REPLACE')
 const replacementVisible = ref(false), replacementRow = ref(null), replacementKeyword = ref('')
 const replacementMatches = ref([]), replacementSearched = ref(false)
 let generation = 0
@@ -116,6 +114,7 @@ function install(state) {
   nodes.value = bom?.nodes || []
   rows.value = nodes.value.map(node => ({ ...node.input, quantity: technicalBomQuantity(node.input.quantity) }))
   replacements.value = bom?.replacements || {}
+  edits.value = bom?.edits || null
   replacementVisible.value = false; replacementSearched.value = false; decision.value = null
   reference.value = bom?.reference || null; file.value = bom?.upload || null
   saved.value = !!bom; emit('dirty', false)
@@ -139,7 +138,7 @@ function releaseTemporary(nextHash) {
 async function choose(next) {
   if (busy.value || mode.value === next || !await allowDiscard()) return
   releaseTemporary()
-  replacements.value = {}; replacementVisible.value = false; replacementSearched.value = false
+  replacements.value = {}; edits.value = null; replacementVisible.value = false; replacementSearched.value = false
   if (snapshot.value.bom?.entryMode === next) { install(snapshot.value); return }
   generation++; mode.value = next; nodes.value = []; rows.value = []; reference.value = null; file.value = null; error.value = ''; issues.value = []
   searched.value = false; saved.value = false; previewChecked.value = false; emit('dirty', false)
@@ -177,6 +176,7 @@ async function selectReference(row) {
     if (result.issues?.length) { issues.value = result.issues; return }
     releaseTemporary()
     replacements.value = {}
+    edits.value = snapshot.value.bom?.edits ? {} : null
     applyPreview(result)
     if (editable.value) await persist(current)
   })
@@ -219,18 +219,31 @@ async function downloadOriginal() { await run(() => downloadTechnicalBom(props.p
 function referenceInputs() {
   return { entryMode: 'REFERENCE', referenceCode: reference.value.productCode, referenceFingerprint: reference.value.fingerprint,
     quantities: referenceQuantities(rows.value, nodes.value),
+    ...(edits.value ? { edits: edits.value } : {}),
     ...(Object.keys(replacements.value).length ? { replacements: replacements.value } : {}) }
 }
-function openReplacement(row) {
-  if (!canFillInputs.value || busy.value) return
-  replacementRow.value = row
-  replacementKeyword.value = ''
+function resetSearch() {
   replacementMatches.value = []
   replacementSearched.value = false
   error.value = ''
+}
+function openReplacement(row, action = 'REPLACE') {
+  if (!canFillInputs.value || busy.value || mode.value !== 'REFERENCE') return
+  partAction.value = action
+  replacementRow.value = row || { hierarchy: '', name: product.value?.name, model: product.value?.model }
+  replacementKeyword.value = ''
+  resetSearch()
   replacementVisible.value = true
 }
+function closePart() {
+  replacementVisible.value = false
+  resetSearch()
+}
+function descendantCount(row) {
+  return rows.value.filter(item => item.hierarchy.startsWith(row.hierarchy + '.')).length
+}
 async function searchReplacement() {
+  if (!replacementVisible.value || !canFillInputs.value) return
   await run(async current => {
     const query = replacementKeyword.value.trim()
     const found = canPreviewInputs.value
@@ -240,32 +253,57 @@ async function searchReplacement() {
     const comparable = value => String(value || '').trim().toUpperCase()
     const byCode = found.filter(row => comparable(row.code) === comparable(query))
     const exact = byCode.length ? byCode : found.filter(row => comparable(row.model) === comparable(query))
-    if (exact.length === 1) await applyReplacement(exact[0], current)
-    else { replacementMatches.value = exact.length ? exact : found; replacementSearched.value = true }
+    const row = replacementRow.value
+    if (partAction.value === 'REPLACE' && exact.length === 1 && exact[0].unit === row.unit) {
+      await applyPart({ materialCode: exact[0].code, quantity: row.quantity }, current)
+    } else {
+      replacementMatches.value = found
+      replacementSearched.value = true
+    }
   })
 }
-async function replaceMaterial(row) {
-  await run(current => applyReplacement(row, current))
+async function acceptPart(value) {
+  if (!canFillInputs.value || !replacementVisible.value) return
+  await run(current => applyPart(value, current))
 }
-async function applyReplacement(row, current) {
-  const selected = replacementRow.value
-  if (selected.materialCode === row.code) { replacementVisible.value = false; replacementSearched.value = false; return }
-  const key = selected.hierarchy
-  const outsideBranch = path => !path.startsWith(`${key}.`)
-  const body = referenceInputs()
-  body.replacements = Object.fromEntries(Object.entries(body.replacements || {}).filter(([path]) => outsideBranch(path)))
-  body.replacements[key] = row.code
-  body.quantities = Object.fromEntries(Object.entries(body.quantities).filter(([path]) => outsideBranch(path)))
+async function applyPart(value, current) {
+  const row = replacementRow.value
+  if (partAction.value === 'REPLACE' && value.materialCode === row.materialCode &&
+      !edits.value?.[row.hierarchy]?.manual && value.quantity === row.quantity) {
+    closePart()
+    return
+  }
+  await changeBranch({ ...value, action: partAction.value, path: row.hierarchy }, current)
+}
+async function removePart(row) {
+  if (!canFillInputs.value || busy.value || mode.value !== 'REFERENCE') return
+  const count = descendantCount(row)
+  const message = '删除 ' + row.hierarchy + ' ' + row.name + (count ? ' 和它的 ' + count + ' 行下级' : '') + '？'
+  const active = generation
+  try {
+    await ElMessageBox.confirm(message, '删除 BOM 明细', { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' })
+  } catch { return }
+  if (generation === active) await run(current => changeBranch({ action: 'REMOVE', path: row.hierarchy }, current))
+}
+async function changeBranch(change, current) {
+  const body = changeReference(referenceInputs(), change, rows.value.map(row => row.hierarchy))
   const result = canPreviewInputs.value
     ? await checkQuoteBomPreviewReference(props.previewContext.itemId, props.previewContext.accountingMonth, body)
     : await checkTechnicalBomReference(props.productId, body)
-  if (current() && replacementVisible.value) {
-    if (result.issues?.length) { error.value = result.issues.map(issue => issue.message).join('，'); return }
-    replacements.value = body.replacements
+  if (!current()) return
+  if (result.issues?.length) {
+    error.value = result.issues.map(issue => issue.message).join('，')
+    return
+  }
+  if (editable.value) {
+    // 只在保存成功后替换正在编辑的树，校验冲突时保留原行和窗口中的手填内容。
+    const quantities = referenceQuantities(result.rows.map(row => ({ ...row, quantity: technicalBomQuantity(row.quantity) })))
+    await persist(current, { referenceDraft: { ...body, quantities } })
+  } else {
+    edits.value = body.edits || null
+    replacements.value = body.replacements || {}
     applyPreview(result)
-    replacementVisible.value = false
-    replacementSearched.value = false
-    if (editable.value) await persist(current)
+    closePart()
   }
 }
 async function checkInputs() {
@@ -297,12 +335,13 @@ async function acceptDecision(change) {
 async function retryCheck() {
   if (editable.value && saved.value) await run(current => persist(current))
 }
-function saveBody({ path, selection, material } = {}) {
+function saveBody({ path, selection, material, reset, referenceDraft } = {}) {
   const body = { expectedVersion: snapshot.value.rowVersion, entryMode: mode.value }
-  if (mode.value === 'REFERENCE') Object.assign(body, referenceInputs())
+  if (mode.value === 'REFERENCE') Object.assign(body, referenceDraft || referenceInputs())
   else {
     body.fileSha256 = file.value.sha256
-    const selected = uploadSelections(nodes.value, selection && path, selection)
+    const selected = uploadSelections(nodes.value, selection && path, selection, file.value.excluded)
+    if (reset) delete selected[reset]
     if (Object.keys(selected).length) body.selections = selected
   }
   if (material) body.materials = { [path]: material }
@@ -355,6 +394,7 @@ onBeforeUnmount(() => { generation++ })
 .bom-source { margin:20px 0 14px;font-size:13px;color:#536780; }
 .product-inputs { display:grid;grid-template-columns:repeat(4,1fr);gap:16px; }
 .product-inputs .el-form-item { margin-bottom:8px; }
+.excluded-parts { margin:12px 0;max-height:128px;overflow:auto;color:#536780;line-height:1.7;font-size:13px; }
 .issues { max-height:180px;overflow:auto;padding-left:20px; }
 .el-alert { margin:12px 0; }
 @media(max-width:800px) { .product-inputs { grid-template-columns:repeat(2,1fr); } }

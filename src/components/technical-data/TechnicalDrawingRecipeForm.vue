@@ -11,7 +11,7 @@
             {{ option.materialNo }} {{ option.name }}
           </option>
         </select>
-        <TechnicalMaterialLookup v-else-if="editable && !part.candidates.length && !part.originalCode"
+        <TechnicalMaterialLookup v-else-if="editable && !part.candidates.length && (upload || !part.originalCode)"
           :model-value="part.materialNo" :label="part.model + ' 对应料号'" :lookup="lookup" :disabled="saving"
           :show-manual-note="false" placeholder="无 U9 料号时按型号填写" @update:model-value="value => { part.materialNo = value; changed() }"
           @result="result => { part.enteredUnit = result.option?.unit || '' }" />
@@ -35,18 +35,19 @@
 <script setup>
 import { ref, watch } from 'vue'
 import { fetchDrawingMaterialOptions, saveDrawingSupply } from '../../api/technicalDataTasks'
+import { technicalBomQuantity } from '../../utils/technicalBomQuantity.js'
 import { drawingRecipePrice } from '../../utils/technicalBomWorkbench'
 import TechnicalMaterialLookup from './TechnicalMaterialLookup.vue'
 
-const props = defineProps({ row: Object, state: Object, productId: Number, editable: Boolean, trial: Boolean })
-const emit = defineEmits(['dirty', 'busy', 'error', 'saved'])
+const props = defineProps({ row: Object, state: Object, productId: Number, editable: Boolean, trial: Boolean, upload: Boolean })
+const emit = defineEmits(['dirty', 'busy', 'error', 'saved', 'accept'])
 const parts = ref([]), saving = ref(false), dirty = ref(false)
 watch(() => props.row.recipeComponents, components => {
   parts.value = components.map(part => ({
     model: part.model, materialNo: part.materialNo || '', originalCode: part.materialNo,
     originalUnit: part.unit, candidates: part.candidates || [], enteredUnit: '', priceKey: part.priceKey,
     manualUnit: part.materialNo ? '' : part.unit || '',
-    quantity: part.quantityPerParent == null ? '' : String(part.quantityPerParent),
+    quantity: technicalBomQuantity(part.quantityPerParent),
   }))
   dirty.value = false
 }, { immediate: true })
@@ -69,7 +70,12 @@ async function save(next = false) {
     emit('error', `请核对 ${incomplete.model} 的料号或型号、采购单位及实际用量。用量须大于零，最多 8 位小数。`)
     return
   }
-  emit('error', ''); saving.value = true; emit('busy', true)
+  emit('error', '')
+  if (props.upload) {
+    emit('accept', components)
+    return
+  }
+  saving.value = true; emit('busy', true)
   try {
     const response = await saveDrawingSupply(props.productId, {
       expectedVersion: props.state.expectedVersion, sourceVersionId: props.state.source.sourceVersionId,
@@ -87,6 +93,7 @@ defineExpose({ save, get editing() { return props.editable && (dirty.value || pr
 .recipe p { color: var(--el-text-color-secondary); overflow-wrap: anywhere; }
 .part { display: grid; grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); align-items: center; gap: 8px 16px; padding: 10px 0; border-top: 1px solid var(--el-border-color-lighter); }
 .part label { display: grid; gap: 4px; }
-.quantity { display: flex; align-items: center; gap: 6px; }
+.quantity { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.quantity input { flex: 1 1 0; }
 .quantity input, .part select { min-width: 0; width: 100%; box-sizing: border-box; font: inherit; border: 1px solid var(--el-border-color); border-radius: 4px; padding: 5px 8px; }
 </style>

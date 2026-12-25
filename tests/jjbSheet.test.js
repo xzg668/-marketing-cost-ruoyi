@@ -50,6 +50,29 @@ test('A through P retain D=price E=quantity F=unit G=amount without arithmetic',
   assert.equal(rowBasis(row), 'H=8.5%；S=25%')
   assert.equal(ratePercent('0.000000123456789012'), '0.0000123456789012%')
 })
+test('三项费用及小计在名称右侧显示本版本费率，OEM 保留原营业费用标记', () => {
+  const rows = [
+    { kind: 'COST', code: 'MGMT_EXP', name: '管理费用', rate: '0' },
+    { kind: 'COST', code: 'SALES_EXP', name: '营业费用', rate: '0.12' },
+    { kind: 'COST', code: 'FIN_EXP', name: '财务费用', rate: '0.002345' },
+    { kind: 'SUBTOTAL', key: 'THREE_SUBTOTAL', name: '三项费用小计', rate: '0.122345' },
+  ]
+  const group = { code: 'THREE_EXPENSES', label: '三项费用', rows }
+  const values = rows.map((row, index) => {
+    const cells = sheetRowCells({ ...row, amount: '0.000000' }, group, index)
+    assert.equal(cells.find(c => c.column === 2).value, row.name)
+    assert.equal(cells.find(c => c.column === 6).value, '0.000000')
+    return cells.find(c => c.column === 3 && c.key === 'rate')?.value
+  })
+  assert.deepEqual(values, ['0%', '12%', '0.2345%', '12.2345%'])
+  for (const row of [rows[1], rows[3]]) {
+    const missing = { ...row, rate: null, sources: [{ table: 'historical_source', id: 1 }] }
+    assert.equal(sheetRowCells(missing, group, 1).find(c => c.column === 3).value, '')
+  }
+  rows[1].remark = '（OEM）压缩机专用费率'
+  assert.deepEqual(rows.map((row, i) => sheetRowCells(row, group, i).find(c => c.column === 3).value),
+    ['', '12%（OEM）', '', ''])
+})
 test('saved OEM sales rate is annotated and normal rates remain numeric text', () => {
   const rate = { kind: 'COST', code: 'SALES_EXP', rate: '0.12', remark: '（OEM）' }
   assert.equal(rowBasis(rate), '12%（OEM）')

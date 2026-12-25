@@ -114,7 +114,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '../../store/modules/user'
 import { previewTechnicalDataReturn, submitTechnicalDataReturn, fetchTechnicalDataReturn, retryTechnicalDataReturn, confirmTechnicalDataReturnPeople, fetchTechnicalDataProducts, checkTechnicalDataSources } from '../../api/technicalDataTasks'
 import { buildReturnRequest, buildReturnReasons, canReviseReturnReason, pendingReturn, returnMessage, returnOwners, groupReturnModules, loadReturnProducts } from '../../utils/technicalDataReturn'
-import { canDispatchWorkbenchRow, moduleName } from '../../utils/technicalDataWorkbench'
+import { canDispatchCheckedRow, canDispatchWorkbenchRow, moduleName } from '../../utils/technicalDataWorkbench'
 import { showErrorOnce } from '../../utils/errorHandler'
 
 const props = defineProps({
@@ -334,7 +334,7 @@ async function submit() {
     for (const product of selected) {
       const check = await checkTechnicalDataSources(product.itemId, candidates.value[0].accountingMonth)
       if (current !== generation) return
-      if (!check.fingerprint || !check.modules.some(module => module.required) || check.sharedModules?.length)
+      if (!check.fingerprint || !canDispatchCheckedRow({ check }))
         throw new Error('产品 ' + product.productNo + ' 的补录缺口已变化，请刷新后核实')
       payload.addition.checkFingerprints[product.itemId] = check.fingerprint
     }

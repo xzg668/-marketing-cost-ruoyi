@@ -65,7 +65,8 @@
                 <el-table-column prop="lineNo" label="明细行" width="80" /><el-table-column prop="message" label="问题" />
                 <el-table-column label="操作" width="90"><template #default="{ row }"><el-button link type="primary" @click="selectModule(row.moduleType)">去处理</el-button></template></el-table-column>
               </el-table>
-              <el-alert v-if="coveredState" title="已有（来自BOM）" description="本模块材料及用量已随完整BOM提供，无需重复填写。已有待办仍按原流程提交。" type="success" :closable="false" show-icon />
+              <el-alert v-if="cmsPower" title="CMS 辅料已含电费" description="无需补录真空炉用电或满炉数。其他资料按原流程提交。" type="success" :closable="false" show-icon />
+              <el-alert v-else-if="coveredState" title="已有（来自BOM）" description="本模块材料及用量已随完整BOM提供，无需重复填写。已有待办仍按原流程提交。" type="success" :closable="false" show-icon />
               <component v-else-if="showForm" :is="formComponent" ref="formRef" :key="formKey" v-bind="formProps" @dirty="formDirty" @busy="formBusy" @input="invalidateInputs" @change.capture="queueInputCheck" @focusout="queueInputCheck" @click.capture="queueInputCheck" @saved="afterSave" @open-price="selectModule('PRICE')" />
               <TechnicalDataEntryPreview v-else-if="readOnly && !submissionId && previewModules.includes(activeModule)" :row="previewRow" :module-type="activeModule" />
               <el-empty v-else :description="readOnly ? '本板块尚未提交，当前为待处理。' : '请选择本人需要补录的板块。'" />
@@ -177,7 +178,9 @@ const rawIssueInForm = computed(() => activeModule.value === 'BOM' && editableSc
   && !hasCompleteBom(product.value) && product.value?.supplementContent?.manufacturing?.items?.some(row =>
     isDrawingRawAlert(currentModule.value?.message, row)))
 const activeState = computed(() => findModule(product.value, activeModule.value))
-const coveredState = computed(() => isCompleteBomCovered(activeState.value) || activeModule.value === 'BOM'
+const hasCmsPower = module => module?.requirementReasonCode === 'CMS_AUXILIARY_WITH_POWER'
+const cmsPower = computed(() => hasCmsPower(activeState.value))
+const coveredState = computed(() => cmsPower.value || isCompleteBomCovered(activeState.value) || activeModule.value === 'BOM'
   && scope.value.filter(isBomModule).length > 0 && scope.value.filter(isBomModule).every(code => isCompleteBomCovered(findModule(product.value, code))))
 const moduleDraftSaved = computed(() => {
   const modules = (activeModule.value === 'BOM' ? editableScope.value.filter(isBomModule) : [activeModule.value])
@@ -204,7 +207,7 @@ function tabNeedsInput(code) {
   if (props.submissionId) return false
   return (code === 'BOM' ? BOM_MODULE_CODES : [code]).some(type => {
     const saved = findModule(product.value, type)
-    if (!saved?.required || isCompleteBomCovered(saved) || ['FROZEN', 'SUBMITTED', 'APPROVED'].includes(saved.moduleStatus)) return false
+    if (!saved?.required || hasCmsPower(saved) || isCompleteBomCovered(saved) || ['FROZEN', 'SUBMITTED', 'APPROVED'].includes(saved.moduleStatus)) return false
     const current = currentCheck.value?.modules?.find(module => module.type === type)
     return current ? current.state === 'MISSING' : ['PENDING', 'EDITING', 'RETURNED'].includes(saved.moduleStatus)
   })
@@ -247,6 +250,8 @@ const formProps = computed(() => activeModule.value === 'PROFILE' ? { product: p
     ...(activeModule.value === 'PACKAGE' ? { quoteItemId: product.value.oaFormItemId, month: task.value.accountingMonth, product: product.value.materialNo || product.value.sourceModel, financeAdjustment: financePackage.value } : {}),
     ...(['PACKAGE', 'SOLDER', 'PRICE'].includes(activeModule.value) ? { priceInspection: {
       demands: currentCheck.value?.priceDemands || [], checking: checkingSources.value,
+      settlementRows: activeModule.value === 'PRICE' && currentCheck.value?.bom?.source === 'REFERENCE'
+        ? currentCheck.value.bom.settlementRows : undefined,
       pending: inputPending.value, error: sourceError.value } } : {}),
     ...(activeModule.value === 'MANUFACTURING' ? { priceEditable: editableScope.value.includes('PRICE') } : {}),
     versionId: viewVersion(activeState.value) })
@@ -276,7 +281,6 @@ async function load(autoCheck = true, reconcileGaps = false, fresh = false) {
     if (reconcileGaps && !financeOnly && !props.productFeeScope && !props.submissionId && detail.externalTaskStatus === 'PUBLISHED'
         && state.editableModules?.length && detail.products[0]?.modules.some(module =>
           module.moduleType === 'AUXILIARY' && state.editableModules.includes('AUXILIARY')
-            && !module.requirementReasonCode?.startsWith('PLATE_VACUUM_')
           || !module.currentVersionId && !module.assigneeUserId && (
             !module.required && ['PROFILE', 'AUXILIARY', 'SOLDER'].includes(module.moduleType)
             || module.requirementReasonCode?.startsWith('SHARED_MODULE_')

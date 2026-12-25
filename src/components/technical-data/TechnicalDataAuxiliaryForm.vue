@@ -13,7 +13,7 @@
         <p v-else class="hint">{{ modeLabels[mode] }} · 只读</p>
 
         <div v-if="mode === 'MANUAL'" class="manual-amount">
-          <label for="manual-auxiliary-amount">辅料合计（元／只）</label>
+          <label for="manual-auxiliary-amount">{{ furnace.enabled ? '其他辅料合计（不含炉焊退火）' : '辅料合计' }}（元／只）</label>
           <el-input id="manual-auxiliary-amount" v-model="form.items[0].amount" inputmode="decimal"
             :disabled="!canEdit || !workspace.manualEntryAllowed || busy" />
         </div>
@@ -71,9 +71,10 @@
               </tbody>
             </table>
           </div>
-          <p class="total">本次辅料合计：<strong>{{ auxiliaryTotal(form.items) }}</strong> 元／只</p>
+          <p class="total">{{ furnace.enabled ? '其他辅料合计（不含炉焊退火）' : '本次辅料合计' }} <strong>{{ auxiliaryTotal(form.items) }}</strong> 元／只</p>
         </template>
-        <FurnaceCostEditor v-if="!previewData || workspace.furnace" :key="loadSequence" v-model="furnace"
+        <FurnaceCostEditor v-if="workspace.furnace || (!previewData && workspace.furnaceDivision !== 'OTHER' && !workspace.vacuumModel)"
+          :key="loadSequence" v-model="furnace" :division="workspace.furnaceDivision"
           :product-id="productId" :version-id="versionId ?? workspace.draftVersionId" :editable="canEdit"
           :saved="workspace.furnace" :disabled="busy" @busy="furnaceUploading = $event" />
       </template>
@@ -136,7 +137,7 @@ function restore(data, initial = false) {
   buffers[savedMode] = savedMode === 'MANUAL' ? manualAuxiliary(data.items[0]?.amount)
     : { reference: source?.cms ?? null, upload: source?.upload ?? null,
         items: data.items.map(row => ({ ...row, amount: auxiliaryAmountText(row.amount) })) }
-  furnace.value = furnaceState(data.furnace)
+  furnace.value = furnaceState(data.furnace, data.noFurnace)
   vacuum.choice = !data.vacuum ? '' : data.vacuum.required ? 'YES' : 'NO'
   vacuum.quantity = String(data.vacuum?.quantity ?? '')
   savedInput.value = JSON.stringify([savedMode, buffers[savedMode], furnaceKey(furnace.value), vacuumKey()])

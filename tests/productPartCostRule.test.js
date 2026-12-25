@@ -19,10 +19,16 @@ test('model-only rules work and both empty identifiers are rejected', () => {
   assert.equal(productPartCostPayload(form).partCode, null)
   assert.throws(() => productPartCostPayload({ ...form, partModel: '' }), /至少/)
 })
-test('wildcard permission and ordinary staff do not grant maintenance access', () => {
-  assert.equal(canMaintainPartCosts(['admin']), true)
-  assert.equal(canMaintainPartCosts(['BU_DIRECTOR']), true)
-  assert.equal(canMaintainPartCosts(['bu_staff', '*:*:*']), false)
+test('quotation staff, business directors and administrators can maintain part costs', () => {
+  for (const role of ['bu_staff', 'BU_STAFF', 'bu_director', 'BU_DIRECTOR', 'admin']) {
+    assert.equal(canMaintainPartCosts([role]), true, role)
+  }
+  assert.equal(canMaintainPartCosts(['finance_reviewer', 'bu_staff']), true)
+})
+test('unrelated roles and permission strings alone do not grant part cost maintenance', () => {
+  for (const roles of [[], ['staff'], ['oa_collaborator'], ['finance_reviewer'], ['*:*:*'], ['rules:product-part-cost:list']]) {
+    assert.equal(canMaintainPartCosts(roles), false)
+  }
 })
 test('saved special formula and ordering are presented without recalculating amounts', () => {
   const part = { section: 'SEPARATE_PARTS', kind: 'PART', amount: '33.150000', separateCalculation: {

@@ -105,7 +105,7 @@ import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useUserStore } from '../../store/modules/user'
 import { checkTechnicalDataSources, publishTechnicalDataTasks } from '../../api/technicalDataTasks'
-import { TECHNICAL_DATA_MODULES, dispatchPreviewModules, dispatchFailureMessage } from '../../utils/technicalDataWorkbench'
+import { TECHNICAL_DATA_MODULES, canDispatchCheckedRow, dispatchPreviewModules, dispatchFailureMessage } from '../../utils/technicalDataWorkbench'
 import { technicalDataPersonLabel, technicalPersonKey } from '../../utils/technicalDataPeople'
 import TechnicalDataPersonSelect from './TechnicalDataPersonSelect.vue'
 
@@ -127,7 +127,7 @@ const user = useUserStore()
 const isCommercial = computed(() => user.businessUnitType === 'COMMERCIAL')
 let generation = 0
 const missingModules = dispatchPreviewModules
-const dispatchRows = computed(() => previews.value.filter(row => !row.error && missingModules(row).length && !row.check?.sharedModules?.length))
+const dispatchRows = computed(() => previews.value.filter(canDispatchCheckedRow))
 const unassigned = computed(() => dispatchRows.value.filter(row => !people.value.some(person => technicalPersonKey(person) === owners.value[row.id])))
 const counts = computed(() => people.value.map(person => ({ ...person,
   count: dispatchRows.value.filter(row => owners.value[row.id] === technicalPersonKey(person)).length })))

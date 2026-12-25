@@ -5,7 +5,7 @@ export const partCostFields = Object.freeze([
   ['productModel', '成品型号'], ['partCode', '零件料号'], ['partName', '零件名称'], ['partModel', '零件型号'],
 ])
 
-export const canMaintainPartCosts = (roles = []) => roles.some(role => ['admin', 'bu_director'].includes(String(role).toLowerCase()))
+export const canMaintainPartCosts = (roles = []) => roles.some(role => ['admin', 'bu_director', 'bu_staff'].includes(String(role).toLowerCase()))
 // The API rate has at most 12 decimal places; expand small JSON numbers before displaying/editing.
 export const manufacturePercent = (rate) => rate == null ? '' : ratePercent(typeof rate === 'number' ? rate.toFixed(12) : String(rate)).replace(/%$/, '')
 

@@ -1,154 +1,167 @@
 <template>
-  <section class="furnace-quotas">
+  <section v-if="furnace" class="furnace-quotas">
     <header>
       <div>
-        <h1>炉焊单班能耗定额</h1>
-        <p>每年一条，各炉型共用。费用按整元显示，展开明细可查看原值。</p>
+        <h1>炉焊单班能耗定额-{{ furnace.label }}</h1>
+        <p>每年默认从 1 月生效。年中调价请新增生效月份，已保存的见机表保留原金额。</p>
       </div>
       <div class="actions">
         <el-button :icon="Download" :loading="downloading" @click="download">下载模板</el-button>
-        <el-button :icon="Upload" @click="importing = true">导入 Excel</el-button>
-        <el-button :icon="Plus" type="primary" :disabled="loading" @click="editor = { entry: null }">新增年度</el-button>
+        <el-button :icon="Upload" @click="importing = true">导入定额</el-button>
+        <el-button type="primary" :icon="Plus" :disabled="loading" @click="editor = { mode:'new' }">新增年度</el-button>
       </div>
     </header>
-    <div v-loading="loading" class="sheet">
+    <section v-loading="loading" class="sheet" aria-label="年度定额维护">
       <div class="bar">
-        <el-select v-model="year" aria-label="筛选年度" placeholder="全部年度" clearable style="width: 140px">
-          <el-option v-for="{ quota } in rows" :key="quota.input.year" :label="quota.input.year + ' 年'" :value="quota.input.year" />
+        <h2>年度定额</h2>
+        <el-select v-model="year" aria-label="筛选年度" placeholder="全部年度" clearable style="width:128px">
+          <el-option v-for="y in years" :key="y" :label="y + ' 年'" :value="y" />
         </el-select>
-        <el-button :icon="Refresh" @click="load">刷新</el-button>
-        <span>共 {{ visible.length }} 条</span>
+        <el-button :icon="Refresh" @click="load()">刷新</el-button>
+        <span v-if="period" class="period">{{ period }} 试算{{ active ? '采用 ' + quotaMonth(active) + ' 起的定额' : '暂无适用定额' }}</span>
       </div>
       <el-alert v-if="error" type="error" :title="error" show-icon :closable="false" />
-      <div class="scroll">
-        <table v-if="visible.length">
+      <div v-else class="scroll">
+        <table v-if="visible.length" aria-label="年度单班定额">
           <thead><tr>
-            <th>年度</th><th>每日班次</th><th>日耗用电<br>（度）</th><th>日电费<br>（元）</th>
-            <th>液氨日用量<br>（千克）</th><th>日液氨费<br>（元）</th>
-            <th class="shift">单班电费<br>（元/班）</th><th class="shift">单班液氨费<br>（元/班）</th>
-            <th>最近修改</th><th>操作</th>
+            <th>年度</th><th>生效月份</th><th>液氨（元/班）</th><th>电费（元/班）</th>
+            <th>上浮比例</th><th>备注</th><th>最近修改</th><th>操作</th>
           </tr></thead>
-          <tbody v-for="{ entry, input, quota } in visible" :key="input.year">
-            <tr>
-              <th>
-                <button :aria-expanded="expanded === input.year" :aria-label="input.year + ' 年明细'" @click="expanded = expanded === input.year ? null : input.year">
-                  <el-icon><ArrowDown v-if="expanded === input.year" /><ArrowRight v-else /></el-icon>{{ input.year }}
-                </button>
-              </th>
-              <td data-label="每日班次">{{ input.shiftsPerDay }}</td>
-              <td data-label="日耗用电（度）">{{ input.electricityKwhDay }}</td>
-              <td data-label="日电费（元）">{{ wholeYuan(quota.electricityDay) }}</td>
-              <td data-label="液氨日用量（千克）">{{ input.ammoniaKgDay }}</td>
-              <td data-label="日液氨费（元）">{{ wholeYuan(quota.ammoniaDay) }}</td>
-              <td class="shift" data-label="电费（元/班）">{{ wholeYuan(quota.electricityShift) }}</td>
-              <td class="shift" data-label="液氨（元/班）">{{ wholeYuan(quota.ammoniaShift) }}</td>
-              <td data-label="最近修改">{{ entry.updatedByName }}<small>{{ dateTime(entry.updatedAt) }}</small></td>
-              <td>
-                <el-button link type="primary" @click="editor = { entry }">修改</el-button>
-                <el-button link type="primary" @click="history(input.year)">变更记录</el-button>
+          <tbody>
+            <tr v-for="entry in visible" :key="quotaMonth(entry.quota)" :class="{ active: entry.quota === active }">
+              <th scope="row">{{ entry.quota.year }}</th>
+              <td>{{ entry.quota.effectiveMonth }} 月</td>
+              <td class="money">{{ entry.quota.ammoniaShift }}</td><td class="money">{{ entry.quota.electricityShift }}</td>
+              <td class="money">{{ entry.quota.upliftPercent }}%</td>
+              <td class="remark">{{ entry.quota.remark || '—' }}</td>
+              <td>{{ entry.updatedByName }}<small>{{ dateTime(entry.updatedAt) }}</small></td>
+              <td class="operations">
+                <el-button link type="primary" @click="editor = { mode:'edit', entry }">修改</el-button>
+                <template v-if="firstOfYear(entry)">
+                  <el-button link type="primary" :disabled="fullYear(entry.quota.year)" @click="editor = { mode:'adjust', entry }">年中调整</el-button>
+                  <el-button link type="primary" @click="history(entry.quota.year)">变更记录</el-button>
+                </template>
               </td>
             </tr>
-            <tr v-if="expanded === input.year"><td colspan="10"><QuotaDetails :quota="quota" /></td></tr>
           </tbody>
         </table>
-        <el-empty v-else-if="!loading && !error" :image-size="74" description="暂无定额，可新增年度或导入 Excel" />
+        <el-empty v-else-if="!loading" :image-size="74" description="暂无定额，可新增年度或导入定额" />
       </div>
-    </div>
-    <QuotaEditor v-if="editor" :entry="editor.entry" :rows="rows" @close="editor = null" @saved="saved" />
-    <QuotaImport v-if="importing" @close="importing = false" @saved="saved" />
-    <el-drawer v-if="changes" :model-value="true" :title="changes.year + ' 年变更记录'" size="min(510px, 96vw)" @close="changes = null">
+    </section>
+    <QuotaProcesses v-if="!error" :key="furnace.type" :type="furnace.type" :refresh="refresh"
+      :selected="selected" @period="period = selected = $event" />
+    <QuotaEditor v-if="editor" :type="furnace.type" :mode="editor.mode" :entry="editor.entry" :rows="rows"
+      @close="editor = null" @saved="saved" />
+    <QuotaImport v-if="importing" :type="furnace.type" @close="importing = false" @saved="saved" />
+    <el-drawer v-if="changes" :model-value="true" :title="furnace.label + ' · ' + changes.year + ' 年变更记录'"
+      size="min(510px, 96vw)" @close="changes = null">
       <el-alert v-if="changes.error" :title="changes.error" type="error" :closable="false" />
-      <div v-loading="changes.loading" style="min-height: 60px">
+      <div v-loading="changes.loading" style="min-height:60px">
         <article v-for="(change, i) in changes.items" :key="i">
-          <strong>{{ change.name }}　{{ dateTime(change.at) }}</strong>
-          <p>{{ change.reason }}</p>
+          <strong>{{ quotaMonth(change.after) }} 起　{{ change.name }}</strong>
+          <p>{{ dateTime(change.at) }}　{{ change.reason }}</p>
           <QuotaDetails :quota="change.after" :previous="change.before" />
         </article>
+        <el-empty v-if="!changes.loading && !changes.error && !changes.items.length" description="暂无手工变更" />
       </div>
     </el-drawer>
   </section>
 </template>
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, watch, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { ArrowDown, ArrowRight, Download, Upload, Plus, Refresh } from '@element-plus/icons-vue'
+import { Download, Upload, Plus, Refresh } from '@element-plus/icons-vue'
 import { listQuotas, quotaChanges, downloadQuotaTemplate } from '../api/furnaceQuotas'
-import { wholeYuan, dateTime } from '../utils/furnaceQuotas'
+import { furnaceForPath, dateTime, quotaMonth, applicableQuota } from '../utils/furnaceQuotas'
 import QuotaDetails from '../components/furnace/QuotaDetails.vue'
 import QuotaEditor from '../components/furnace/QuotaEditor.vue'
 import QuotaImport from '../components/furnace/QuotaImport.vue'
+import QuotaProcesses from '../components/furnace/QuotaProcesses.vue'
 
-const rows = ref([]), year = ref(''), error = ref(''), loading = ref(false), expanded = ref(null)
+const route = useRoute()
+const furnace = computed(() => furnaceForPath(route.path))
+const rows = ref([]), year = ref(''), error = ref(''), loading = ref(false)
+const period = ref(''), selected = ref(''), refresh = ref(0)
 const importing = ref(false), downloading = ref(false), editor = ref(null), changes = ref(null)
-const visible = computed(() => rows.value.filter(x => !year.value || x.quota.input.year === year.value)
-  .map(entry => ({ entry, quota: entry.quota, input: entry.quota.input })))
+const years = computed(() => [...new Set(rows.value.map(r => r.quota.year))])
+const visible = computed(() => rows.value.filter(x => !year.value || x.quota.year === year.value))
+const active = computed(() => applicableQuota(rows.value, period.value))
+const firstOfYear = entry => rows.value.find(x => x.quota.year === entry.quota.year) === entry
+const fullYear = y => rows.value.filter(x => x.quota.year === y && x.quota.effectiveMonth > 1).length >= 11
 
-async function load() {
+let requestId = 0
+async function load(initial = false) {
+  const id = ++requestId
   loading.value = true
   error.value = ''
-  try { rows.value = await listQuotas() }
-  catch (e) { rows.value = []; error.value = e.message }
-  finally { loading.value = false }
+  try {
+    const result = await listQuotas(furnace.value.type)
+    if (id !== requestId) return
+    rows.value = result
+    if (!initial) refresh.value++
+  } catch (e) {
+    if (id === requestId) { rows.value = []; error.value = e.message }
+  } finally { if (id === requestId) loading.value = false }
 }
-function saved() {
+watch(furnace, value => {
+  requestId++
+  importing.value = false
+  editor.value = changes.value = null
+  year.value = period.value = selected.value = ''
+  rows.value = []
+  if (value) load(true)
+}, { immediate: true })
+function saved(month) {
   editor.value = null
   importing.value = false
   year.value = ''
+  selected.value = month || period.value
   load()
 }
 async function download() {
   downloading.value = true
-  try { await downloadQuotaTemplate() }
+  try { await downloadQuotaTemplate(furnace.value.type) }
   catch (e) { ElMessage.error(e.message) }
   finally { downloading.value = false }
 }
 async function history(y) {
-  changes.value = { year: y, loading: true }
+  changes.value = { year:y, loading:true, items:[] }
   const view = changes.value
-  try { view.items = await quotaChanges(y) }
+  try { view.items = await quotaChanges(furnace.value.type, y) }
   catch (e) { view.error = e.message }
   finally { view.loading = false }
 }
-onMounted(load)
 </script>
 <style scoped>
-.furnace-quotas { padding: 18px; color: #233a4d; container-type: inline-size; }
-header, .bar, .actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-header { justify-content: space-between; margin-bottom: 15px; }
-h1 { font-size: 20px; margin: 0; line-height: 1.5; }
-p { font-size: 13px; margin: 5px 0; color: #52697d; line-height: 1.6; overflow-wrap: anywhere; }
-.actions .el-button { margin: 0; }
-.sheet { background: white; border: 1px solid #dae5ec; border-radius: 5px; padding: 14px; }
-.bar { margin-bottom: 14px; font-size: 13px; color: #607587; }
-.bar span { margin-left: auto; }
-.scroll { overflow: auto; }
-table { border-collapse: collapse; width: 100%; font-size: 14px; line-height: 1.55; font-variant-numeric: tabular-nums; }
-thead { background: #f2f6fa; color: #496075; }
-th, td { border-bottom: 1px solid #dfe8ee; padding: 12px 9px; text-align: right; white-space: nowrap; }
-th { font-weight: 500; }
-th:first-child, td[colspan] { text-align: left; }
-th:last-child, td:last-child:not([colspan]) { text-align: center; }
-.shift { background: #eaf8f8; color: #076760; }
-td.shift { font-weight: 600; font-size: 17px; }
-td[colspan] { white-space: normal; padding: 0; }
-button:not(.el-button) { display: inline-flex; gap: 5px; align-items: center; font-size: 15px; font-weight: 600; color: #22639d; border: 0; background: transparent; cursor: pointer; padding: 5px 0; }
-small { display: block; color: #607587; }
-article { margin-bottom: 20px; }
-@container (max-width: 1040px) {
-  .sheet { padding: 10px; }
-  th, td { padding: 10px 5px; font-size: 13px; }
+.furnace-quotas { padding:18px; color:#233a4d; min-width:0; container-type:inline-size }
+header,.actions,.bar { display:flex; align-items:center; flex-wrap:wrap; gap:10px }
+header { justify-content:space-between; margin-bottom:18px }
+.actions :deep(.el-button + .el-button) { margin:0 }
+h1,h2 { margin:0; font-weight:600; color:#213f55 }
+h1 { font-size:21px; line-height:1.5 }
+h2 { font-size:16px; margin-right:6px }
+p,small,.period { color:#597184; font-size:13px; line-height:1.6 }
+p { margin:5px 0 0 }
+.sheet:not(.el-alert) { background:#fff; padding:18px; border:1px solid #dae4ed; border-radius:8px; margin-bottom:16px; min-width:0 }
+.bar { margin-bottom:14px }
+.period { margin-left:auto }
+.scroll { overflow:auto }
+table { width:100%; border-spacing:0; white-space:nowrap; font-variant-numeric:tabular-nums; font-size:14px }
+th,td { text-align:left; padding:13px 12px; border-bottom:1px solid #e2eaf0 }
+thead th { font-weight:500; color:#456076; background:#f2f6fa }
+th:nth-child(n+3):nth-child(-n+5),.money { text-align:right }
+.money { font-weight:600; font-size:16px; color:#264257 }
+.active .money { background:#ecf9f7; color:#096860 }
+.active th { box-shadow:inset 3px 0 0 #138778; padding-left:12px }
+.remark { min-width:100px; max-width:230px; white-space:normal; overflow-wrap:anywhere; color:#5d7181; font-size:13px }
+small { display:block; font-size:12px }
+.operations { min-width:196px }
+article { padding-bottom:14px; margin-bottom:16px; border-bottom:1px solid #dce5ec }
+@container(max-width:900px) {
+  .sheet:not(.el-alert) { padding:12px }
+  .period { margin-left:0 }
+  th,td { padding:10px 8px }
 }
-@container (max-width: 870px) {
-  table, tbody, tr, td, th { display: block; }
-  thead { display: none; }
-  tbody { border-top: 1px solid #dae5ec; }
-  tr:first-child { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  td, th { border: 0; text-align: left; white-space: normal; overflow-wrap: anywhere; }
-  td[data-label]::before { content: attr(data-label); display: block; color: #52697d; font-size: 12px; font-weight: 400; }
-  th, td:nth-child(2) { grid-column: span 2; }
-  td:nth-child(2)::before { display: inline; margin-right: 8px; }
-  td:last-child:not([colspan]) { align-self: center; text-align: right; }
-  .actions .el-button { padding-inline: 9px; }
-}
-@media (max-width: 620px) { .furnace-quotas { padding: 8px; } }
+@media(max-width:620px) { .furnace-quotas { padding:8px } h1 { font-size:18px } }
 </style>

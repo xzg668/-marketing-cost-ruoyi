@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { bomTree, uploadSelections, referenceQuantities, materialEditorState } from '../src/utils/technicalBomTree.js'
+import { filterBomTree, changeReference, bomTree, uploadSelections, referenceQuantities, materialEditorState } from '../src/utils/technicalBomTree.js'
+
+test('上传行只显示真实料号或已确认的描述，隐藏占位图号和内部长编号', () => {
+  const rows = [{ hierarchy: '1', drawing: { code: '/' }, name: '金丝' },
+    { hierarchy: '2', drawing: { code: '／' }, name: '硅油', materialCode: 'DRAW-P#ABCD' }]
+  const tree = bomTree(rows, [{ input: rows[1], selection: { itemNo: '硅油 · 201-100' } }])
+  assert.deepEqual(tree.map(row => row.displayCode), ['', '硅油 · 201-100'])
+})
 
 const raw = { parentSourceNodeId: '424', rawMaterialNo: 'RAW', evidence: { processType: '毛坯加工' } }
 const nodes = [
@@ -61,4 +68,78 @@ test('未建档零件只展示图号或人工确认的型号，保留后台标�
   assert.deepEqual(tree.map(r => r.displayCode), ['纸箱-A', '新型号', '301234'])
   assert.equal(materialEditorState({ bom: { nodes: items } }, '1').source.nodes[0].parentMaterialNo, '纸箱-A')
   assert.equal(pending.input.materialCode, 'DRAWING:1')
+})
+
+test('上传单耗去掉末尾的补零并保留小数有效位，原表数量不变', () => {
+  const tree = bomTree([{ hierarchy: '1', drawing: { count: '2.00', unitUsage: '0.0000370000000000' } },
+    { hierarchy: '2', drawing: { unitUsage: '1.0000000000000000' } },
+    { hierarchy: '3', drawing: { unitUsage: '0.0000000123456789000' } }])
+  assert.deepEqual(tree.map(n => n.usage), ['0.000037', '1', '0.0000000123456789'])
+  assert.equal(tree[0].input.drawing.count, '2.00')
+})
+
+test('上传配方的两项只能随原组修改，换成配方后清除旧料号和单耗，保留其他零件', () => {
+  const input = { hierarchy: '8', name: '聚氨酯', drawing: { code: '/' } }
+  const components = [{ model: 'UF-110-1AC', quantityPerParent: '0.002' }, { model: 'UF-110BC', quantityPerParent: '0.003' }]
+  const original = [{ input, selection: { materialCode: 'WRONG', unitUsage: '1' } },
+    { input: { hierarchy: '9' }, selection: { materialCode: 'OTHER' } }]
+  const selected = uploadSelections(original, '8', { components })
+  assert.deepEqual(selected, { 8: { components }, 9: { materialCode: 'OTHER' } })
+  const rows = [input, { hierarchy: '8.1', model: 'UF-110-1AC' }, { hierarchy: '8.2', model: 'UF-110BC' }]
+  const tree = bomTree(rows, [{ input, selection: selected[8] }])
+  assert.deepEqual(tree[0].children.map(row => row.generated), [true, true])
+  assert.deepEqual(tree[0].children.map(row => row.component), [true, true])
+})
+
+test('手选后按规则排除的料号参与重验，换上级时清理已排除的旧下级，组分由配方保存', () => {
+  const excluded = [
+    { hierarchy: '9', name: '硅胶', materialCode: '9003' },
+    { hierarchy: '8.1', name: 'A', materialCode: '1000', component: true },
+    { hierarchy: '2.1', name: '油脂', materialCode: '2000' },
+  ]
+  const source = [{ input: { hierarchy: '2' }, selection: { materialCode: '1234' } }]
+  assert.deepEqual(uploadSelections(source, null, null, excluded), {
+    2: { materialCode: '1234' }, 9: { materialCode: '9003' }, '2.1': { materialCode: '2000' },
+  })
+  assert.deepEqual(uploadSelections(source, '2', { materialCode: 'new' }, excluded), {
+    2: { materialCode: 'new' }, 9: { materialCode: '9003' },
+  })
+})
+
+test('已经补过用料的母件新增下级时保留用料原位', () => {
+  const next = changeReference({ quantities: { 1: '2' } }, { action: 'ADD', path: '1', materialCode: 'M2', quantity: '3' }, ['1', '1.1'])
+  assert.deepEqual(next.quantities, { 1: '2', '1.2': '3' })
+})
+
+test('新增取直接下级的下一序号，不占用已删位置，手输件换成 U9 仍然是新增行', () => {
+  const base = { quantities: { 1: '2', '1.1': '1', '1.1.99': '0', '1.10': '3', 10: '1' },
+    edits: { '1.11': { action: 'REMOVE' } } }
+  const manual = { name: '粉末', model: 'A-100', unit: '千克', attribute: '采购件' }
+  const added = changeReference(base, { action: 'ADD', path: '1', manual, quantity: '0.003' })
+  assert.deepEqual(added.edits['1.12'], { action: 'ADD', manual })
+  assert.equal(added.quantities['1.12'], '0.003')
+  const replaced = changeReference(added, { action: 'REPLACE', path: '1.12', materialCode: 'U0001', quantity: '4' })
+  assert.deepEqual(replaced.edits['1.12'], { action: 'ADD', materialCode: 'U0001' })
+  assert.deepEqual(changeReference(replaced, { action: 'REMOVE', path: '1.12' }), base)
+  assert.equal(base.quantities['1.12'], undefined)
+})
+
+test('删除父件只清除该分支，保留同料不同位置、1.10、原草稿和既有换件', () => {
+  const base = { quantities: { 1: '1', '1.1': '1', '1.1.1': '1', '1.1.2': '5', '1.10': '3', 10: '1' },
+    edits: { '1.1.2': { action: 'ADD', materialCode: 'A' } }, replacements: { '1.1': 'M', '1.10': 'A' } }
+  assert.deepEqual(changeReference(base, { action: 'REMOVE', path: '1.1' }),
+    { quantities: { 1: '1', '1.10': '3', 10: '1' }, edits: { '1.1': { action: 'REMOVE' } }, replacements: { '1.10': 'A' } })
+  assert.equal(base.edits['1.1.2'].materialCode, 'A')
+})
+
+test('明细按名称、型号或料号过滤并显示直接母件，清空后仍是完整树', () => {
+  const all = bomTree([{ hierarchy: '1', name: '组件' }, { hierarchy: '1.1', model: 'RFG-H04', name: '气箱盖', materialCode: '202010087' },
+    { hierarchy: '1.2', name: '吸附剂' }, { hierarchy: '2', name: '另一个总成' }])
+  for (const query of ['箱盖', 'rfg-h', '1008']) {
+    const matches = filterBomTree(all, query)
+    assert.equal(matches.length, 1)
+    assert.deepEqual(matches[0].children.map(row => row.hierarchy), ['1.1'])
+  }
+  assert.equal(filterBomTree(all, '').length, 2)
+  assert.equal(all[0].children.length, 2)
 })

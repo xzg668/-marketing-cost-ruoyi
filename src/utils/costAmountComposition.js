@@ -45,7 +45,10 @@ export function visibleCompositionColumns(view) {
       ['kwh', '整炉耗电量（度）'], ['unitPrice', '电费单价（元/度）'], ['amountYuan', '上浮5%后（元/只）']]
       .map(([key, label]) => ({ key, label }))
   }
-  if (view?.composition?.origin === 'TECH_FURNACE') return furnaceColumns
+  if (view?.composition?.origin === 'TECH_FURNACE') {
+    return view.composition.rows?.some(row => row.furnaceName)
+      ? [{ key: 'furnaceName', label: '炉型' }, ...furnaceColumns] : furnaceColumns
+  }
   const packaging = ['OTHER_EXP_PACKAGE','BOM_BUCKET_PACKAGE'].includes(view?.costCode)
   const columns = compositionColumns.filter(column => view?.composition?.rows?.some(row => row[column.key] != null && row[column.key] !== ''))
     .map(column => packaging && column.key === 'path' ? { ...column, label: '保存的包装BOM路径' }

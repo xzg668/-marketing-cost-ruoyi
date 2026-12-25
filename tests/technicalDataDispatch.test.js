@@ -3,7 +3,7 @@ import test from 'node:test'
 import fs from 'node:fs'
 import * as Vue from 'vue'
 import { parse, compileScript } from '@vue/compiler-sfc'
-import { TECHNICAL_DATA_MODULES, dispatchPreviewModules, dispatchFailureMessage } from '../src/utils/technicalDataWorkbench.js'
+import { TECHNICAL_DATA_MODULES, canDispatchCheckedRow, dispatchPreviewModules, dispatchFailureMessage } from '../src/utils/technicalDataWorkbench.js'
 import { technicalDataPersonLabel, technicalPersonKey } from '../src/utils/technicalDataPeople.js'
 
 const source = fs.readFileSync(new URL('../src/components/technical-data/TechnicalDataDispatchDialog.vue', import.meta.url), 'utf8')
@@ -20,7 +20,8 @@ async function mount(publish, defaultPeople = [a], count = 1, defaultOwners = []
   const events = [], sent = [], storage = new Map()
   const row = { id: 6, oaNo: 'FI-SC-006-20261029-002', materialNo: '1145100050625', costingWorkspace: { periodMonth: '2026-10' } }
   const dependencies = {
-    ...Vue, TECHNICAL_DATA_MODULES, dispatchPreviewModules, dispatchFailureMessage, technicalDataPersonLabel, technicalPersonKey, TechnicalDataPersonSelect: {},
+    computed: Vue.computed, ref: Vue.ref, watch: Vue.watch,
+    TECHNICAL_DATA_MODULES, canDispatchCheckedRow, dispatchPreviewModules, dispatchFailureMessage, technicalDataPersonLabel, technicalPersonKey, TechnicalDataPersonSelect: {},
     createUuid: () => 'dispatch-test-request', useUserStore: () => ({ userId: 1, businessUnitType }),
     sessionStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) },
     ElMessage: { success: message => events.push(['message', message]) },
@@ -39,6 +40,64 @@ async function mount(publish, defaultPeople = [a], count = 1, defaultOwners = []
   await Vue.nextTick(); await Promise.resolve(); await Vue.nextTick()
   return { app, state: instance.setupState, events, sent, storage }
 }
+
+const sharedLoss = { moduleType: 'NET_LOSS', status: 'SUBMITTED', sourceTaskId: 61, sourceVersionId: 66 }
+const profileGap = { moduleType: 'PROFILE', required: true, availability: 'MISSING', reasonCode: 'PRODUCT_PROPERTY_MISSING' }
+const coveredLoss = { moduleType: 'NET_LOSS', required: false, availability: 'AVAILABLE', reasonCode: 'SHARED_MODULE_SUBMITTED' }
+
+test('商用产品资料待补且净损失率已提交，核对后仍分派这一款并带上检查指纹', async () => {
+  const { app, state, sent } = await mount(async () => ({ oaResult: { status: 'SUCCESS' } }), [a], 1, [a.userId], 'COMMERCIAL')
+  try {
+    const row = state.previews[0]
+    row.check.modules = [profileGap, coveredLoss]
+    row.check.sharedModules = [sharedLoss]
+    assert.deepEqual(state.missingModules(row).map(module => module.moduleType), ['PROFILE'])
+    assert.equal(state.dispatchRows.length, 1)
+    assert.equal(state.splitIssue, '')
+    assert.equal(state.canPublish, true)
+    await state.publish()
+    assert.equal(sent.length, 1)
+    assert.deepEqual(sent[0].oaFormItemIds, [6])
+    assert.deepEqual(sent[0].checkFingerprints, { 6: 'checked' })
+    assert.equal(sent[0].assigneeUserId, a.userId)
+    assert.deepEqual(sent[0].moduleAssignees, {})
+  } finally { app.unmount() }
+})
+
+test('两人分派时已覆盖一项保留原分工，整款补齐后不能只发另一款', async () => {
+  const { app, state, sent } = await mount(async () => ({ oaResult: { status: 'SUCCESS' } }), [a, b], 2, [a.userId, b.userId], 'COMMERCIAL')
+  try {
+    const check = state.previews[1].check
+    check.modules = [profileGap, coveredLoss]
+    check.sharedModules = [sharedLoss]
+    assert.equal(state.canPublish, true)
+    assert.deepEqual(state.counts.map(p => p.count), [1, 1])
+    check.modules = [coveredLoss]
+    await state.publish()
+    assert.equal(state.canPublish, false)
+    assert.deepEqual(sent, [])
+    check.modules = [profileGap, coveredLoss]
+    await state.publish()
+    assert.deepEqual(sent[0].productAssignees, { 6: a.userId, 7: b.userId })
+  } finally { app.unmount() }
+})
+
+test('已有来源不能重复指定负责人，来源核验失败或已变化时不发起分派', async () => {
+  const { app, state, sent } = await mount(async () => ({ oaResult: { status: 'SUCCESS' } }))
+  try {
+    const check = state.previews[0].check
+    check.modules = [profileGap, { ...coveredLoss, required: true }]
+    check.sharedModules = [sharedLoss]
+    assert.deepEqual(state.assignableModules.map(m => m.code), ['PROFILE'])
+    check.modules = [profileGap, coveredLoss]
+    for (const status of ['ERROR', 'SOURCE_CHANGED']) {
+      check.sharedModules = [{ ...sharedLoss, status }]
+      await state.publish()
+      assert.equal(state.canPublish, false)
+    }
+    assert.deepEqual(sent, [])
+  } finally { app.unmount() }
+})
 
 test('列表已分好的两款和一款直接确认，重查资料保留分工，有失效行不能少发', async () => {
   const { app, state, sent } = await mount(async () => ({ oaResult: { status: 'SUCCESS' } }),

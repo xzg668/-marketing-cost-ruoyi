@@ -1,6 +1,6 @@
 <template>
   <div class="part-cost-rules">
-    <el-alert v-if="!canMaintain" title="仅业务总监和管理员可以维护成品零件成本配置" type="warning" :closable="false" />
+    <el-alert v-if="!canMaintain" title="仅报价员、业务总监和管理员可以维护成品零件成本配置" type="warning" :closable="false" />
     <template v-else>
       <div class="heading"><div><h1>成品零件成本配置</h1><p>同一成品内，先按零件料号匹配，未匹配到再按型号匹配。</p></div>
         <div class="actions">

@@ -91,3 +91,23 @@ test('OEM 压缩机按型号补固定价，旧公式不带入，普通物料保�
   assert.throws(() => pricePayload({ [row.itemKey]: priceDraft() }, [row], 2, 'current'), /固定/)
   assert.equal(priceDraft().entryMode, 'REFERENCE')
 })
+
+test('未建档整件采购优先填固定不含税价，保留已选联动和其他料品的默认方式', () => {
+  for (const materialNo of ['DRAW-P:试制绝缘垫 · S-泡棉', 'DRAW-P#902A']) {
+    const purchase = { materialNo, status: 'MISSING' }
+    assert.equal(priceDraft(undefined, purchase).entryMode, 'FIXED')
+    assert.equal(priceDraft({ entryMode: 'MANUAL', formula: '1 + 2' }, purchase).entryMode, 'MANUAL')
+    assert.equal(priceDraft({ entryMode: 'REFERENCE' }, purchase).entryMode, 'REFERENCE')
+  }
+  assert.equal(priceDraft(undefined, { materialNo: 'DRAW-F:零件' }).entryMode, 'REFERENCE')
+  assert.equal(priceDraft(undefined, { materialNo: '301340017' }).entryMode, 'REFERENCE')
+})
+
+test('计价树的配方母行显示组分计价，保留真实图号和两个采购件的料号', async () => {
+  const { materialIdentityLabel } = await import('../src/utils/technicalDataPrice.js')
+  assert.equal(materialIdentityLabel({ materialCode: 'DRAWING:RECIPE:8', drawingNo: '/' }), '配方（按组分计价）')
+  assert.equal(materialIdentityLabel({ materialCode: 'DRAWING:8', drawingNo: 'A/8' }), '图号：A/8')
+  assert.equal(materialIdentityLabel({ materialCode: '301300203', materialSpec: 'UF-110-1AC' }), '301300203')
+  assert.equal(materialIdentityLabel({ materialCode: '741300023' }), '741300023')
+  assert.equal(materialIdentityLabel({ materialCode: 'DRAW-P:HJ9003' }), 'HJ9003')
+})

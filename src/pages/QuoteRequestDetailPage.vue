@@ -26,6 +26,9 @@
       </div>
     </div>
 
+    <el-alert v-if="finalState?.repricing && !batchRun?.active && !finalLoading"
+      :type="finalState.readyProducts < finalState.totalProducts ? 'warning' : 'info'"
+      :title="repricingReminder(finalState)" :closable="false" show-icon />
     <section v-if="!batchRun?.active && currentCostSummary.total" class="current-cost-summary"
       :class="`current-cost-summary--${currentCostSummary.type}`" role="status" :aria-label="currentCostSummary.description">
       <strong class="current-cost-summary__title">{{ currentCostSummary.title }}</strong>
@@ -139,14 +142,16 @@
           max-height="max(440px, calc(100vh - 280px))"
           scrollbar-always-on
         >
-          <el-table-column v-if="requiresProductSelection(finalState)" label="提交" :width="canResubmit(finalState) ? 94 : 62" align="center" fixed="left">
+          <el-table-column v-if="requiresProductSelection(finalState)" label="提交" :width="finalState.repricing ? 110 : canResubmit(finalState) ? 94 : 62" align="center" fixed="left">
             <template #default="{ row }">
               <el-checkbox v-if="canPickRow(row)" :model-value="selectedProducts.has(String(row.id))"
                 :aria-label="'提交第 ' + row.seq + ' 行产品'" :disabled="finalSending || !canSelectProduct(row)"
                 @change="finalSubmission.select(row.id, $event)">
                 <span v-if="submittedCost(row)" class="cost-sent">已提交</span>
+                <span v-else-if="previouslySubmitted(row)">上期已交</span>
               </el-checkbox>
               <span v-else-if="submittedCost(row)" class="cost-sent">已提交</span>
+              <span v-else-if="previouslySubmitted(row)" title="请原报价员提交本月新成本">原报价员提交</span>
               <span v-else>—</span>
             </template>
           </el-table-column>
@@ -323,7 +328,8 @@
                   @click="openCostingWorkbench(row, { auxiliaryClassification: '1' })">
                   {{ auxiliaryStatuses[row.id].message }}
                 </el-button>
-                <span v-if="!row.materialChoice && !row.workflow?.actionEnabled && !hasHistoricalCostResult(row) && auxiliaryStatuses[row.id]?.status !== 'PENDING'" class="no-action">—</span>
+                <TechnicalBomOriginals :files="bomOriginals[row.id]" />
+                <span v-if="!bomOriginals[row.id] && !row.materialChoice && !row.workflow?.actionEnabled && !hasHistoricalCostResult(row) && auxiliaryStatuses[row.id]?.status !== 'PENDING'" class="no-action">—</span>
               </div>
             </template>
           </el-table-column>
@@ -505,6 +511,8 @@ import { fetchQuoteCostingWorkbench, fetchQuoteCostingPreparation, prepareQuoteC
 import { useDrawingCostingContinuation } from '../composables/useDrawingCostingContinuation'
 import { drawingInputChanged } from '../utils/drawingVerification'
 import { useUserStore } from '../store/modules/user'
+import TechnicalBomOriginals from '../components/technical-data/TechnicalBomOriginals.vue'
+import { useTechnicalBomOriginals } from '../composables/useTechnicalBomOriginals'
 import { fetchAuxiliaryClassifications } from '../api/auxiliaryClassification'
 import { computed, h, nextTick, onMounted, onScopeDispose, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -534,7 +542,8 @@ import {
 import QuoteCostingPreparationPanel from '../components/quotation/QuoteCostingPreparationPanel.vue'
 import QuoteOrderCostResults from '../components/quotation/QuoteOrderCostResults.vue'
 import {
-  canResubmit, COST_SUBMISSION_REMINDER, REVIEW_REMARK_LIMIT, requiresProductSelection, useQuoteFinalSubmission, validateReviewRemark,
+  canPickCost, canResubmit, COST_SUBMISSION_REMINDER, REVIEW_REMARK_LIMIT, repricingReminder,
+  requiresProductSelection, submissionCounts, useQuoteFinalSubmission, validateReviewRemark,
 } from '../composables/useQuoteFinalSubmission'
 import { useQuoteCostingPreparation } from '../composables/useQuoteCostingPreparation'
 import { useQuoteBatchCosting } from '../composables/useQuoteBatchCosting'
@@ -590,6 +599,7 @@ watch([activeTab, choiceItemId], ([value]) => {
     choiceItemId: choiceItemId.value || undefined } })
 })
 const detail = ref({})
+const bomOriginals = useTechnicalBomOriginals(user, () => (detail.value.items || []).map(row => row.id))
 const oaWorkflowMessage = computed(() => detail.value.oaWorkflow?.syncError || detail.value.oaWorkflow?.reason || '')
 const closedCount = computed(() => (detail.value.items || []).filter(closedVersion).length)
 const allClosed = computed(() => closedCount.value > 0 && closedCount.value === detail.value.items.length)
@@ -677,8 +687,9 @@ const canChooseValidity = computed(() => (finalState.value?.canHandle || canResu
 function canPickRow(row) {
   const state = finalState.value
   if (submittedCost(row)) return canResubmit(state) && state.resubmittableItemIds.includes(row.id)
-  return state?.canHandle || canResubmit(state)
+  return canPickCost(state, row.id)
 }
+function previouslySubmitted(row) { return finalState.value?.repricing?.previousItemIds.includes(row.id) }
 const showValidity = computed(() => finalState.value?.validityMonths?.length > 0 ||
   finalState.value?.costs?.some(line => line.validMonth != null))
 function canSelectProduct(row) {
@@ -703,12 +714,11 @@ async function confirmProducts(state, products, draft) {
   const scope = state.multiDivision ? '请核对' + state.currentDivisions.join('、') + '的勾选范围。' : ''
   const next = state.nextQuoters.length ? '提交后转交给' + state.nextQuoters.join('、') + '。' : ''
   const repeat = canResubmit(state)
-  const repeated = products.filter(row => state.resubmittableItemIds?.includes(row.itemId)).length
-  const added = products.length - repeated
-  const remaining = state.costs.filter(row => row.submittedDivisions == null).length - added
+  const { repeated, added, remaining } = submissionCounts(state, products)
   const progress = state.personalSelection && remaining > 0 ? '提交后还有 ' + remaining + ' 款未提交。' : ''
   const counts = repeat ? `其中再次提交 ${repeated} 款，补交 ${added} 款。` : ''
-  const reminder = '本次提交 ' + products.length + ' 款产品。' + counts + scope + next + progress + COST_SUBMISSION_REMINDER
+  const period = state.repricing ? `采用 ${state.periodMonth} 核算的成本。` : ''
+  const reminder = '本次提交 ' + products.length + ' 款产品。' + period + counts + scope + next + progress + COST_SUBMISSION_REMINDER
   const message = h('div', [
     h('div', reminder),
     h('div', { class: 'review-label' }, [

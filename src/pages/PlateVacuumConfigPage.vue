@@ -2,8 +2,8 @@
   <section class="vacuum">
     <header>
       <div>
-        <h1>板换真空炉用电配置表</h1>
-        <p>每年一条。修改后，该年度所有用电型号按新配置计费，已保存的成本保持不变。</p>
+        <h1>炉焊单班能耗定额-板换</h1>
+        <p>板换真空炉用电每年配置一条。修改后，该年度所有用电型号按新配置计费，已保存的成本保持不变。</p>
       </div>
       <div class="actions">
         <el-button :icon="Refresh" :disabled="loading" @click="load">刷新</el-button>

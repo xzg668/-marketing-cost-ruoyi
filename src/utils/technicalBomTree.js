@@ -1,13 +1,19 @@
+import { partNumber } from './drawingPartIdentity.js'
 import { technicalBomQuantity } from './technicalBomQuantity.js'
 
 function generatedPaths(nodes) {
-  return new Set(nodes.filter(node => node.rawMaterial).map(node => node.input.hierarchy + '.1'))
+  const paths = new Map()
+  for (const { input, selection, rawMaterial } of nodes) {
+    if (rawMaterial) paths.set(input.hierarchy + '.1', 'RAW')
+    selection?.components?.forEach((_, i) => paths.set(input.hierarchy + '.' + (i + 1), 'RECIPE'))
+  }
+  return paths
 }
 
 // 未建档零件用图号或用户确认的型号展示。内部结算标识仅用于保存和取价。
 function displayCode(input, node, code = input.materialCode) {
-  if (code && !/^(?:DRAWING|DRAW-P|DRAW-F|MODEL):/.test(code)) return code
-  return node?.selection?.itemNo || input.drawing?.code || input.model || ''
+  if (partNumber(code) && !/^(?:DRAWING|DRAW-P|DRAW-F|MODEL)[:#]/.test(code)) return code
+  return partNumber(node?.selection?.itemNo) || partNumber(input.drawing?.code) || partNumber(input.model)
 }
 
 // 料号可以重复，只有原始层级能唯一标识这次用料。展示与编辑都保留原表顺序。
@@ -21,8 +27,8 @@ export function bomTree(rows, nodes = []) {
     const node = saved.get(path)
     byPath.set(path, {
       hierarchy: path, input, displayCode: displayCode(input, node), generated: generated.has(path), pending: node?.pending,
-      selection: node?.selection, rawMaterial: node?.rawMaterial,
-      usage: technicalBomQuantity(input.drawing?.unitUsage),
+      selection: node?.selection, rawMaterial: node?.rawMaterial, component: generated.get(path) === 'RECIPE',
+      usage: technicalBomQuantity(input.drawing?.unitUsage).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, ''),
       actual: technicalBomQuantity(node ? node.quantityPerParent : input.drawing ? null : input.quantity),
       unit: node?.purchasingUnit || input.unit,
     })
@@ -44,9 +50,13 @@ export function referenceQuantities(rows, nodes = []) {
   }))
 }
 
-export function uploadSelections(nodes, path, decision) {
+export function uploadSelections(nodes, path, decision, excluded = []) {
   const selections = {}
-  const changeSource = !!(decision?.materialCode || decision?.supplyMode)
+  const changeSource = !!(decision?.materialCode || decision?.supplyMode || decision?.components)
+  for (const row of excluded) {
+    if (row.component || changeSource && row.hierarchy.startsWith(path + '.')) continue
+    selections[row.hierarchy] = { materialCode: row.materialCode }
+  }
   for (const { input, selection } of nodes) {
     if (!selection || changeSource && input.hierarchy.startsWith(path + '.')) continue
     selections[input.hierarchy] = selection
@@ -72,4 +82,56 @@ export function materialEditorState(state, path) {
     source: { sourceVersionId: state.versionId, nodes: [sourceNode] },
     saved: { items: rawMaterial ? [rawMaterial] : [] },
   }
+}
+
+// 原始位置不重排，避免删掉 1.1 后把同料的 1.2 或 1.10 误当成旧行。
+function nextChildPath(parent, paths) {
+  let last = 0
+  for (const path of paths) {
+    const split = path.lastIndexOf('.')
+    if ((split === -1 ? '' : path.slice(0, split)) === parent) last = Math.max(last, Number(path.slice(split + 1)))
+  }
+  return (parent ? parent + '.' : '') + (last + 1)
+}
+
+export function changeReference(source, { action, path, materialCode, manual, quantity }, occupied = []) {
+  const key = action === 'ADD' ? nextChildPath(path, [...Object.keys(source.quantities), ...Object.keys(source.edits || {}), ...occupied]) : path
+  const added = action === 'ADD' || source.edits?.[key]?.action === 'ADD'
+  const outside = values => Object.fromEntries(Object.entries(values || {})
+    .filter(([id]) => id !== key && !id.startsWith(key + '.')))
+  const edits = outside(source.edits)
+  const replacements = outside(source.replacements)
+  const quantities = outside(source.quantities)
+  if (action === 'REMOVE') {
+    if (!added) edits[key] = { action }
+  } else {
+    quantities[key] = quantity
+    if (!added && !manual) replacements[key] = materialCode
+    else edits[key] = { action: added ? 'ADD' : 'REPLACE', ...(manual ? { manual } : { materialCode }) }
+  }
+  const result = { ...source, quantities }
+  if (source.edits || Object.keys(edits).length) result.edits = edits
+  if (Object.keys(replacements).length) result.replacements = replacements
+  else delete result.replacements
+  return result
+}
+
+// 只裁剪展示树，带上命中行的完整上级，保存仍使用全部明细。
+export function filterBomTree(tree, keyword) {
+  const query = keyword.trim().toLowerCase()
+  if (!query) return tree
+  function matches(rows) {
+    const result = []
+    for (const row of rows) {
+      if ([row.displayCode, row.input.name, row.input.model, row.input.specification]
+        .some(value => value?.toLowerCase().includes(query))) {
+        result.push(row)
+      } else if (row.children) {
+        const children = matches(row.children)
+        if (children.length) result.push({ ...row, children })
+      }
+    }
+    return result
+  }
+  return matches(tree)
 }

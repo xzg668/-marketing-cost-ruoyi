@@ -28,6 +28,15 @@
         <span v-if="view.close">{{ view.close.closedBy }} · {{ dateTime(view.close.closedAt) }}</span>
         <span>{{ view.orderCount }} 张 OA 单 · {{ view.readyCount }} 条{{ view.close ? '已结账' : '可结账' }}</span>
       </div>
+      <el-alert v-if="incomplete.length" type="warning" :closable="false" show-icon
+        :title="`${incomplete.length} 张报价单尚未算齐。调价生效后，请报价员按新价格整单核算并提交 OA。`">
+        <div class="incomplete-orders">
+          <div v-for="order in incomplete" :key="order.oaNo">
+            <router-link :to="`/ingest/quote-requests/${encodeURIComponent(order.oaNo)}`">{{ order.oaNo }}</router-link>
+            {{ missingCostSummary(order) }}
+          </div>
+        </div>
+      </el-alert>
       <div class="actions filters">
         <el-input v-model="search" placeholder="搜索 OA 单号、客户、料号或型号" clearable aria-label="搜索结账明细" />
       </div>
@@ -84,6 +93,11 @@ const confirming = ref(false)
 const exporting = ref(null)
 const error = ref('')
 const view = ref(null)
+const incomplete = computed(() => view.value?.incompleteOrders || [])
+function missingCostSummary(order) {
+  const rows = order.missingLines.every(n => n != null) ? `第 ${order.missingLines.join('、')} 行` : `${order.missingLines.length} 款`
+  return `已核算 ${order.readyProducts}/${order.totalProducts} 款，${rows}缺成本`
+}
 const history = ref([])
 const page = ref(1)
 const pageSize = 50
@@ -135,9 +149,11 @@ async function confirmClose() {
     return
   }
   const request = generation
+  const first = incomplete.value[0]
+  const reminder = first ? ` 其中 ${incomplete.value.length} 张单未算齐，${first.oaNo} ${missingCostSummary(first)}。调价生效后需整单核算并重新提交 OA。` : ''
   try {
     await ElMessageBox.confirm(
-      `确认结 ${current.periodMonth} 的账？将锁定 ${current.orderCount} 张 OA 单中的 ${current.readyCount} 条产品成本。`,
+      `确认结 ${current.periodMonth} 的账？将锁定 ${current.orderCount} 张 OA 单中的 ${current.readyCount} 条产品成本。${reminder}`,
       '确认月末结账', { confirmButtonText: '确认结账', cancelButtonText: '返回', type: 'warning' },
     )
   } catch { return }
@@ -212,4 +228,6 @@ onMounted(load)
 .actions .el-select { width: 182px; }
 .actions .el-input { width: min(360px, 100%); }
 .summary { padding: 12px 14px; background: var(--el-fill-color-light); border-radius: 6px; }
+.incomplete-orders { max-height: 120px; overflow: auto; line-height: 1.8; color: var(--el-text-color-regular); }
+.incomplete-orders a { margin-right: 8px; color: var(--el-color-primary); }
 </style>

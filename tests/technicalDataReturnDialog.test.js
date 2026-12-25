@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import * as Vue from 'vue'
 import { parse, compileScript } from '@vue/compiler-sfc'
 import * as returnUtils from '../src/utils/technicalDataReturn.js'
+import { canDispatchCheckedRow, canDispatchWorkbenchRow } from '../src/utils/technicalDataWorkbench.js'
 
 const { descriptor } = parse(readFileSync(new URL('../src/components/technical-data/TechnicalDataReturnDialog.vue', import.meta.url), 'utf8'))
 const script = compileScript(descriptor, { id: 'return-restart-test' }).content
@@ -14,7 +15,7 @@ const renderer = Vue.createRenderer({ createComment: () => ({}), insert() {}, re
 const settle = async () => { await Vue.nextTick(); await Promise.resolve(); await Vue.nextTick() }
 function fixture(status = 'RETURN_FAILED', actorId = 7, overrides = {}, props = {}) {
   const submitted = [], retries = [], errors = [], stored = new Map()
-  const bindings = { Vue, ...returnUtils, createUuid: () => 'new-return-key',
+  const bindings = { Vue, ...returnUtils, canDispatchCheckedRow, canDispatchWorkbenchRow, createUuid: () => 'new-return-key',
     ElMessage: { success() {}, warning: message => errors.push(message) }, ElMessageBox: {},
     useUserStore: () => ({ userId: 7, businessUnitType: 'COMMERCIAL' }),
     sessionStorage: { getItem: key => stored.get(key), setItem: (key, value) => stored.set(key, value), removeItem: key => stored.delete(key) },
@@ -39,7 +40,6 @@ const original = { formId: 1, oaNo: 'OA-1', accountingMonth: '2026-12', taskId: 
   modules: [{ moduleType: 'PROFILE', assigneeName: '小王', employeeNo: '001', recipientId: 12, submissionId: 42 }] }
 const additions = {
   previewTechnicalDataReturn: async () => [original],
-  canDispatchWorkbenchRow: () => true,
   fetchTechnicalDataProducts: async () => ({ total: 1, records: [{ oaNo: 'OA-1', accountingMonth: '2026-12',
     taskStatus: 'UNASSIGNED', product: { oaFormItemId: 7, materialNo: 'C', modules: [{ moduleType: 'PROFILE', required: true }] } }] }),
   checkTechnicalDataSources: async () => ({ fingerprint: 'e'.repeat(64), modules: [{ required: true }] }),
@@ -134,6 +134,42 @@ test('OA更换办理人后可重新选择产品，新请求由服务端核验当
 })
 
 const picked = { taskIds: [2], initialAdditions: [{ itemId: 7, productNo: 'C', oaNo: 'OA-1', accountingMonth: '2026-12' }] }
+for (const onlyAdd of [true, false]) {
+  test((onlyAdd ? '只追加' : '退回并追加') + '产品资料仍缺且净损失率已提交的产品，沿用原技术员', async () => {
+    const check = { fingerprint: 'a'.repeat(64), modules: [
+      { moduleType: 'PROFILE', required: true, availability: 'MISSING' },
+      { moduleType: 'NET_LOSS', required: false, availability: 'AVAILABLE' },
+    ], sharedModules: [{ moduleType: 'NET_LOSS', status: 'SUBMITTED', sourceTaskId: 61, sourceVersionId: 66 }] }
+    const f = fixture(null, 7, { ...additions, checkTechnicalDataSources: async () => check }, picked)
+    try {
+      await f.ready; await settle()
+      if (onlyAdd) f.state.clearOriginals()
+      f.state.candidates[0].reason = '补产品属性'
+      await f.state.submit()
+      assert.deepEqual(f.errors, [])
+      assert.equal(f.submitted.length, 1)
+      assert.deepEqual(f.submitted[0].targets.map(row => row.taskId), onlyAdd ? [] : [2])
+      assert.deepEqual(f.submitted[0].addition, {
+        recipientId: 12, submissionId: 42, reason: '补产品属性', checkFingerprints: { 7: 'a'.repeat(64) },
+      })
+    } finally { f.app.unmount() }
+  })
+}
+
+test('追加产品只剩已共享的模块时不发送原产品退回', async () => {
+  const f = fixture(null, 7, { ...additions, checkTechnicalDataSources: async () => ({
+    fingerprint: 'e'.repeat(64), modules: [{ moduleType: 'PROFILE', required: false }],
+    sharedModules: [{ moduleType: 'PROFILE', status: 'SUBMITTED' }],
+  }) }, picked)
+  try {
+    await f.ready; await settle()
+    f.state.candidates[0].reason = '核实产品资料'
+    await f.state.submit()
+    assert.deepEqual(f.submitted, [])
+    assert.match(f.errors[0], /缺口已变化/)
+  } finally { f.app.unmount() }
+})
+
 test('跨技术员一次退三款，按产品核对原负责人，统一原因可逐款覆盖，双击只发一次', async () => {
   const rows = [original,
     { ...original, taskId: 3, productNo: 'B', modules: [...original.modules, { ...original.modules[0], moduleType: 'PACKAGE' }] },

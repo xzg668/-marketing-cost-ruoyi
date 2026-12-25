@@ -5,6 +5,15 @@ export function drawingPriceLabel(code, specification, model) {
   return code || specification || model
 }
 
+export function materialIdentityLabel(node) {
+  const code = String(node?.materialCode || '')
+  if (code.startsWith('DRAWING:RECIPE:')) return '配方（按组分计价）'
+  if (code.startsWith('DRAWING:') || code.startsWith('DRAWING#')) {
+    return `图号：${node.drawingNo || node.drawingCode || code.replace(/^DRAWING[:#]/, '')}`
+  }
+  return drawingPriceLabel(code, node?.materialSpec || node?.specification, node?.drawingNo || node?.model) || '-'
+}
+
 export const PRICE_MODES = { REFERENCE: '参考已有公式', MANUAL: '自行填写公式', FIXED: '固定不含税价' }
 
 // 只读查看使用本次真实缺口和 BOM 元数据，不创建任务，也不读取技术员未提交的草稿。
@@ -43,7 +52,8 @@ export const fixedPriceOnly = row => row?.roles?.includes('OEM_COMPRESSOR') === 
 
 export function priceDraft(item = {}, row) {
   if (fixedPriceOnly(row) && item.entryMode !== 'FIXED') item = { entryMode: 'FIXED' }
-  return { entryMode: item.entryMode || 'REFERENCE', unitPrice: item.unitPrice ?? '', formula: item.formula || '',
+  const initial = /^DRAW-P[:#]/.test(row?.materialNo || '') ? 'FIXED' : 'REFERENCE'
+  return { entryMode: item.entryMode || initial, unitPrice: item.unitPrice ?? '', formula: item.formula || '',
     parameters: { blankWeight: '', netWeight: '', weightUnit: '', processFee: '', agentFee: '', feeUnit: '', ...item.parameters },
     reference: item.reference || null, notes: item.notes || '' }
 }

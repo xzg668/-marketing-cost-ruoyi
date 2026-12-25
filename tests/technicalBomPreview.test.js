@@ -59,12 +59,18 @@ test('available drawing still opens its existing source and unrelated assignees 
 })
 
 const { descriptor } = parse(readFileSync(new URL('../src/components/technical-data/TechnicalCompleteBomForm.vue', import.meta.url), 'utf8'))
+test('BOM upload instructions list six required fields and allow blank remarks', () => {
+  const instructions = descriptor.template.content.match(/<template #instructions>(.*?)<\/template>/s)[1]
+  assert.match(instructions, /序号、图号、名称、数量、材料、单重必填/)
+  assert.match(instructions, /备注可留空/)
+})
+
 const script = compileScript(descriptor, { id: 'complete-bom-preview' }).content
   .replace(/^import .+ from .+$/gm, '').replace('export default', 'return')
 const renderer = Vue.createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode: () => null, nextSibling: () => null })
 function mount(props, responses = {}) {
   const calls = []
-  const deps = { ...Vue, ...tree, TechnicalBomDecisionDialog: {}, TechnicalBomTreeTable: {}, technicalBomQuantity, TechnicalWorkbookActions: {}, ElMessage: { success() {} }, ElMessageBox: { confirm: async () => {} } }
+  const deps = { ...Vue, ...tree, TechnicalBomPartDialog: {}, TechnicalBomDecisionDialog: {}, TechnicalBomTreeTable: {}, technicalBomQuantity, TechnicalWorkbookActions: {}, ElMessage: { success() {} }, ElMessageBox: { confirm: async () => {} } }
   for (const name of ['discardTemporaryTechnicalAttachment', 'searchTechnicalBomReferences', 'fetchTechnicalBomReference', 'checkTechnicalBomReference', 'searchTechnicalBomReplacements', 'searchQuoteBomPreviewReplacements', 'searchQuoteBomPreviewReferences', 'fetchQuoteBomPreviewReference', 'checkQuoteBomPreviewReference', 'uploadQuoteBomPreview', 'downloadQuoteBomPreviewTemplate', 'previewTechnicalBomUpload', 'saveTechnicalBom', 'downloadTechnicalBom']) {
     deps[name] = async (...args) => { calls.push({ name, args }); return typeof responses[name] === 'function' ? responses[name](...args) : responses[name] ?? { ...props.state, rowVersion: 2 } }
   }
@@ -326,5 +332,43 @@ test('技术引用、改量、补料都即时更新同份草稿，换件后按�
     assert.deepEqual(saves[2].materials, { 1: material })
     await h.state.save(true)
     assert.equal(h.calls.filter(c => c.name === 'saveTechnicalBom').length, 3)
+  } finally { h.app.unmount() }
+})
+
+test('手输无档型号直接保存，新增下级后数量独立，保存失败不丢原草稿', async () => {
+  const reference = { productCode: 'REF', fingerprint: 'before' }
+  const row = { hierarchy: '1', name: '总成', materialCode: 'A', attribute: '制造件', quantity: '2', unit: '只' }
+  const manual = { name: '钢球', model: 'ABC-001', unit: '只', attribute: '采购件' }
+  const child = { hierarchy: '1.1', ...manual, materialCode: manual.model, quantity: '5' }
+  const state = { editable: true, rowVersion: 3, target, bom: { entryMode: 'REFERENCE', reference, product: target, nodes: [{ input: row }] } }
+  let failed = true
+  const h = mount({ productId: 34, state, allowed: true }, {
+    searchTechnicalBomReplacements: [],
+    checkTechnicalBomReference: { reference, product: target, rows: [row, child], issues: [] },
+    saveTechnicalBom: (id, body) => {
+      if (failed) throw Error('资料已变化')
+      return { ...state, rowVersion: 4, bom: { ...state.bom, edits: body.edits,
+        nodes: [row, child].map(input => ({ input: { ...input, quantity: body.quantities[input.hierarchy] } })) } }
+    },
+  })
+  try {
+    h.state.openReplacement(h.state.rows[0], 'ADD')
+    h.state.replacementKeyword = 'ABC-001'
+    await h.state.searchReplacement()
+    assert.equal(h.state.replacementSearched, true)
+    await h.state.acceptPart({ manual, quantity: '5' })
+    assert.equal(h.state.error, '资料已变化')
+    assert.equal(h.state.rows.length, 1)
+    assert.equal(h.state.saved, true)
+    failed = false
+    await h.state.acceptPart({ manual, quantity: '5' })
+    assert.equal(h.state.rows.length, 2)
+    assert.equal(h.state.saved, true)
+    h.state.editQuantity(h.state.rows[1], '6')
+    await h.state.saveQuantity()
+    const body = h.calls.at(-1).args[1]
+    assert.equal(body.expectedVersion, 4)
+    assert.deepEqual(body.quantities, { 1: '2', '1.1': '6' })
+    assert.deepEqual(body.edits, { '1.1': { action: 'ADD', manual } })
   } finally { h.app.unmount() }
 })
