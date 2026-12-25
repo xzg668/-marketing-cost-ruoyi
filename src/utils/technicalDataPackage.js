@@ -7,13 +7,17 @@ export function packageQuantityPerProduct(form, row) {
   return quantityPerProduct(row.quantity, form.parentBaseQuantity)
 }
 
+// 仅独立的斜杠表示未填料号。真实型号和料号中间的斜杠保留。
+export const packageCodePlaceholder = value => /^[／/]$/.test(String(value ?? '').trim())
+
 export function packageRow(source = {}) {
   const evidence = source.evidence
   return {
     lineNo: source.lineNo,
     uploadedUnitPrice: source.uploadedUnitPrice == null ? '' : String(source.uploadedUnitPrice),
     confirmedUnitPrice: evidence?.confirmedUnitPrice == null ? '' : String(evidence.confirmedUnitPrice),
-    componentMaterialNo: source.componentMaterialNo || '',
+    componentMaterialNo: evidence?.kind === 'UPLOAD_CODE' && packageCodePlaceholder(source.componentMaterialNo)
+      ? source.componentModel || '' : source.componentMaterialNo || '',
     componentName: source.componentName || '',
     componentModel: source.componentModel || '',
     componentSpec: source.componentSpec || '',

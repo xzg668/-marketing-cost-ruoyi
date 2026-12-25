@@ -8,9 +8,10 @@
         :bom-path="row.hierarchy" :save-bom-material="acceptMaterial" @busy="readingRaw = $event" @dirty="dirty = $event" />
     </template>
     <div v-else-if="kind === 'RECIPE'" v-loading="loading" class="recipe-editor">
-      <p>图上数量为 {{ input.drawing.count }} 份。请按采购单位分别填写每份配方的实际用量，图纸中的比例仅供参考。</p>
+      <p>图上数量为 {{ input.drawing.count }} 份。请核对每份配方的实际用量，图纸中的比例仅供参考。</p>
       <TechnicalDrawingRecipeForm v-if="recipe" ref="recipeForm" upload :editable="!saving" :product-id="productId"
-        :row="{ name: input.name, specification: input.material, recipeComponents: recipe.recipeComponents }" :state="recipe"
+        :row="{ name: input.name, hierarchy: row.hierarchy, specification: input.material, recipeComponents: recipe.recipeComponents }"
+        :state="{ ...recipe, expectedVersion: state.rowVersion }"
         @dirty="dirty = $event" @error="localError = $event" @accept="choose({ components: $event })" />
     </div>
     <div v-else-if="kind === 'USAGE'" class="usage">

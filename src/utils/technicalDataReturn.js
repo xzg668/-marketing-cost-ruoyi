@@ -17,7 +17,7 @@ export function buildReturnReasons(rows, additions = [], reason = '') {
 
 export function returnMessage(result) {
   if (!result) return ''
-  if (result.status === 'SUCCESS') return '产品退回成功，全部补录资料待修改后重新提交。'
+  if (result.status === 'SUCCESS') return '产品退回成功。技术员核对资料后可重新提交。'
   const step = result.step === 'REJECT' ? '流程退回' : '技术员回传'
   if (result.status === 'UNKNOWN') return result.step === 'PEOPLE'
     ? 'OA技术员更新结果尚未确认，资料仍为只读；原报价员核实OA更新成功后，可继续本次退回。'

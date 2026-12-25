@@ -112,3 +112,14 @@ test('包装表有单位和名称时直接按料号或型号计价，整表无�
   assert.equal(saved.items[1].componentMaterialNo, undefined)
   assert.equal(saved.items[1].componentModel, 'BZ-S6B-02-003')
 })
+
+test('包装料号为独立斜杠时按图号补价，保留真实料号中的斜杠', async () => {
+  const rows = [[1, ' / ', .5, '只', '瓦楞纸箱', 'BZ-S040A-02-109'], ['', '／', 1, '只', '热塑袋', 'A/B'], ['', 'P/01', 2, '只', '泡沫板', 'P2']]
+  const parsed = await readMaterialWorkbook('PACKAGE', await filled('PACKAGE', rows), find)
+  const saved = packagePayload('UPLOAD', parsed, 1)
+  assert.deepEqual(saved.items.map(row => row.componentMaterialNo || row.componentModel), ['BZ-S040A-02-109', 'A/B', 'P/01'])
+  for (const drawing of ['', '/', '／']) {
+    const file = await filled('PACKAGE', [[1, '/', 1, '只', '纸箱', drawing]])
+    await assert.rejects(readMaterialWorkbook('PACKAGE', file, find), /第 2 行.*图号/)
+  }
+})

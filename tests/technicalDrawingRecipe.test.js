@@ -29,7 +29,7 @@ function editor(recipeComponents = urethane, { editable = true, fail = false, up
       if (fail) throw Error('图库版本已变化')
       return { expectedVersion: 6 }
     } }
-  const run = new Function(...Object.keys(dependencies), body + '\nreturn { parts, save, changed }')
+  const run = new Function(...Object.keys(dependencies), body + '\nreturn { parts, save, changed, applyHistory: c => applyHistory(c) }')
   return { ...run(...Object.values(dependencies)), requests, events }
 }
 
@@ -64,6 +64,43 @@ test('each component requires its own actual quantity and sends the version of t
       { model: 'UF-110BC', materialNo: '741300023', quantityPerParent: '0.003' },
     ] }]])
   assert.ok(h.events.some(([name, , next]) => name === 'saved' && next === true))
+})
+
+test('上传引用只按料号带回两项用量，可直接保存或改一项再存', async () => {
+  const choice = { productCode: 'FG-A', productModel: 'S-1', accountingMonth: '2026-11',
+    quantities: { '741300023': '0.00395369', '301300203': '0.00191631' } }
+  for (const edit of [false, true]) {
+    const h = editor([...urethane].reverse(), { upload: true })
+    h.applyHistory(choice)
+    assert.deepEqual(h.parts.value.map(p => p.quantity), ['0.00395369', '0.00191631'])
+    assert.ok(h.events.some(([name, value]) => name === 'dirty' && value))
+    assert.ok(!h.events.some(([name]) => name === 'accept'))
+    if (edit) h.parts.value[1].quantity = '0.00000001'
+    await h.save()
+    assert.deepEqual(h.events.at(-1), ['accept', [
+      { model: 'UF-110BC', materialNo: '741300023', quantityPerParent: '0.00395369' },
+      { model: 'UF-110-1AC', materialNo: '301300203', quantityPerParent: edit ? '0.00000001' : '0.00191631' },
+    ]])
+    assert.equal(choice.quantities['301300203'], '0.00191631')
+    assert.deepEqual(h.requests, [])
+  }
+})
+
+test('图库环氧沿用当前版本提交，引用不触发写入，错料号、只读均不改原值', async () => {
+  const choice = { productCode: null, productModel: 'M', quantities: { '301300030': '0.000872', '301300031': '0.00022037' } }
+  const h = editor(epoxy)
+  h.applyHistory(choice)
+  assert.equal(h.requests.length, 0)
+  h.applyHistory({ ...choice, quantities: { '301300030': '9', OTHER: '3' } })
+  await h.save()
+  assert.deepEqual(h.requests[0][1].components, [
+    { model: 'EP119-B', materialNo: '301300031', quantityPerParent: '0.00022037' },
+    { model: 'EP119-A', materialNo: '301300030', quantityPerParent: '0.000872' },
+  ])
+  assert.equal(h.requests[0][1].sourceVersionId, 66)
+  const readOnly = editor(epoxy, { editable: false })
+  readOnly.applyHistory(choice)
+  assert.deepEqual(readOnly.parts.value.map(part => part.quantity), ['', ''])
 })
 
 test('no unique catalog code keeps the model and requires either a choice or an actual purchase unit', async () => {

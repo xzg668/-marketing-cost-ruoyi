@@ -171,7 +171,7 @@
 
     <AuxiliaryClassificationPanel v-if="!historyViewMode" :oa-no="oaNo" :item-id="itemId" :month="displayedPeriodMonth" :readonly="historyViewMode" :revision="classificationRevision" @classified="refreshWorkbench" />
 
-    <DrawingVerificationPanel v-if="item.id && !item.oemCompressor && !historyViewMode && /^\d{4}-\d{2}$/.test(displayedPeriodMonth)" :oa-no="oaNo" :item-id="itemId"
+    <DrawingVerificationPanel ref="drawingPanel" v-if="item.id && !item.oemCompressor && !historyViewMode && /^\d{4}-\d{2}$/.test(displayedPeriodMonth)" :oa-no="oaNo" :item-id="itemId"
       :accounting-month="displayedPeriodMonth" :readonly="!quotationWritesAllowed || header.oaWorkflow?.canCost === false || costRunActionLoading || hasRunningCostVersion"
       :hide-missing-hint="!!pendingTechnicalBom || presentedEffectiveBom.nodes.length > 0" @loading-change="drawingLoading = $event"
       :cost-version-id="storedCostingWorkspace.currentCostVersionId" :resolution-state="drawingResolution"
@@ -180,7 +180,7 @@
     <el-drawer v-model="drawingBomVisible" title="图库 BOM 与已保存的财务修正" size="90%" append-to-body destroy-on-close>
       <DrawingBomPreview v-if="drawingBomVisible && drawingBomAvailable" :oa-no="oaNo" :item-id="itemId"
         :product="item" :month="displayedPeriodMonth" :revision="drawingBomRevision" :supplement-enabled="!historyViewMode"
-        :resolution-state="drawingResolution" :resolution-loading="drawingResolutionLoading" :resolution-error="drawingResolutionError" />
+        :resolution-state="drawingResolution" :resolution-loading="drawingResolutionLoading" :resolution-error="drawingResolutionError" @saved="refreshAfterRecipe" />
     </el-drawer>
 
     <TechnicalCmsProductChoice v-if="!item.oemCompressor && !historyViewMode && hasCostRunPermission && !awaitingModelProduct && item.sunlModel && !item.materialNo"
@@ -347,7 +347,7 @@
 
             <DrawingBomPreview v-if="showDrawingBomPreview" :oa-no="oaNo" :item-id="itemId"
               :product="item" :month="displayedPeriodMonth" :revision="drawingBomRevision" :supplement-enabled="!historyViewMode"
-              :resolution-state="drawingResolution" :resolution-loading="drawingResolutionLoading" :resolution-error="drawingResolutionError" />
+              :resolution-state="drawingResolution" :resolution-loading="drawingResolutionLoading" :resolution-error="drawingResolutionError" @saved="refreshAfterRecipe" />
             <section v-else-if="showRawDrawingPreview" class="raw-drawing-preview" aria-label="已接收图库明细，计价BOM待准备">
               <p v-if="!drawingPreparation.dataIssue">尚未形成可核算的计价 BOM。请从已有结果继续准备，核对物料及下级资料。</p>
               <DrawingDetailRows :rows="currentDrawingWorkspace.sourceReceipt.rows" :max-height="380" />
@@ -463,7 +463,7 @@
             />
           </div>
 
-          <DrawingMaterialProgress v-else-if="partialDrawing && partialSteps.includes(tab.code)"
+          <DrawingMaterialProgress v-else-if="partialDrawing && partialSteps.includes(tab.code) && (isQuoteBomTab(tab.code) || !drawingPriceView)"
             :step="tab.code" :result="drawingMaterials" :loading="drawingResolutionLoading || drawingMaterialLoading"
             :error="drawingResolutionError || drawingMaterialError" :corrections="technicalPriceCorrection?.items || []"
             :can-supplement="router.getRoutes().some(item => item.path === '/collaboration/tasks')"
@@ -561,7 +561,7 @@
             </el-table>
           </div>
 
-          <div v-else-if="isPriceTypeTab(tab.code)" class="price-type-tab" v-loading="priceTypeLoading">
+          <div v-else-if="isPriceTypeTab(tab.code)" class="price-type-tab" v-loading="priceTypeLoading || drawingMaterialLoading">
             <el-alert v-if="canReviewConfirmedFees && flatPriceTypeRows.length" :closable="false" type="info"
               title="可查看本批委外加工费的确认状态，财务确认后请重新核算。" />
             <div class="status-strip">
@@ -607,7 +607,7 @@
                   class="search-control"
                 />
                 <el-button
-                  :disabled="isBlockedTab(tab)"
+                  :disabled="!drawingPriceView && isBlockedTab(tab)"
                   @click="openMaterialPriceTypePage"
                 >
                   查看取价顺序
@@ -680,7 +680,7 @@
           </div>
 
           <div v-else-if="isPriceSourceSupplementTab(tab.code)" class="price-source-tab"
-            v-loading="pricePrepareLoading || autoPriceSourceChecking || costRunActionLoading"
+            v-loading="drawingMaterialLoading || pricePrepareLoading || autoPriceSourceChecking || costRunActionLoading"
             :element-loading-text="costRunActionLoading ? '正在检查资料并核算…' : '正在读取价格…'">
             <div class="action-panel">
               <div>
@@ -688,6 +688,8 @@
                 <p>{{ priceSourceSupplementText(tab) }}</p>
               </div>
               <div class="toolbar-actions">
+                <el-button v-if="drawingPriceView && drawingPriceState.missing.length && router.getRoutes().some(item => item.path === '/collaboration/tasks')"
+                  type="primary" plain @click="openDrawingPriceSupplement">去补录缺价</el-button>
                 <el-button v-if="!historyViewMode" v-hasPermi="['cms:cost:import','cms:scrap-ref:import']"
                   :loading="scrapMappingConfirming" :disabled="!quotationWritesAllowed || isBlockedTab(tab) || autoPriceSourceChecking || pricePrepareActionLoading"
                   title="按核算月确认废料映射；下月优先采用 CMS，缺失时沿用已确认关系"
@@ -699,11 +701,11 @@
                     v-hasPermi="['price:inquiry:import','price:inquiry:upload']" @click="openGapInquiry">去询价导入</el-button>
                 </template>
                 <el-button
-                  v-if="!priceSourceChecked || priceSourceDetailsMissing || priceSourceCheckError || recoveryIssues.length"
+                  v-if="drawingPriceView || !priceSourceChecked || priceSourceDetailsMissing || priceSourceCheckError || recoveryIssues.length"
                   type="primary"
                   :loading="pricePrepareActionLoading || autoPriceSourceChecking"
-                  :disabled="!canCheckGapMaterials || isBlockedTab(tab)"
-                  @click="runPriceSourceCheck('价格源已重新检查', recoveryIssues.length > 0)"
+                  :disabled="!drawingPriceView && (!canCheckGapMaterials || isBlockedTab(tab))"
+                  @click="drawingPriceView ? loadDrawingMaterials(true) : runPriceSourceCheck('价格源已重新检查', recoveryIssues.length > 0)"
                 >
                   {{ pricePrepareActionLoading || autoPriceSourceChecking ? '自动检查中' : '重新检查价格源' }}
                 </el-button>
@@ -718,24 +720,24 @@
               </div>
             </div>
 
-            <el-collapse v-if="pricePrepareItems.length" class="price-check-details">
-              <el-collapse-item :title="`查看本次取价明细（${pricePrepareItems.length} 项）`" name="items">
+            <el-collapse v-if="sourceItems.length" class="price-check-details">
+              <el-collapse-item :title="`查看本次取价明细（${sourceItems.length} 项）`" name="items">
                 <p>展示本次检查取得的单价、数量和价格来源；未取到价格的物料保留为空，具体原因见说明。</p>
                 <TableTopScrollbar :table="workbenchTables.priceCheck" :active="activeTab === tab.code" label="本次取价明细" />
-                <el-table :ref="workbenchTableRefs.priceCheck" :data="pricePrepareItems" border stripe max-height="max(360px, calc(100vh - 360px))" class="price-check-table">
+                <el-table :ref="workbenchTableRefs.priceCheck" :data="sourceItems" border stripe max-height="max(360px, calc(100vh - 360px))" class="price-check-table">
                   <el-table-column prop="materialCode" label="料号" min-width="160" fixed="left" />
                   <el-table-column prop="materialName" label="物料名称" min-width="170" />
                   <el-table-column prop="quantity" label="数量" width="100" align="right" />
                   <el-table-column label="单价" width="130" align="right"><template #default="{ row }">{{ formatSnapshotDecimal(row.unitPrice, 8) }}</template></el-table-column>
                   <el-table-column label="金额" width="130" align="right"><template #default="{ row }">{{ formatSnapshotDecimal(row.amount, 8) }}</template></el-table-column>
                   <el-table-column label="价格来源" min-width="150"><template #default="{ row }">{{ ({ MONTHLY_PRICE: '月度物料取价', FIXED: '固定价', LINKED: '联动价', RANGE: '区间价' })[row.priceSource] || row.priceSource || '—' }}</template></el-table-column>
-                  <el-table-column label="状态" min-width="160"><template #default="{ row }">{{ isSupplierRatioGap(row, pricePrepare.supplierPriceReviews || []) ? '供货比率待确认' : ({ READY: '已取到价格', MISSING_PRICE: '未取到价格', FAILED: '检查失败' })[row.status] || row.status }}</template></el-table-column>
+                  <el-table-column label="状态" min-width="160"><template #default="{ row }">{{ isSupplierRatioGap(row, sourceCheck.supplierPriceReviews || []) ? '供货比率待确认' : ({ READY: '已取到价格', WAIT_APPROVAL: '待审批', MISSING_PRICE: '未取到价格', FAILED: '检查失败' })[row.status] || row.status }}</template></el-table-column>
                   <el-table-column prop="message" label="说明" min-width="260" show-overflow-tooltip />
                 </el-table>
               </el-collapse-item>
             </el-collapse>
 
-            <el-alert v-if="priceSourceCheckError" :title="priceSourceCheckError" type="error" show-icon :closable="false" class="inline-alert" />
+            <el-alert v-if="!drawingPriceView && priceSourceCheckError" :title="priceSourceCheckError" type="error" show-icon :closable="false" class="inline-alert" />
             <el-alert v-else-if="recoveryIssues.length" type="warning" show-icon :closable="false" class="inline-alert"
               :title="recoveryIssues[0].message">
               <div v-for="(issue, index) in recoveryIssues.slice(1)" :key="index">{{ issue.message }}</div>
@@ -743,14 +745,16 @@
             </el-alert>
 
             <SupplierPriceReviewPanel
+              :key="drawingPriceView ? drawingMaterialScope : undefined"
+              :drawing="drawingPriceView ? { sourceVersionId: drawingPriceView.sourceVersionId, taskVersion: drawingPriceView.taskVersion } : undefined"
               :oa-no="oaNo"
               :item-id="itemId"
               :period-month="workbench.periodMonth"
-              :reviews="pricePrepare.supplierPriceReviews || []"
-              :gap-materials="pricePrepareGaps"
-              :materials="pricePrepare.supplierPriceReviewMaterials || []"
-              :prepare-no="pricePrepare.oaScenario?.batch?.prepareNo || ''"
-              :readonly="historyViewMode || costRunActionLoading"
+              :reviews="sourceCheck.supplierPriceReviews || []"
+              :gap-materials="sourceGaps"
+              :materials="sourceCheck.supplierPriceReviewMaterials || []"
+              :prepare-no="sourceCheck.oaScenario?.batch?.prepareNo || ''"
+              :readonly="historyViewMode || costRunActionLoading || drawingMaterialLoading"
               :can-confirm="quotationWritesAllowed && hasCostRunPermission"
               @updated="completePriceSourceMaintenance"
               @refresh-gaps="refreshSupplierPriceSources"
@@ -812,7 +816,7 @@
             </div>
 
             <el-alert
-              v-if="isBlockedTab(tab)"
+              v-if="!drawingPriceView && isBlockedTab(tab)"
               type="warning"
               show-icon
               :closable="false"
@@ -820,7 +824,7 @@
               class="inline-alert"
             />
             <el-alert
-              v-else-if="!priceSourceChecked && !recoveryIssues.length"
+              v-else-if="!drawingPriceView && !priceSourceChecked && !recoveryIssues.length"
               type="warning"
               show-icon
               :closable="false"
@@ -828,7 +832,7 @@
               class="inline-alert"
             />
             <el-alert
-              v-else-if="priceSourceReady"
+              v-else-if="!drawingPriceView && priceSourceReady"
               type="success"
               show-icon
               :closable="false"
@@ -836,6 +840,8 @@
               class="inline-alert"
             />
 
+            <el-alert v-for="issue in drawingPriceView?.issues || []" :key="issue" :title="issue"
+              type="warning" :closable="false" class="inline-alert" />
             <section v-if="sourceMaintenanceGaps.length" class="source-gap-list" aria-label="价格源缺口">
               <div class="source-gap-list__heading">
                 <strong>缺项明细</strong>
@@ -876,7 +882,7 @@
                           {{ row.reasonCode === 'OUTSOURCE_MAPPING_CONFLICT' ? '核对废料映射' : '补充废料映射' }}
                         </el-button>
                         <el-button
-                          v-if="canConfirmNoScrap(row)"
+                          v-if="!drawingPriceView && canConfirmNoScrap(row)"
                           link
                           type="warning"
                           :loading="noScrapConfirming && currentNoScrapGap === row"
@@ -1397,7 +1403,7 @@ import { useQuoteMaterialChoices, materialChoiceLabels } from '../composables/us
 import { costingGapMessage, takeQuoteGap } from '../utils/quoteCostingGapEntry'
 import { checkTechnicalDataSources } from '../api/technicalDataTasks'
 import { fetchQuoteCostingPreparation, prepareQuoteCosting, fetchDrawingVerificationWorkspace, fetchElectronicDrawingMaterialResolution } from '../api/quoteRequests'
-import { acceptedDrawingInputs, checkedDrawingSteps, drawingCodeIssueResolved, drawingFormatNotice, drawingPreparationView, currentDrawingPublished, hasCurrentDrawingSource } from '../utils/drawingPreparation'
+import { acceptedDrawingInputs, checkedDrawingSteps, drawingPriceProgress, drawingCodeIssueResolved, drawingFormatNotice, drawingPreparationView, currentDrawingPublished, hasCurrentDrawingSource } from '../utils/drawingPreparation'
 import { drawingInputChanged } from '../utils/drawingVerification'
 import DrawingDetailRows from '../components/quotation/DrawingDetailRows.vue'
 import { useDrawingCostingContinuation } from '../composables/useDrawingCostingContinuation'
@@ -1521,6 +1527,12 @@ const drawingContinuation = useDrawingCostingContinuation(computed(() => `${oaNo
 })
 let drawingRevision = 0
 const drawingWorkspace = ref(null)
+const drawingPanel = ref(null)
+async function refreshAfterRecipe() {
+  // 保存产生新来源，先由图库栏刷新版本，再让 onDrawingState 按原有流程更新各步。
+  drawingBomVisible.value = false
+  await drawingPanel.value?.refresh()
+}
 const drawingLoading = ref(false)
 async function onDrawingState(workspace) {
   const previous = drawingWorkspace.value
@@ -1600,7 +1612,7 @@ function hasInquiryFee(row) {
   return row.processingFeeReview?.options?.some(option => option.type === 'INQUIRY_FIXED' && option.inquiryRuleId)
 }
 function canConfirmProcessingFee(row) {
-  if (!quotationWritesAllowed.value || !row.materialCode || !row.priceOrgCode || !row.processingFeeReview) return false
+  if (drawingPriceView.value || !quotationWritesAllowed.value || !row.materialCode || !row.priceOrgCode || !row.processingFeeReview) return false
   return userStore.permissions.includes('*:*:*') || userStore.permissions.includes('base:material-price-type:edit')
     || (hasCostRunPermission.value && header.value?.oaWorkflow?.canCost !== false && hasInquiryFee(row))
 }
@@ -1897,10 +1909,18 @@ const effectiveBomPreviewChangedNodeKeys = computed(() => {
       .map((node) => String(node?.nodeKey || '')),
   )
 })
-const priceTypeSummary = computed(() => priceType.value.summary || {})
-const flatPriceTypeRows = computed(() => flattenRows(priceType.value.rows || []))
+// 第三、四步共用原有的树、缺项和导出。图库明细只读，不写入第五步的正式价格批次。
+const drawingPriceView = computed(() => partialDrawing.value && !historyViewMode.value && !drawingMaterialError.value
+  && drawingMaterials.value?.priceType && drawingMaterials.value?.priceCheck ? drawingMaterials.value : null)
+const sourceTypes = computed(() => drawingPriceView.value?.priceType ?? priceType.value)
+const sourceCheck = computed(() => drawingPriceView.value?.priceCheck ?? pricePrepare.value)
+const sourceItems = computed(() => sourceCheck.value.items?.records ?? [])
+const sourceGaps = computed(() => drawingPriceView.value
+  ? currentPriceGaps(sourceCheck.value.gaps.records, supplement.value) : pricePrepareGaps.value)
+const priceTypeSummary = computed(() => sourceTypes.value.summary || {})
+const flatPriceTypeRows = computed(() => flattenRows(sourceTypes.value.rows || []))
 const missingCandidateSourceRows = computed(() => flatPriceTypeRows.value.filter((row) => isMissingCandidateSourceRow(row)))
-const priceTypeDisplayRows = computed(() => buildPriceSourceDisplayRows(priceType.value.rows || []))
+const priceTypeDisplayRows = computed(() => buildPriceSourceDisplayRows(sourceTypes.value.rows || []))
 const filteredPriceTypeRows = computed(() => filterTreeRows(priceTypeDisplayRows.value))
 const pricePrepareItems = computed(() => Array.isArray(pricePrepare.value.items?.records) ? pricePrepare.value.items.records : [])
 const oaPrepareBatch = computed(() => pricePrepare.value.oaScenario?.batch || {})
@@ -1940,14 +1960,14 @@ const pricePrepareGaps = computed(() => currentPriceGaps(pricePrepare.value.gaps
 // 进入第 4 步前先展示工作台识别到的缺项。检查完成后只用本轮结果，补齐后不再显示旧提示。
 const recoveryIssues = computed(() => {
   if (historyViewMode.value) return []
-  if (autoPriceSourceCheckedKey.value === priceSourceAutoCheckKey()) return pricePrepareGaps.value.filter(isOutsourceRecoveryGap)
+  if (drawingPriceView.value || autoPriceSourceCheckedKey.value === priceSourceAutoCheckKey()) return sourceGaps.value.filter(isOutsourceRecoveryGap)
   return latestPriceType.value.priceInputIssues || []
 })
-const sourceMaintenanceGaps = computed(() => pricePrepareGaps.value.filter(row => row.financeMaterial
-  ? row.financeMaterial.category !== '缺供货比率' : !isSupplierRatioGap(row, pricePrepare.value.supplierPriceReviews || [])))
+const sourceMaintenanceGaps = computed(() => sourceGaps.value.filter(row => row.financeMaterial
+  ? row.financeMaterial.category !== '缺供货比率' : !isSupplierRatioGap(row, sourceCheck.value.supplierPriceReviews || [])))
 const sourceMaintenanceGapTree = computed(() => buildPriceSourceGapTree(sourceMaintenanceGaps.value,
-  effectiveBom.value.nodes?.length ? effectiveBom.value.nodes : bomRows.value))
-const priceSourceGapSummary = computed(() => summarizePriceSourceGaps(pricePrepareGaps.value, pricePrepare.value.supplierPriceReviews || []))
+  drawingPriceView.value?.materials ?? (effectiveBom.value.nodes?.length ? effectiveBom.value.nodes : bomRows.value)))
+const priceSourceGapSummary = computed(() => summarizePriceSourceGaps(sourceGaps.value, sourceCheck.value.supplierPriceReviews || []))
 const oaPricePrepareReady = computed(() => {
   const readiness = pricePrepare.value.readiness || {}
   const gapCount = Number(readiness.gapCount ?? pricePrepareGaps.value.length)
@@ -2156,16 +2176,15 @@ const acceptedSteps = computed(() => acceptedDrawing.value && !drawingMaterialEr
       && !hasRunningCostVersion.value && (workbench.value.costingWorkspace == null
         || ['WAIT_BOM', 'WAIT_TECH_DATA', 'WAIT_PRICE', 'READY'].includes(storedCostingWorkspace.value.workspaceStatus))) : {})
 const acceptedDrawingReady = computed(() => Boolean(acceptedSteps.value.COST_RUN))
-const missingDrawingPrices = computed(() => new Set((drawingMaterials.value?.demands || [])
-  .filter(row => row.requiresEntry).map(row => row.entryKey)).size)
+const drawingPriceState = computed(() => drawingPriceProgress(drawingMaterials.value?.demands))
 const drawingMaterialScope = computed(() => partialDrawing.value && drawingResolution.value ? JSON.stringify([oaNo.value, itemId.value,
   displayedPeriodMonth.value, drawingResolution.value.sourceVersionId, drawingResolution.value.taskVersion,
   classificationRevision.value, userStore.businessUnitType, userStore.userId]) : '')
 let drawingMaterialRequest = 0
-async function loadDrawingMaterials() {
+async function loadDrawingMaterials(recheck = false) {
   if (!drawingMaterialScope.value || !acceptedDrawing.value && !partialSteps.includes(activeTab.value)) return
   const prices = acceptedDrawing.value || activeTab.value !== 'QUOTE_BOM'
-  if (drawingMaterials.value && (!prices || drawingMaterials.value.pricesChecked)) return
+  if (!recheck && drawingMaterials.value && (!prices || drawingMaterials.value.pricesChecked)) return
   const request = ++drawingMaterialRequest
   const scope = drawingMaterialScope.value
   const { sourceVersionId, taskVersion } = drawingResolution.value
@@ -2200,7 +2219,12 @@ function partialTabLabel(code) {
   if (drawingResolutionError.value || drawingMaterialError.value) return '待重新检查'
   if (code === 'QUOTE_BOM') return drawingMaterials.value ? `已列 ${drawingMaterials.value.materials.length} 条` : '查看已确定项'
   if (!drawingMaterials.value?.pricesChecked) return code === 'PRICE_TYPE_CONFIRMATION' ? '可查来源' : '可查缺价'
-  if (code === 'PRICE_SOURCE_SUPPLEMENT' && missingDrawingPrices.value) return `待补 ${missingDrawingPrices.value} 项`
+  if (drawingPriceView.value) {
+    const count = code === 'PRICE_TYPE_CONFIRMATION' ? priceTypeSummary.value.missingSourceCount : sourceGaps.value.length
+    if (count) return `缺 ${count} 项`
+    if (code === 'PRICE_TYPE_CONFIRMATION') return '已识别'
+  }
+  if (code === 'PRICE_SOURCE_SUPPLEMENT') return drawingPriceState.value.label
   return '已查部分物料'
 }
 
@@ -2281,6 +2305,7 @@ const costingNextAction = computed(() => {
   if (phase === 'WAIT_SUBMISSION') return '请在原补录任务提交供货方式。'
   if (phase) return ''
   if (dataIssue) return message
+  if (issues.some(issue => issue.kind === 'RECIPE')) return '在图库 BOM 点「填写配方用量」，选一款参考成品或手填。'
   if (issues.some(issue => issue.kind === 'MATERIAL_MATCH')) return '先确认下方 BOM 中的待选料号。'
   if (pendingImport) return '请在电子图库查看明细处理进度。'
   return issues.length ? '请处理下方 BOM 中的待办。' : ''
@@ -2337,11 +2362,12 @@ const hasCostRunPermission = computed(() => userStore.permissions?.some(p => ['*
 const canCheckGapMaterials = computed(() => hasCostRunPermission.value || (userStore.roles?.includes('finance_reviewer')
   && userStore.permissions?.includes('ingest:quote:list')))
 const exportingGaps = ref(false)
-const exportablePriceGaps = computed(() => !historyViewMode.value && !priceSourceCheckError.value && !pricePrepareLoading.value
-  && !autoPriceSourceChecking.value && !isBlockedTab(currentPriceSourceTab())
-  && pricePrepare.value.oaNo === oaNo.value && String(pricePrepare.value.oaFormItemId) === itemId.value
-  && pricePrepare.value.periodMonth === workbench.value.periodMonth
-  && pricePrepareGaps.value.length > 0 && pricePrepareGaps.value.every(row => row.financeMaterial))
+const exportablePriceGaps = computed(() => !historyViewMode.value && !drawingMaterialLoading.value
+  && (drawingPriceView.value || (!priceSourceCheckError.value && !pricePrepareLoading.value
+    && !autoPriceSourceChecking.value && !isBlockedTab(currentPriceSourceTab())))
+  && sourceCheck.value.oaNo === oaNo.value && String(sourceCheck.value.oaFormItemId) === itemId.value
+  && sourceCheck.value.periodMonth === workbench.value.periodMonth
+  && sourceGaps.value.length > 0 && sourceGaps.value.every(row => row.financeMaterial))
 function financeGapLabel(row) {
   if (!row.financeMaterial) return ''
   if (isMissingScrapMappingGap(row) && (row.actionMaterialNo || row.gapMaterialCode)) return '缺废料关系'
@@ -2351,7 +2377,7 @@ const financeGapGroups = computed(() => {
   if (!exportablePriceGaps.value) return []
   const groups = []
   for (const label of ['缺价格', '未采用联动价', '缺废料关系', '缺供货比率', '其他待处理']) {
-    const rows = pricePrepareGaps.value.filter(row => financeGapLabel(row) === label
+    const rows = sourceGaps.value.filter(row => financeGapLabel(row) === label
       && !(label === '缺废料关系' && isNoScrapConfirmed(row)))
     if (rows.length) {
       const count = new Set(rows.map(row => JSON.stringify([row.financeMaterial.organization,
@@ -2364,8 +2390,8 @@ const financeGapGroups = computed(() => {
 const financeFileGroups = computed(() => financeGapGroups.value.filter(group => group.label !== '缺供货比率'))
 async function exportPriceGaps(group) {
   if (exportingGaps.value || !financeFileGroups.value.includes(group)) return
-  const result = pricePrepare.value
-  const isCurrent = () => exportablePriceGaps.value && result === pricePrepare.value
+  const result = sourceCheck.value
+  const isCurrent = () => exportablePriceGaps.value && result === sourceCheck.value
   exportingGaps.value = true
   try {
     const [XLSX, { buildQuoteGapWorkbook, buildScrapGapWorkbook, buildOtherGapWorkbook }] = await Promise.all([
@@ -3270,6 +3296,7 @@ async function confirmMonthScrapMappings() {
 
 // 确认已提交但技术资料仍缺失，只刷新来源识别和当前缺口，不再生成价格或发起成本核算。
 function refreshSupplierPriceSources() {
+  if (drawingPriceView.value) return loadDrawingMaterials(true)
   return Promise.all([loadPriceType(false), runPriceSourceCheck('', true)])
 }
 
@@ -3523,6 +3550,12 @@ async function submitNoScrapConfirm() {
 }
 
 function priceSourceSupplementText(tab) {
+  if (drawingPriceView.value) {
+    if (sourceCheck.value.supplierPriceReviewMaterials.some(row => row.quickRatios && !row.quickRatios.highestSupplierCode))
+      return '可直接选择供应商，也可导入供货比率'
+    if (sourceGaps.value.length) return '请根据缺口行的价格类型维护对应价格源'
+    return drawingPriceState.value.packaging.length ? '包装已填写单价，审批通过后生效' : '当前已检查的物料没有待补价格。'
+  }
   if (isBlockedTab(tab)) {
     return tab.blockedReason || '请先生成报价物料，再检查取价来源'
   }
@@ -4024,8 +4057,10 @@ function tabBadgeType(tab) {
   if (code === 'PRICE_SOURCE_SUPPLEMENT' && technicalPriceCorrection.value?.items?.length) return 'warning'
   if (technicalBomSteps.value[code]) return technicalBomSteps.value[code].type
   if (acceptedSteps.value[code]) return acceptedSteps.value[code].type
+  if (drawingPriceView.value && (code === 'PRICE_TYPE_CONFIRMATION' || code === 'PRICE_SOURCE_SUPPLEMENT'))
+    return (code === 'PRICE_TYPE_CONFIRMATION' ? priceTypeSummary.value.missingSourceCount : sourceGaps.value.length) ? 'danger' : 'info'
   if (partialDrawing.value && partialSteps.includes(code))
-    return code === 'PRICE_SOURCE_SUPPLEMENT' && missingDrawingPrices.value ? 'warning' : 'info'
+    return code === 'PRICE_SOURCE_SUPPLEMENT' && (drawingPriceState.value.missing.length || drawingPriceState.value.finance.length) ? 'warning' : 'info'
   if (freshDrawingPrices.value && code !== 'COST_RUN') return 'success'
   if (code === 'PRODUCT_DETAIL') {
     return effectiveBomStateInfo.value.type
@@ -4232,6 +4267,7 @@ function isMissingCandidateSourceRow(row) {
 function priceTypeStatusLabel(status) {
   const labels = {
     RECOGNIZED: '已识别',
+    WAIT_APPROVAL: '待审批',
     NO_SOURCE: '暂无候选来源',
     SCOPE_MISSING: '缺取价范围',
     CHILD_GAP: '子项待检查',
@@ -4290,6 +4326,7 @@ function priceTypeDisplay(row) {
 }
 
 function priceTypeTagType(row) {
+  if (row?.typeStatus === 'WAIT_APPROVAL') return 'warning'
   if (row?.objectType === 'MAKE_PARENT' || row?.objectType === 'PACKAGE_PARENT') return 'warning'
   return row?.priceType ? 'success' : 'danger'
 }

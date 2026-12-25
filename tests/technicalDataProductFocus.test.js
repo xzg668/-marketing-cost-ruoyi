@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { findModule, isCompleteBomCovered, needsGalleryDraftReview } from '../src/utils/technicalDataWorkbench.js'
 import { readFileSync } from 'node:fs'
 import { parse, babelParse } from '@vue/compiler-sfc'
 const ref = value => ({ value })
@@ -160,7 +161,7 @@ function openAssignedEditor({ lookup, reconcile }) {
     editableScope: ref(['AUXILIARY']), product: ref(detail.products[0]),
     findModule: (product, code) => product.modules.find(m => m.moduleType === code),
     visibleScope: ref(['AUXILIARY']), fetchTechnicalDataTask: lookup || (async () => detail),
-    fetchTechnicalDataWorkflow: async () => state, openTechnicalMaterialGaps: reconcile,
+    fetchTechnicalDataWorkflow: async () => state, openTechnicalMaterialGaps: reconcile, needsGalleryDraftReview,
     showErrorOnce: error => errors.push(error) }
   const load = new Function(...Object.keys(deps), `${functions('../src/components/technical-data/TechnicalDataProductEditor.vue', ['load'])}; return load`)(...Object.values(deps))
   return { load, deps, detail, state, errors }
@@ -287,4 +288,76 @@ test('reopening an existing link picks up packaging even if all other modules al
     assert.deepEqual(loads, [false, true])
     assert.deepEqual(h.errors, [])
   }
+})
+
+test('旧图库任务上次已查价，进入本人草稿时仍要核对焊料是否已由 BOM 带出', async () => {
+  let checks = 0
+  const h = openAssignedEditor({ reconcile: async () => { checks++; return [] } })
+  const solder = { moduleType: 'SOLDER', required: true, moduleStatus: 'READY', currentVersionId: 402,
+    assigneeUserId: 23, requirementReasonCode: 'BARE_GALLERY_MATERIAL_MISSING' }
+  h.detail.products[0].modules = [solder, { moduleType: 'PRICE', required: false, moduleStatus: 'NOT_REQUIRED',
+    requirementReasonCode: 'TECHNICAL_BOM_PRICE_CHECKED' }]
+  h.state.editableModules = ['PROFILE']
+  await h.load(false, true)
+  assert.equal(checks, 0)
+  h.state.editableModules.push('SOLDER')
+  await h.load(false, true)
+  assert.equal(checks, 1)
+  solder.moduleStatus = 'SUBMITTED'
+  await h.load(false, true)
+  assert.equal(checks, 1)
+})
+
+test('退回可继续沿用原提交，改过、缺草稿或首次板片材质有变化时要求保存', () => {
+  const source = parse(readFileSync(new URL('../src/components/technical-data/TechnicalDataProductEditor.vue', import.meta.url), 'utf8')).descriptor.scriptSetup.content
+  const decisions = babelParse(source, { sourceType: 'module' }).program.body
+    .filter(node => node.declarations?.some(d => ['returnedDraft', 'moduleDraftSaved', 'needsSave', 'nextActionLabel'].includes(d.id.name)))
+    .map(node => source.slice(node.start, node.end)).join('\n')
+  const module = { moduleType: 'PROFILE', moduleStatus: 'RETURNED', currentVersionId: 14 }
+  const plateMaterial = { sourceChanged: false }
+  const deps = { computed: fn => ({ get value() { return fn() } }), findModule, isCompleteBomCovered,
+    activeState: ref(module), activeModule: ref('PROFILE'), product: ref({ modules: [module], profile: { plateMaterial } }),
+    directEntry: ref(false), editableScope: ref(['PROFILE']), dirty: ref(false), nextModule: ref(null),
+    coveredState: ref(false), formRef: ref({}) }
+  const action = new Function(...Object.keys(deps), decisions + ';return nextActionLabel')(...Object.values(deps))
+  assert.equal(action.value, '检查资料')
+  deps.nextModule.value = 'PACKAGE'
+  assert.equal(action.value, '下一步')
+  deps.dirty.value = true
+  assert.equal(action.value, '保存并下一步')
+  deps.dirty.value = false
+  plateMaterial.sourceChanged = true
+  assert.equal(action.value, '下一步')
+  module.moduleStatus = 'READY'
+  assert.equal(action.value, '保存并下一步')
+  module.moduleStatus = 'RETURNED'
+  plateMaterial.sourceChanged = false
+  module.currentVersionId = null
+  assert.equal(action.value, '保存并下一步')
+})
+
+test('退回资料点下一步不写草稿，主动点保存时可保存相同值或采用当前材质', async () => {
+  const calls = []
+  const deps = {
+    editable: ref(true), loading: ref(false), busy: ref(false), needsSave: ref(false),
+    sourceGeneration: 0, checkingSources: ref(false),
+    formRef: ref({ canSave: true, save: async next => calls.push(['save', next]) }),
+    afterSave: async ({ next }) => calls.push(['check', next])
+  }
+  const save = new Function(...Object.keys(deps), functions('../src/components/technical-data/TechnicalDataProductEditor.vue', ['save']) + ';return save')(...Object.values(deps))
+  await save(true)
+  await save(false, true)
+  assert.deepEqual(calls, [['check', true], ['save', false]])
+})
+
+test('已派发的图库配方只复查本人未填写的旧要求，技术员真实制造用料仍保留', () => {
+  const module = { moduleType: 'MANUFACTURING', required: true, moduleStatus: 'PENDING',
+    requirementReasonCode: 'DRAWING_RECIPE_NEEDED' }
+  const check = (changes = {}, allowed = ['MANUFACTURING']) =>
+    needsGalleryDraftReview({ modules: [{ ...module, ...changes }] }, allowed)
+  assert.equal(check(), true)
+  assert.equal(check({}, ['PROFILE']), false)
+  assert.equal(check({ currentVersionId: 333 }), false)
+  assert.equal(check({ moduleStatus: 'SUBMITTED' }), false)
+  assert.equal(check({ requirementReasonCode: 'MANUFACTURING_RAW_MISSING' }), false)
 })

@@ -64,6 +64,16 @@ export const saveElectronicDrawingMaterialResolutions = (taskId, body, accountin
     suppressErrorToast: true,
   })
 
+export const fetchDrawingRecipeHistory = (taskId, params) =>
+  request("/api/v1/quote-requests/electronic-drawing/tasks/" + encodePath(taskId) + "/recipe-history", {
+    params, suppressErrorToast: true,
+  })
+
+export const saveDrawingRecipeUsage = (taskId, body, accountingMonth) =>
+  request("/api/v1/quote-requests/electronic-drawing/tasks/" + encodePath(taskId) + "/recipe-usage", {
+    method: 'PUT', params: { accountingMonth }, body, suppressErrorToast: true,
+  })
+
 export const saveElectronicDrawingBomCorrection = (taskId, body, accountingMonth) =>
   request(`/api/v1/quote-requests/electronic-drawing/tasks/${encodePath(taskId)}/bom-correction`, {
     method: 'PUT', params: { accountingMonth }, body, suppressErrorToast: true,
@@ -203,7 +213,10 @@ export const exportQuoteSupplierRatios = async (oaNo, itemId, periodMonth, optio
   if (!oaNo || !itemId || !periodMonth) throw new Error('导出需要明确的报价产品和核算月份')
   const filename = `供货比率补齐_${oaNo}_${itemId}_${periodMonth}.xlsx`.replace(/[\\/:*?"<>|]/g, '_')
   const token = localStorage.getItem('token')
-  return downloadAuthenticatedBlob(supplierRatioExportUrl(oaNo, itemId, periodMonth), filename, {
+  const url = supplierRatioExportUrl(oaNo, itemId, periodMonth)
+  const drawing = options?.drawing
+  const scope = drawing ? '&' + new URLSearchParams(drawing).toString() : ''
+  return downloadAuthenticatedBlob(url + scope, filename, {
     ...options,
     isCurrent: () => token === localStorage.getItem('token') && (options?.isCurrent?.() ?? true),
   })

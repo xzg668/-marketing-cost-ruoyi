@@ -31,7 +31,7 @@
             :key="product.id + '-' + product.rowVersion" :item-id="product.oaFormItemId" :month="task.accountingMonth"
             :disabled="busy || dirty || loading" @busy="formBusy" @saved="reloadCmsSources" />
           <el-alert v-for="person in workflow?.participants?.filter(person => person.returnReason && ['OPEN', 'RETURN_PENDING'].includes(person.status)) || []"
-            :key="person.recipientId" :title="`${person.status === 'RETURN_PENDING' ? '退回待确认' : '修改要求'}：${person.returnReason}`" type="warning" :closable="false" show-icon />
+            :key="person.recipientId" :title="`${person.status === 'RETURN_PENDING' ? '退回待确认' : '退回意见'}：${person.returnReason}`" type="warning" :closable="false" show-icon />
           <el-alert v-if="sourceError" :title="sourceError" type="warning" :closable="false" show-icon />
           <p v-if="!visibleScope.length" class="scope">暂无待补内容</p>
           <div v-if="currentMissing.length && !inputPending && !checkingSources" class="current-source pending-links" aria-label="当前待填资料">
@@ -58,8 +58,8 @@
             </header>
             <div class="technical-module-body">
               <p v-if="inputPending || checkingSources" class="current-source" role="status">{{ checkingSources ? '正在核实资料…' : '当前填写待检查' }}</p>
-              <p v-else-if="currentModule?.message && !rawIssueInForm && (!formRef?.showsPackageCosts || ['ERROR', 'WAITING'].includes(currentModule.state)) && (!formRef?.autoSaveBom || currentModule.state === 'ERROR' || !currentCheck?.bom?.confirmed?.length)" class="current-source" aria-label="当前资料检查">{{ currentModule.message }}</p>
-              <p v-if="editable && !coveredState && !formRef?.autoSaveBom && !formRef?.showsPackageCosts && moduleGuides[activeModule] && !(activeModule === 'PROFILE' && isJjbFeeProfile(product))" class="entry-guide">{{ compressorPriceOnly(product) ? '按一件整机填写固定不含税单价，生效后重新核算。' : moduleGuides[activeModule] }}</p>
+              <p v-else-if="currentModule?.message && !(formRef?.needsRelationCheck && currentModule.state === 'AVAILABLE') && !rawIssueInForm && (!formRef?.showsPackageCosts || ['ERROR', 'WAITING'].includes(currentModule.state)) && (!formRef?.autoSaveBom || currentModule.state === 'ERROR' || !currentCheck?.bom?.confirmed?.length)" class="current-source" aria-label="当前资料检查">{{ currentModule.message }}</p>
+              <p v-if="editable && !coveredState && !formRef?.autoSaveBom && !formRef?.needsRelationCheck && !formRef?.showsPackageCosts && moduleGuides[activeModule] && !(activeModule === 'PROFILE' && isJjbFeeProfile(product))" class="entry-guide">{{ compressorPriceOnly(product) ? '按一件整机填写固定不含税单价，生效后重新核算。' : moduleGuides[activeModule] }}</p>
               <el-table v-if="validation && !validation.valid" :data="validation.issues" size="small" border>
                 <el-table-column label="板块" width="130"><template #default="{ row }">{{ moduleName(row.moduleType) }}</template></el-table-column>
                 <el-table-column prop="lineNo" label="明细行" width="80" /><el-table-column prop="message" label="问题" />
@@ -76,11 +76,11 @@
         </template>
       </main>
       <footer v-if="product && (editable || assignedDirectEntry)" class="product-actions">
-        <span role="status" class="save-status" :class="{ unsaved: dirty }">{{ dirty ? '当前修改尚未保存' : formRef?.autoSaveBom ? (moduleDraftSaved ? 'BOM 已自动保存' : '引用或上传后自动保存') : coveredState ? '' : moduleDraftSaved ? '当前板块草稿已保存' : '当前板块尚未确认' }}</span>
+        <span role="status" class="save-status" :class="{ unsaved: dirty }">{{ dirty ? '当前修改尚未保存' : formRef?.needsRelationCheck ? '待核实制造件关系' : formRef?.autoSaveBom ? (moduleDraftSaved ? 'BOM 已自动保存' : '引用或上传后自动保存') : coveredState ? '' : moduleDraftSaved ? '当前板块草稿已保存' : '当前板块尚未确认' }}</span>
         <div class="action-buttons">
           <el-button v-if="!assignedDirectEntry && activeStep > 0" :disabled="busy" @click="selectModule(visibleEditableScope[activeStep - 1])">上一步</el-button>
           <el-button v-if="financePackage" type="primary" :loading="busy" :disabled="loading || !dirty || !formRef?.canSave" @click="save(false)">保存</el-button>
-          <el-button v-else-if="editable && needsSave && (!formRef?.autoSaveBom || dirty)" :loading="busy" :disabled="loading || !formRef?.canSave" @click="save(false)">保存草稿</el-button>
+          <el-button v-else-if="editable && (needsSave || returnedDraft) && !formRef?.needsRelationCheck && (!formRef?.autoSaveBom || dirty)" :loading="busy" :disabled="loading || !formRef?.canSave" @click="save(false, returnedDraft)">保存草稿</el-button>
           <el-button v-if="!assignedDirectEntry && !financePackage" :type="directEntry && confirmationReady ? 'default' : 'primary'" :loading="busy" :disabled="loading || needsSave && !formRef?.canSave" @click="save(true)">{{ nextActionLabel }}</el-button>
           <el-button v-if="directEntry && !pendingVacuumApproval" type="primary" :loading="confirming" :disabled="loading || busy || dirty || !assignedDirectEntry && !confirmationReady" @click="confirmSave">提交补录并生效</el-button>
         </div>
@@ -94,7 +94,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { fetchTechnicalDataTask, openTechnicalMaterialGaps, fetchTechnicalDataWorkflow, fetchTechnicalDataDocument, validateTechnicalDataTask, saveAdminTechnicalDataForQuote, checkTechnicalDataBomPrices, previewTechnicalData } from '../../api/technicalDataTasks'
-import { compressorPriceOnly, isDrawingRawAlert, isJjbFeeProfile, TECHNICAL_DATA_MODULES, moduleName as originalModuleName, findModule, canEditTechnicalModule, nextTechnicalModule, needsBomPriceCheck, isCompleteBomCovered } from '../../utils/technicalDataWorkbench'
+import { compressorPriceOnly, isDrawingRawAlert, isJjbFeeProfile, TECHNICAL_DATA_MODULES, moduleName as originalModuleName, findModule, canEditTechnicalModule, nextTechnicalModule, needsGalleryDraftReview, needsBomPriceCheck, isCompleteBomCovered } from '../../utils/technicalDataWorkbench'
 import { currentTechnicalPresentation, startTechnicalSourceRefresh } from '../../utils/technicalDataCurrentSources'
 import { showErrorOnce } from '../../utils/errorHandler'
 import { matchesFeeTask } from '../../utils/quoteProductFeeEntry'
@@ -182,17 +182,18 @@ const hasCmsPower = module => module?.requirementReasonCode === 'CMS_AUXILIARY_W
 const cmsPower = computed(() => hasCmsPower(activeState.value))
 const coveredState = computed(() => cmsPower.value || isCompleteBomCovered(activeState.value) || activeModule.value === 'BOM'
   && scope.value.filter(isBomModule).length > 0 && scope.value.filter(isBomModule).every(code => isCompleteBomCovered(findModule(product.value, code))))
+const returnedDraft = computed(() => activeState.value?.moduleStatus === 'RETURNED' && activeState.value.currentVersionId != null)
 const moduleDraftSaved = computed(() => {
   const modules = (activeModule.value === 'BOM' ? editableScope.value.filter(isBomModule) : [activeModule.value])
     .map(code => findModule(product.value, code))
-  // 已退回的原资料可随本轮已重新确认的板块一起提交。
-  const canReuseReturned = directEntry.value || activeModule.value === 'BOM' && nextModule.value
-    || editableScope.value.some(code => findModule(product.value, code)?.moduleStatus === 'READY')
+  // 退回时已恢复上次资料。未改动可逐步查看，是否可提交由工作台复核。
+  if (activeModule.value === 'PROFILE' && !returnedDraft.value && product.value?.profile?.plateMaterial?.sourceChanged) return false
   return modules.length > 0 && modules.every(module => isCompleteBomCovered(module) || module?.currentVersionId != null
-    && (['READY', 'EDITING'].includes(module.moduleStatus) || canReuseReturned && module.moduleStatus === 'RETURNED'))
+    && ['READY', 'EDITING', 'RETURNED'].includes(module.moduleStatus))
 })
-const needsSave = computed(() => !coveredState.value && (dirty.value || !moduleDraftSaved.value))
+const needsSave = computed(() => !coveredState.value && (dirty.value || formRef.value?.needsRelationCheck || !moduleDraftSaved.value))
 const nextActionLabel = computed(() => {
+  if (formRef.value?.needsRelationCheck) return nextModule.value ? '核实并下一步' : '核实并检查资料'
   if (formRef.value?.autoSaveBom && !dirty.value) return nextModule.value ? '下一步' : '检查资料'
   if (nextModule.value) return needsSave.value ? '保存并下一步' : '下一步'
   if (!needsSave.value) return '检查资料'
@@ -259,12 +260,13 @@ const formKey = computed(() => `${props.taskId}:${activeModule.value}:${props.su
 
 function moduleName(code) { return isBomModule(code) ? 'BOM补录' : originalModuleName(code) }
 function moduleStatus(code) {
+  if (code === 'BOM' && formRef.value?.needsRelationCheck) return '制造件关系待核实'
   const saved = findModule(product.value, code)
   if (!props.submissionId && !['FROZEN', 'SUBMITTED', 'APPROVED'].includes(saved?.moduleStatus) && (inputPending.value || checkingSources.value)) return '待检查'
   if (sourceError.value && !props.submissionId && !['FROZEN', 'SUBMITTED', 'APPROVED'].includes(saved?.moduleStatus)) return '检查失败'
   const current = !props.submissionId && !['FROZEN', 'SUBMITTED', 'APPROVED'].includes(saved?.moduleStatus) && currentCheck.value?.modules?.find(module => module.type === code)
   if (current) return currentTechnicalPresentation(current).label
-  if (code === 'BOM') return BOM_MODULE_CODES.filter(type => scope.value.includes(type) && (type !== 'MANUFACTURING' || !hasCompleteBom(product.value))).map(type => `${type === 'DRAWING_BOM' ? '明细' : '图库制造件'}：${moduleStatus(type)}`).join(' · '); return ({ PENDING: '待处理', EDITING: '填写中', READY: '已补齐', FROZEN: '待确认', SUBMITTED: '已提交', APPROVED: '已提交', RETURNED: '待修改' })[findModule(product.value, code)?.moduleStatus] || '待处理' }
+  if (code === 'BOM') return BOM_MODULE_CODES.filter(type => scope.value.includes(type) && (type !== 'MANUFACTURING' || !hasCompleteBom(product.value))).map(type => `${type === 'DRAWING_BOM' ? '明细' : '图库制造件'}：${moduleStatus(type)}`).join(' · '); return ({ PENDING: '待处理', EDITING: '填写中', READY: '已补齐', FROZEN: '待确认', SUBMITTED: '已提交', APPROVED: '已提交', RETURNED: '已退回' })[findModule(product.value, code)?.moduleStatus] || '待处理' }
 async function load(autoCheck = true, reconcileGaps = false, fresh = false) {
   const current = ++generation
   loading.value = true
@@ -279,13 +281,14 @@ async function load(autoCheck = true, reconcileGaps = false, fresh = false) {
     }
     const financeOnly = state.canViewSupplementOverview && !state.canAdminister && state.editableModules?.includes('PACKAGE')
     if (reconcileGaps && !financeOnly && !props.productFeeScope && !props.submissionId && detail.externalTaskStatus === 'PUBLISHED'
-        && state.editableModules?.length && detail.products[0]?.modules.some(module =>
+        && state.editableModules?.length && (needsGalleryDraftReview(detail.products[0], state.editableModules)
+        || detail.products[0]?.modules.some(module =>
           module.moduleType === 'AUXILIARY' && state.editableModules.includes('AUXILIARY')
           || !module.currentVersionId && !module.assigneeUserId && (
             !module.required && ['PROFILE', 'AUXILIARY', 'SOLDER'].includes(module.moduleType)
             || module.requirementReasonCode?.startsWith('SHARED_MODULE_')
             || ['PRICE_SHARED_SAVED', 'PRICE_WAIT_ORIGINAL_OWNER'].includes(module.requirementReasonCode)
-            || module.required && module.moduleStatus === 'PENDING' && module.sourceAvailability === 'MISSING'))) {
+            || module.required && module.moduleStatus === 'PENDING' && module.sourceAvailability === 'MISSING')))) {
       // Older APIs can read the assigned task without supporting this optional follow-up.
       const added = await openTechnicalMaterialGaps(detail.id).catch(cause => {
         if (cause?.httpStatus === 404) return []
@@ -442,9 +445,9 @@ async function refresh() {
   }
   await sourceRefresh.check()
 }
-async function save(next) {
+async function save(next, saveReturned = false) {
   if (!editable.value || loading.value || busy.value) return
-  if (!needsSave.value) {
+  if (!needsSave.value && !saveReturned) {
     if (next) await afterSave({ next })
     return
   }

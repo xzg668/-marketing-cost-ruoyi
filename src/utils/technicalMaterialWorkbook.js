@@ -1,5 +1,5 @@
 import { packageTemplate, packageCostSheet, packageInputSheet, packageWidths } from './technicalPackageSheet.js'
-import { packageItemKey, packageRow, systemPackageOrigin } from './technicalDataPackage.js'
+import { packageCodePlaceholder, packageItemKey, packageRow, systemPackageOrigin } from './technicalDataPackage.js'
 import { solderRow } from './technicalDataSolder.js'
 
 const layouts = {
@@ -28,7 +28,7 @@ export async function materialWorkbook(type) {
   const pkg = type === 'PACKAGE'
   const data = XLSX.utils.aoa_to_sheet(pkg ? [
     [sheet], ['母件底数 *', ''],
-    ['在 B2 填母件底数，从第 5 行填写子件。有料号可只填料号和原始用量，无料号请补齐 † 列。'],
+    ['在 B2 填母件底数，从第 5 行填写子件。料号为空或填「/」时，请补齐 † 列，按型号／图号取价。'],
     columnsRow,
   ] : [columnsRow])
   data['!cols'] = (pkg ? packageWidths : columns.map(() => 22)).map(wch => ({ wch }))
@@ -178,12 +178,16 @@ export async function readMaterialWorkbook(type, file, lookup, context = {}) {
         if (parentBaseQuantity && base !== parentBaseQuantity) fail(0, '与前面行的底数不一致')
         parentBaseQuantity = base
       }
+      const placeholder = packageCodePlaceholder(code)
+      if ((!code || placeholder) && (!values[5] || packageCodePlaceholder(values[5]))) {
+        fail(5, '无有效料号，请填写型号／图号')
+      }
       if (code && values[3] && values[4]) {
         row = packageRow({ componentMaterialNo: code, unit: values[3], componentName: values[4],
           componentModel: values[5], componentSpec: values[6], evidence: { kind: 'UPLOAD_CODE' } })
       } else if (isCost && (!values[3] || !values[4])) {
         fail(values[3] ? 4 : 3, '请保留费用明细中的原子件资料')
-      } else if (code) {
+      } else if (code && !placeholder) {
         let material
         try { material = await exactPackageMaterial(find, code) } catch (error) { fail(1, error.message) }
         row = packageMasterRow(material)

@@ -38,13 +38,13 @@ test('退回后只提示自己待重新提交的产品，保留他人审批状�
   const document = { lastSubmission: { status: 'SUCCESS' }, tasks: [task(1, [module(7, 'APPROVED'), module(8, 'RETURNED')])] }
   assert.equal(personalPendingProductCount(document, 7), 0)
   assert.equal(technicalSubmissionMessage(document, 7), '本人资料已提交，等待 OA 审批。')
-  assert.match(technicalSubmissionMessage(document, 8), /部分资料需要修改/)
+  assert.match(technicalSubmissionMessage(document, 8), /待处理/)
 })
 test('上一批已提交、本轮只退一款，保存并校验通过后不能仍提示待修改', () => {
   const document = { lastSubmission: { status: 'SUCCESS' }, canSubmit: true,
     progress: { totalProducts: 1, readyTaskIds: [2], issues: {} },
     tasks: [task(1, [module(7, 'SUBMITTED')]), task(2, [module(7, 'READY'), module(7, 'RETURNED')])] }
-  assert.equal(technicalSubmissionMessage(document, 7), '本轮退回的产品已补齐，可以重新提交。')
+  assert.match(technicalSubmissionMessage(document, 7), /可以重新提交/)
 })
 test('无独立模块负责人时使用任务负责人，非补录板块不计入提交', () => {
   const document = { tasks: [task(1, [module(null, 'READY'), module(7, 'PENDING', false)]), task(2, [module(7, 'APPROVED')])] }
@@ -78,9 +78,12 @@ test('OA 退回待确认时优先提示核算员处理，不再把上一次提�
   assert.match(message, /退回待确认.*原资料.*核算员/)
   assert.doesNotMatch(message, /等待 OA 审批/)
 })
-test('已退回批次明确提示继续修改和重提，不沿用成功提示', () => {
+test('退回后是否能交以当前校验为准，允许不做修改', () => {
   const document = { lastSubmission: { status: 'RETURNED' }, tasks: [task(1, [module(7, 'RETURNED')])] }
-  assert.match(technicalSubmissionMessage(document, 7), /已退回，待修改/)
+  assert.match(technicalSubmissionMessage(document, 7), /已退回.*待处理/)
+  assert.doesNotMatch(technicalSubmissionMessage(document, 7), /待修改|修改保存后/)
+  document.canSubmit = true
+  assert.match(technicalSubmissionMessage(document, 7), /可以重新提交.*(无需修改|无需保存|未修改|原资料)/)
   assert.doesNotMatch(technicalSubmissionMessage(document, 7), /已提交|等待 OA 审批/)
 })
 

@@ -128,3 +128,62 @@ test('同料号两处接管按所属部件和原图行区分，保存其中一�
   nodes[0].parentSourceSequence = 'G1:R4'
   assert.equal(drawingLocations(nodes).get('5').path, '阀体部件 / 接管部件')
 })
+
+test('valid current BOM solder retires only the open solder action and leaves its saved draft intact', async () => {
+  const { hasEditableModuleDraft } = await import('../src/utils/technicalBomWorkbench.js')
+  const { isTechnicalModuleStatusOnly } = await import('../src/utils/technicalDataWorkbench.js')
+  const modules = ['PACKAGE', 'SOLDER'].map(moduleType => ({ moduleType, required: true, currentVersionId: 402,
+    moduleStatus: 'READY', requirementReasonCode: 'BARE_GALLERY_MATERIAL_MISSING' }))
+  const check = { type: 'SOLDER', state: 'AVAILABLE', reasonCode: 'BOM_SOLDER_AVAILABLE' }
+  const product = { oaFormItemId: 1415, accountingMonth: '2026-12', modules,
+    currentCheck: { identity: { quoteItemId: 1415, month: '2026-12' }, modules: [check] } }
+  const row = { taskId: 310, product, editableModules: ['PACKAGE', 'SOLDER'] }
+  assert.equal(isTechnicalModuleStatusOnly(product, 'SOLDER'), true)
+  assert.equal(hasEditableModuleDraft(row, 'SOLDER'), false)
+  assert.equal(hasEditableModuleDraft(row, 'PACKAGE'), true)
+  assert.equal(modules[1].currentVersionId, 402)
+  for (const state of ['MISSING', 'ERROR', 'WAITING']) {
+    check.state = state
+    assert.equal(hasEditableModuleDraft(row, 'SOLDER'), true)
+  }
+  check.state = 'AVAILABLE'
+  product.currentCheck.identity.month = '2026-11'
+  assert.equal(hasEditableModuleDraft(row, 'SOLDER'), true)
+})
+
+test('图库换版后当前制造件均有下级时，可用新关系替换旧原料，缺项和仍在使用的原料不得清空', async () => {
+  const { canConfirmDrawingRelations, pendingDrawingNodes } = await import('../src/utils/technicalBomWorkbench.js')
+  const state = { editable: true, expectedVersion: 8, bomComposed: false,
+    source: { sourceVersionId: 18, fingerprint: 'new', nodes: [
+      { state: 'DRAWING_READY' }, { state: 'U9_READY', sourceNodeId: 4, existingChildren: [{ materialCode: 'A' }] }] },
+    saved: { evidence: { drawingSourceVersionId: 17, sourceFingerprint: 'old' },
+      items: [{ sourceVersionId: 17, parentSourceNodeId: '7' }, { sourceVersionId: 17, parentSourceNodeId: '8' }] },
+    issues: ['图库料号或下级 BOM 已变化，请重新核实制造件资料'] }
+  assert.deepEqual(pendingDrawingNodes(state), [])
+  assert.equal(canConfirmDrawingRelations(state), true)
+  for (const status of ['ERROR', 'WAIT_FINANCE', 'RECIPE_NEEDED', 'SUPPLY_NEEDED', 'MISSING_RAW']) {
+    assert.equal(canConfirmDrawingRelations({ ...state, source: { ...state.source, nodes: [...state.source.nodes, { state: status }] } }), false)
+  }
+  for (const change of [{ editable: false }, { historical: true }, { issues: [], bomComposed: true },
+    { source: { ...state.source, nodes: [] } }, { source: { ...state.source, unavailableReason: '未读取' } },
+    { source: { ...state.source, sourceVersionId: 17, fingerprint: 'old' } },
+    { saved: { ...state.saved, items: [{ sourceVersionId: 18, parentSourceNodeId: '4' }] } }]) {
+    assert.equal(canConfirmDrawingRelations({ ...state, ...change }), false)
+  }
+})
+
+test('展示已带出的下级时按当前图库位置区分同料，保留直接母件、用量与底数', async () => {
+  const { drawingRelationRows } = await import('../src/utils/technicalBomWorkbench.js')
+  const a = { nodeKey: 'A', materialName: '组件', materialCode: 'A1', qtyPerParent: 1, unit: '件' }
+  const raw = { nodeKey: 'B', parentNodeKey: 'A', materialName: '铜带', materialCode: 'B1', qtyPerParent: '0.000015', parentBaseQty: 3, unit: '千克' }
+  const nodes = [
+    { sourceNodeId: 1, state: 'DRAWING_READY', name: '部件' },
+    { sourceNodeId: 4, state: 'U9_READY', name: '甲', parentMaterialNo: 'T1', existingChildren: [a, raw] },
+    { sourceNodeId: 7, state: 'U9_READY', name: '乙', parentMaterialNo: 'T2', existingChildren: [{ ...raw, parentNodeKey: null }] },
+    { sourceNodeId: 8, state: 'ERROR', existingChildren: [a] },
+  ]
+  assert.deepEqual(drawingRelationRows(nodes).map(row =>
+    [row.node.sourceNodeId, row.parentName, row.parentCode, row.child.materialCode, row.child.qtyPerParent, row.child.parentBaseQty]), [
+    [4, '甲', 'T1', 'A1', 1, undefined], [4, '组件', 'A1', 'B1', '0.000015', 3], [7, '乙', 'T2', 'B1', '0.000015', 3],
+  ])
+})

@@ -87,3 +87,9 @@ test('人员更新未知必须由原报价员核实，节点退回未知不能�
   assert.match(returnMessage({ status: 'UNKNOWN', step: 'PEOPLE' }), /原报价员核实OA更新成功/)
   assert.doesNotMatch(returnMessage({ status: 'UNKNOWN', step: 'REJECT' }), /可继续/)
 })
+
+test('退回成功后说明原资料可复用，不要求修改才允许提交', () => {
+  const message = returnMessage({ status: 'SUCCESS' })
+  assert.match(message, /退回成功.*重新提交/)
+  assert.doesNotMatch(message, /待修改|修改后/)
+})

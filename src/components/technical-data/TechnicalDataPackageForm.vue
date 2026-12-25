@@ -26,7 +26,7 @@
           </template>
           <template #instructions>
             <template v-if="financeAdjustment">请上传本产品的「包装费用明细」，可调整底数、用量和单价，仍由原办理人提交审批。</template>
-            <template v-else>也可上传填好的「包装费用明细」。无料号时按型号／图号查价。</template>
+            <template v-else>也可上传填好的「包装费用明细」。料号为空或填「/」时，请填型号／图号，系统按该编号查价。</template>
             <template v-if="showCosts">请核对 H 列单价后保存。本单包装补录价经确认后生效，无需在「价格」重复填写。</template>
           </template>
         </TechnicalMaterialUpload>

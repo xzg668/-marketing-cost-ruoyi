@@ -15,7 +15,9 @@
     </el-form-item>
     </div>
     <p v-if="!plate && ['FROZEN', 'SUBMITTED', 'APPROVED'].includes(draft.versionStatus)" class="material-note">该历史版本未采集板片材质。</p>
-    <el-alert v-if="plate?.sourceChanged" title="板片材质来源已变化，请核对当前判定后重新保存。" type="warning" :closable="false" show-icon>
+    <el-alert v-if="plate?.sourceChanged" :title="findModule(product, 'PROFILE')?.moduleStatus === 'RETURNED'
+      ? '当前材质判定已变化。原样提交沿用上次的材质，保存产品资料将采用当前判定。'
+      : '板片材质来源已变化，请核对当前判定后重新保存。'" type="warning" :closable="false" show-icon>
       <p>上次保存：{{ plate.saved?.material || '不适用' }}。当前{{ plate.mode === 'HIDDEN' ? '无需填写此项' : plate.mode === 'CONFIG_LOCKED' ? '按对照表自动带出' : '需选择板片材质' }}。</p>
     </el-alert>
     </template>
@@ -37,7 +39,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { saveTechnicalDataProfile, fetchTechnicalDataTask } from '../../api/technicalDataTasks'
-import { PRODUCT_PROPERTY_OPTIONS, validateTechnicalDataProfile, isJjbFeeProfile } from '../../utils/technicalDataWorkbench'
+import { PRODUCT_PROPERTY_OPTIONS, validateTechnicalDataProfile, isJjbFeeProfile, findModule } from '../../utils/technicalDataWorkbench'
 import { PLATE_MATERIAL_OPTIONS, profileDraft, technicalProfilePayload, validatePlateMaterial, refreshProfilePlateMaterial } from '../../utils/technicalDataPlateMaterial'
 import { showErrorOnce } from '../../utils/errorHandler'
 

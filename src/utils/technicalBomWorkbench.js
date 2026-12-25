@@ -1,4 +1,4 @@
-import { drawingRawIssue, TECHNICAL_DATA_MODULES, canEditTechnicalModule, findModule, modulePresentation, unassignedModulePresentation, isCompleteBomCovered } from './technicalDataWorkbench.js'
+import { drawingRawIssue, isTechnicalModuleStatusOnly, TECHNICAL_DATA_MODULES, canEditTechnicalModule, findModule, modulePresentation, unassignedModulePresentation, isCompleteBomCovered } from './technicalDataWorkbench.js'
 
 // BOM is a presentation group. Assignment, ownership and submitted version IDs remain per module.
 export const BOM_MODULE_CODES = Object.freeze(['DRAWING_BOM', 'MANUFACTURING'])
@@ -12,6 +12,7 @@ export function hasEditableModuleDraft(row, column) {
   return row?.taskId != null && row.product.modules.some(module =>
     (module.moduleType === column || column === 'BOM' && isBomModule(module.moduleType))
     && module.required && module.currentVersionId != null && !isCompleteBomCovered(module)
+    && !isTechnicalModuleStatusOnly(row.product, module.moduleType)
     && !module.sourceReference?.startsWith('TECH_SHARED:')
     && canEditTechnicalModule(row, module.moduleType, module.moduleStatus))
 }
@@ -132,10 +133,32 @@ export function pendingDrawingNodes(state) {
     || node.state === 'MISSING_RAW' && !completed.has(String(node.sourceNodeId)))
 }
 
+// 只展示当前制造件实际采用的下级。相同料号可能分属不同母件，不能按料号合并。
+export function drawingRelationRows(nodes = []) {
+  return nodes.filter(node => node.state === 'U9_READY').flatMap(node => {
+    const children = node.existingChildren || []
+    const byKey = new Map(children.map(child => [child.nodeKey, child]))
+    return children.map(child => {
+      const parent = byKey.get(child.parentNodeKey)
+      return { node, child, parentName: parent?.materialName || node.name, parentCode: parent?.materialCode || node.parentMaterialNo }
+    })
+  })
+}
+
+export function previousDrawingInputs(state) {
+  const saved = state?.saved
+  const current = state?.source?.sourceVersionId
+  const prior = saved?.evidence?.drawingSourceVersionId
+  return current && prior && String(current) !== String(prior) && (saved.supplies?.length || saved.items?.length) ? saved : null
+}
+
 export function canConfirmDrawingRelations(state) {
   const source = state?.source
+  // 空原料保存只能替换已换版的旧行，仍需人工用料的节点继续逐项办理。
+  const previous = previousDrawingInputs(state)
+  const oldRows = previous?.items?.every(item => String(item.sourceVersionId) === String(previous.evidence.drawingSourceVersionId))
   return Boolean(state?.editable && !state.historical && source?.sourceVersionId && source.fingerprint
-    && !source.unavailableReason && source.nodes?.length && !state.saved?.items?.length
+    && !source.unavailableReason && source.nodes?.length && (!state.saved?.items?.length || oldRows)
     && (state.issues?.length || !state.bomComposed)
     && source.nodes.every(node => ['DRAWING_READY', 'U9_READY', 'PURCHASE'].includes(node.state)))
 }

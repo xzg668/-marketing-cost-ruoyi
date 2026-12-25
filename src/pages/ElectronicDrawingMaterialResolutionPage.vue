@@ -3,7 +3,7 @@
     <header class="page-head">
       <div>
         <el-button class="back-button" link :icon="ArrowLeft" @click="returnToQuote()">{{ returnToCosting ? '返回产品 BOM' : '返回报价单' }}</el-button>
-        <h1>为电子图库物料选择 U9 料号</h1>
+        <h1>{{ recipes.length ? '确认图库料号和配方用量' : '为电子图库物料选择 U9 料号' }}</h1>
         <p>{{ oaNo }} · 图号 {{ state.electronicDrawingNo || '-' }}</p>
       </div>
       <el-button :loading="loading" @click="loadState">刷新</el-button>
@@ -15,6 +15,19 @@
       共 {{ state.totalCount || 0 }} 个物料，{{ state.autoMatchedCount || 0 }} 个已自动匹配，
       {{ state.manuallySelectedCount || 0 }} 个已保存；还剩 {{ pendingElectronicDrawingItems(state).length }} 个需要选择。
     </el-alert>
+
+    <div v-if="recipes.length" class="recipe-summary">
+      <div>
+        <div v-for="row in recipes" :key="row.sourceNodeId">
+          <strong>{{ row.sourceName }}</strong>
+          <span v-for="part in row.recipeComponents" :key="part.model">
+            {{ part.materialNo || part.model }} · {{ part.quantityPerParent ?? '待填用量' }} {{ part.unit }}
+          </span>
+        </div>
+      </div>
+      <DrawingRecipeUsage :state="state" :product-model="state.electronicDrawingNo"
+        :disabled="saving || isCorrecting || !!selectedCount" @saved="recipeSaved" />
+    </div>
 
     <div v-if="pendingItems.length" class="resolution-workspace">
       <aside class="pending-panel">
@@ -196,7 +209,7 @@
           <el-table-column label="操作" width="110"><template #default="{ row }">
             <el-button v-if="canOpenSupplement && row.processingState === 'SUPPLY_NEEDED'" link type="primary"
               @click="supplement(row)">去 BOM 补录</el-button>
-            <el-button v-if="row.canModify" v-hasPermi="['ingest:quote:cost-run:execute']"
+            <el-button v-if="row.canModify && !row.recipeComponents?.length" v-hasPermi="['ingest:quote:cost-run:execute']"
               link type="primary" @click="editMaterial(row)">修正 BOM</el-button>
           </template></el-table-column>
         </el-table>
@@ -227,6 +240,7 @@
 </template>
 
 <script setup>
+import DrawingRecipeUsage from '../components/quotation/DrawingRecipeUsage.vue'
 import { hasMultipleDrawingMaterials } from '../utils/drawingPreparation'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -265,6 +279,12 @@ function supplement(row) {
   router.push({ path: '/collaboration/tasks', query: { oaNo: oaNo.value, oaFormItemId: itemId.value,
     accountingMonth: accountingMonth.value, sourceNodeId: String(row.sourceNodeId), drawingSupply: '1',
     drawingVersion: String(state.value.sourceVersionId) } })
+}
+const recipes = computed(() => state.value.items.filter(row => row.recipeComponents?.length && row.processingState !== 'EXCLUDED'))
+function recipeSaved(result) {
+  if (result.bomPublished) return returnToQuote('resolved')
+  state.value = result
+  selectItem(pendingItems.value[0])
 }
 const activeNodeId = ref('')
 const selectionDraft = reactive({})
@@ -331,7 +351,7 @@ async function loadState() {
     }
     const requestedItem = state.value.items?.find(item =>
       String(item.sourceNodeId) === String(route.query.sourceNodeId || ''))
-    if (requestedItem?.canModify) {
+    if (requestedItem?.canModify && !requestedItem.recipeComponents?.length) {
       editMaterial(requestedItem)
       return
     }
@@ -358,7 +378,7 @@ function selectItem(item) {
 }
 
 function editMaterial(item) {
-  if (!item.canModify) return
+  if (!item.canModify || item.recipeComponents?.length) return
   editingNodeId.value = String(item.sourceNodeId)
   selectItem(item)
   searchType.value = 'MATERIAL_CODE'
@@ -523,6 +543,10 @@ onMounted(loadState)
 </script>
 
 <style scoped>
+.recipe-summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; padding: 16px; background: white; border: 1px solid #dbe5ee; border-radius: 8px; line-height: 1.9; }
+.recipe-summary strong { display: inline-block; min-width: 64px; }
+.recipe-summary span { margin-left: 16px; white-space: nowrap; }
+
 .resolution-page {
   min-height: calc(100vh - 116px);
   padding-bottom: 86px;

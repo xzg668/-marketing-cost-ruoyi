@@ -13,9 +13,16 @@
     <template v-else>
     <el-alert v-if="bomState?.source?.state === 'UNCONFIRMED'" :title="bomState.source.message" type="warning" :closable="false" />
     <section v-if="taskView && manufacturing" class="task-list" aria-label="技术待补">
-      <h3>技术待补 <span>{{ pendingNodes.length }} 项</span></h3>
+      <h3 v-if="needsRelationCheck">核对制造件用料</h3>
+      <h3 v-else>技术待补 <span>{{ pendingNodes.length }} 项</span></h3>
       <p v-if="manufacturing.source?.unavailableReason" role="alert">{{ manufacturing.source.unavailableReason }}</p>
-      <p v-else-if="!pendingNodes.length && !completedInputs.length" role="status">当前没有待技术填写的节点。</p>
+      <div v-else-if="needsRelationCheck" class="relation-review">
+        <p role="status">{{ previousDrawingDraft ? '图库已更新，当前制造件无需另填原料。核实后将按当前关系保存，替换旧稿中的制造件用料。' : '当前制造件无需另填原料，请核对下级关系后保存。' }}</p>
+        <el-button type="primary" :disabled="busy" @click="confirmRelations(false)">重新核实制造件关系</el-button>
+      </div>
+      <p v-else-if="!pendingNodes.length && !completedInputs.length && !blockingMessages.length" role="status">
+        {{ relationRows.length ? '当前制造件已有下级用料，无需重复填写。' : '当前没有待技术填写的节点。' }}
+      </p>
       <div v-if="pendingNodes.length" class="task-head" aria-hidden="true">
         <span>零件</span><span>图号</span><span>{{ pendingNodes.some(node => node.recipeComponents?.length) ? '形态 / 配方组分' : '形态属性' }}</span><span>待补内容</span>
       </div>
@@ -35,14 +42,13 @@
         </template>
       </button>
       <p v-for="message in blockingMessages" :key="message" role="status">{{ message }}</p>
-      <el-button v-if="manufacturingEditable && canConfirmDrawingRelations(manufacturing)" :disabled="busy" @click="confirmRelations">重新核实制造件关系</el-button>
       <details v-if="previousDrawingDraft" class="completed-inputs">
         <summary>查看图库修正前保存的用料</summary>
         <p v-for="part in previousDrawingDraft.supplies" :key="part.sourceNodeId">
           {{ part.drawingNo }} · {{ part.itemNo }}<template v-if="part.quantityPerParent != null"> · 每份用量 {{ part.quantityPerParent }} {{ part.unit }}</template>
         </p>
         <p v-for="part in previousDrawingDraft.items" :key="part.itemKey">
-          {{ part.parentMaterialNo }} · {{ part.rawMaterialNo }} · 单件用量 {{ part.quantityPerParent }} {{ part.unit }}
+          {{ part.evidence?.parentName }} {{ part.parentMaterialNo }} · {{ part.rawMaterialNo }} · 单件用量 {{ part.quantityPerParent }} {{ part.unit }}
         </p>
       </details>
       <details v-if="completedInputs.length" class="completed-inputs" :open="!pendingNodes.length">
@@ -58,6 +64,23 @@
                 <td>{{ row.supply }}</td><td>{{ row.materialNo || '—' }}</td>
                 <td><el-button link type="primary" :disabled="busy" :aria-expanded="String(row.node.sourceNodeId) === String(activeNodeId)"
                   @click="toggle(row.node)">{{ String(row.node.sourceNodeId) === String(activeNodeId) ? '收起' : manufacturingTrial ? '试填' : manufacturingEditable ? '修改' : '查看' }}</el-button></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </details>
+      <details v-if="relationRows.length" class="completed-inputs" :open="!pendingNodes.length && !completedInputs.length">
+        <summary>当前制造件下级用料（{{ relationRows.length }} 行）</summary>
+        <div class="completed-table relation-table" tabindex="0" role="region" aria-label="当前制造件下级用料">
+          <table>
+            <thead><tr><th scope="col">直接母件 / 料号</th><th scope="col">下级物料 / 料号</th><th scope="col">用量</th><th scope="col">母件底数</th><th scope="col">图库位置</th></tr></thead>
+            <tbody>
+              <tr v-for="{ node, child, parentName, parentCode } in relationRows" :key="node.sourceNodeId + ':' + child.nodeKey">
+                <th scope="row">{{ parentName }}<small>{{ parentCode }}</small></th>
+                <td>{{ child.materialName }}<small>{{ child.materialCode }}</small></td>
+                <td>{{ technicalBomQuantity(child.qtyPerParent) }} {{ child.unit }}</td>
+                <td>{{ technicalBomQuantity(child.parentBaseQty ?? 1) }}</td>
+                <td>{{ node.drawingNo }}<small>{{ locations.get(String(node.sourceNodeId))?.position }} · {{ child.sourceU9BomId ? 'U9' : '已确认 BOM' }}</small></td>
               </tr>
             </tbody>
           </table>
@@ -111,7 +134,8 @@ import TechnicalDataDrawingForm from './TechnicalDataDrawingForm.vue'
 import TechnicalDataManufacturingForm from './TechnicalDataManufacturingForm.vue'
 import TechnicalCompleteBomForm from './TechnicalCompleteBomForm.vue'
 
-import { canConfirmDrawingRelations, drawingRecipeChildIds, drawingRecipePrice, drawingLocations, pendingDrawingNodes, supplyLabels } from '../../utils/technicalBomWorkbench'
+import { technicalBomQuantity } from '../../utils/technicalBomQuantity'
+import { canConfirmDrawingRelations, drawingRelationRows, previousDrawingInputs, drawingRecipeChildIds, drawingRecipePrice, drawingLocations, pendingDrawingNodes, supplyLabels } from '../../utils/technicalBomWorkbench'
 
 const props = defineProps({ productId: Number, oaNo: String, drawingEditable: Boolean, manufacturingEditable: Boolean, manufacturingTrial: Boolean,
   drawingVersionId: Number, manufacturingVersionId: Number, focusNodeId: String, focusVersion: String, historical: Boolean, priceEditable: Boolean, previewContext: Object, bomIssues: Array, sourceRevision: String })
@@ -124,12 +148,10 @@ const canFillManufacturing = computed(() => !props.historical && !manufacturing.
   && (props.manufacturingEditable || props.manufacturingTrial))
 const drawingRows = ref([])
 const savedComponents = computed(() => (manufacturing.value?.saved?.supplies || []).filter(part => part.quantityPerParent != null))
-const previousDrawingDraft = computed(() => {
-  const saved = manufacturing.value?.saved
-  const current = manufacturing.value?.source?.sourceVersionId
-  return current && saved?.evidence?.drawingSourceVersionId && String(current) !== String(saved.evidence.drawingSourceVersionId)
-    && (saved.supplies?.length || saved.items?.length) ? saved : null
-})
+const previousDrawingDraft = computed(() => previousDrawingInputs(manufacturing.value))
+const relationRows = computed(() => drawingRelationRows(manufacturing.value?.source?.nodes))
+const needsRelationCheck = computed(() => props.manufacturingEditable && activeNodeId.value == null
+  && !dirtyParts.drawing && !dirtyParts.manufacturing && canConfirmDrawingRelations(manufacturing.value))
 const dirtyParts = reactive({ drawing: false, manufacturing: false, complete: false })
 const busyParts = reactive({ drawing: false, manufacturing: false, source: false, complete: false, entry: false })
 const busy = computed(() => Object.values(busyParts).some(Boolean))
@@ -191,16 +213,18 @@ const blockingMessages = computed(() => {
     .map(node => [node.drawingNo, node.name, node.message].filter(Boolean).join(' · '))
   return [...new Set([...messages, ...(props.bomIssues || []).map(issue => issue.message).filter(Boolean)])]
 })
-async function confirmRelations() {
+async function confirmRelations(next) {
   const current = manufacturing.value
-  if (busy.value || dirtyParts.manufacturing || !props.manufacturingEditable || !canConfirmDrawingRelations(current)) return
+  if (busy.value || !needsRelationCheck.value) return
   setBusy('manufacturing', true)
   try {
     const checked = await saveTechnicalDataManufacturing(props.productId, {
       expectedVersion: current.expectedVersion, sourceVersionId: current.source.sourceVersionId,
       sourceFingerprint: current.source.fingerprint, items: [],
     })
-    await saved({ next: false, expectedVersion: checked.expectedVersion })
+    await saved({ next: next && !checked.issues?.length, expectedVersion: checked.expectedVersion })
+    if (checked.issues?.length) manufacturingError.value = checked.issues.join('；')
+    else ElMessage.success('制造件关系已核实并保存')
   } catch (cause) { manufacturingError.value = cause?.message || '制造件关系核实失败，请刷新后重试' }
   finally { setBusy('manufacturing', false) }
 }
@@ -307,7 +331,12 @@ async function saved(result) {
 }
 function completeSaved(result) { bomState.value = result; setDirty('complete', false); emit('saved', result) }
 const activeForm = computed(() => technicalPath.value ? completeForm.value : activeNodeId.value == null ? drawingForm.value : manufacturingForm.value)
-defineExpose({ autoSaveBom: technicalPath, getPreviewInputs: () => activeForm.value?.getPreviewInputs?.() || {}, save: next => activeForm.value?.save(next), canSave: computed(() => !busy.value && activeForm.value?.canSave) })
+defineExpose({
+  autoSaveBom: technicalPath, needsRelationCheck,
+  getPreviewInputs: () => activeForm.value?.getPreviewInputs?.() || {},
+  save: next => needsRelationCheck.value ? confirmRelations(next) : activeForm.value?.save(next),
+  canSave: computed(() => !busy.value && (needsRelationCheck.value || activeForm.value?.canSave)),
+})
 onBeforeUnmount(() => { generation++; entryGeneration++ })
 </script>
 
@@ -325,6 +354,11 @@ onBeforeUnmount(() => { generation++; entryGeneration++ })
 .task-row .shape-cell { color:#34475a; }
 .task-row:hover,.task-row[aria-expanded=true] { background:#edf4fa; }
 .task-row:focus-visible { outline:2px solid #225987; outline-offset:-2px; }
+.relation-review { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; background:#edf6fc; padding:12px; border-radius:6px; }
+.relation-review p { margin:0; font-size:14px; line-height:1.6; }
+.relation-table { max-height:380px; }
+.relation-table thead { position:sticky; top:0; }
+.relation-table td { font-variant-numeric:tabular-nums; }
 .completed-inputs { margin-top:12px; font-size:13px; }
 .completed-inputs summary { cursor:pointer; color:#536779; }
 .completed-table { margin-top:8px; overflow-x:auto; }

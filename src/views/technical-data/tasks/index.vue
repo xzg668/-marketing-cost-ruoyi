@@ -4,7 +4,7 @@
       <div>
         <h2>补录工作台</h2>
         <p class="viewer">当前查看：{{ user.nickName || user.username }}</p>
-        <p>{{ canViewSupplementOverview ? (isEntry ? '查看本单技术员已提交的资料。' : '分组勾选产品，每组选一名技术员，最后统一确认。退回时由原负责人办理。') : '请逐款保存资料。你负责的产品全部补齐后即可提交，无需等待其他技术员。' }}</p>
+        <p>{{ canViewSupplementOverview ? (isEntry ? '查看本单技术员已提交的资料。' : '分组勾选产品，每组选一名技术员，最后统一确认。退回时由原负责人办理。') : '你负责的产品全部补齐后即可提交，无需等待其他技术员。' }}</p>
         <p v-if="canAdminDirect">正常补录请分派给技术员；管理员可补录未分派产品，提交后直接生效用于核算，无需 OA 审批。</p>
       </div>
       <div class="actions">
@@ -17,7 +17,7 @@
       :refresh="load" :disabled="loading || submissionBusy || !!editorTaskId" @busy="submissionBusy = $event" @open-document="openDocument" />
     <div v-if="!entryDocument" class="task-overview" aria-label="补录任务统计">
       <div><span>{{ canViewSupplementOverview ? '补录产品' : '本人的补录任务' }}</span><b>{{ summary.total }}</b></div>
-      <div><span>待补录 / 待修改</span><b>{{ summary.pending }}</b></div>
+      <div><span>待补录 / 已退回</span><b>{{ summary.pending }}</b></div>
       <div><span>提交待确认</span><b>{{ summary.submitting }}</b></div>
       <div><span>已提交</span><b>{{ summary.submitted }}</b></div>
     </div>
@@ -107,6 +107,7 @@
             <small v-if="canManage && productOwners(row)" class="product-owner">负责人 {{ productOwners(row) }}</small>
             <el-button v-if="row.taskNo && !isUnassigned(row)" link type="primary" @click="open(row)">{{ row.taskNo }}</el-button>
             <small v-else-if="row.taskNo">{{ row.taskNo }}</small>
+            <small v-if="returnReasons[row.taskId]" class="source-warning">退回意见：{{ returnReasons[row.taskId] }}</small>
             <el-tag v-if="canManage && batch.mode === 'dispatch' && ownerOf(row)" class="planned-owner" closable
               :title="technicalDataPersonLabel(ownerOf(row)) + '，移除后可重新选人'" @close="removeOwner(row)">
               拟分给 {{ nameOf(ownerOf(row)) }}
@@ -154,7 +155,7 @@
             <div class="module-summary" :class="{ owned: row.assignedModules.includes(module.code), muted: !findModule(row.product, module.code)?.required }">
               <el-tag :type="modulePresentation(row.product, module.code, row.taskStatus).type" size="small">{{ modulePresentation(row.product, module.code, row.taskStatus).label }}</el-tag>
               <b v-if="!isTechnicalModuleStatusOnly(row.product, module.code)">{{ technicalModuleSummary(row.product, module.code) }}</b>
-              <small v-if="findModule(row.product, module.code)?.assigneeName">{{ findModule(row.product, module.code).assigneeName }}负责</small>
+              <small v-if="!isTechnicalModuleStatusOnly(row.product, module.code) && findModule(row.product, module.code)?.assigneeName">{{ findModule(row.product, module.code).assigneeName }}负责</small>
             </div>
           </el-tooltip>
           <div class="module-actions">
@@ -255,7 +256,7 @@ import TechnicalDataEntryPreviewDialog from '../../../components/technical-data/
 import { feeEntryRoute } from '../../../utils/quoteProductFeeEntry'
 import { currentTechnicalModule, startTechnicalSourceRefresh } from '../../../utils/technicalDataCurrentSources'
 import { showErrorOnce } from '../../../utils/errorHandler'
-import { compressorPriceOnly, findModule, moduleName, unassignedModulePresentation, modulePresentation, technicalModuleSummary, isTechnicalModuleStatusOnly, taskStatusLabel, taskStatusType, workbenchRowKey, canDispatchWorkbenchRow, canReturnRow, workbenchBatch, workbenchDispatchRow, needsBomPriceCheck, onlyVacuumPower, isTechnicalDataAdmin } from '../../../utils/technicalDataWorkbench'
+import { compressorPriceOnly, findModule, moduleName, unassignedModulePresentation, modulePresentation, technicalModuleSummary, isTechnicalModuleStatusOnly, taskStatusLabel, taskStatusType, workbenchRowKey, canDispatchWorkbenchRow, canReturnRow, workbenchBatch, workbenchDispatchRow, needsGalleryDraftReview, needsBomPriceCheck, onlyVacuumPower, isTechnicalDataAdmin } from '../../../utils/technicalDataWorkbench'
 
 import { TECHNICAL_WORKBENCH_COLUMNS, bomEntryModule, bomModuleStates, hasEditableModuleDraft, isBomModule } from '../../../utils/technicalBomWorkbench.js'
 
@@ -276,6 +277,7 @@ const canAdminDirect = computed(() => canManage.value && isTechnicalDataAdmin(us
 const adminStarting = ref('')
 const personalDocuments = ref([]), documentError = ref(''), submissionBusy = ref(false)
 const entryDocument = computed(() => isEntry.value && !fixedSubmission.value ? personalDocuments.value[0] : null)
+const returnReasons = computed(() => Object.assign({}, ...personalDocuments.value.map(doc => doc.progress?.returnReasons)))
 const readyTasks = computed(() => new Set(personalDocuments.value.flatMap(doc => doc.progress?.readyTaskIds || [])))
 const storageKey = computed(() => `technical-data-product-workbench-state:${user.userId}:${user.businessUnitType}${scopedOaNo.value ? `:${scopedOaNo.value}:${scopedItemId.value || 'order'}:${scopedMonth.value}` : ''}`)
 const filters = reactive({ taskStatus: '', accountingMonth: '', keyword: '', current: 1 })
@@ -449,7 +451,8 @@ async function load(autoCheck = true, keepSelection = false) {
         let changed = false
         for (const row of rows) {
           if (row.externalTaskStatus !== 'PUBLISHED' || !row.editableModules?.length
-              || !row.product.modules.some(m => m.required && !m.currentVersionId && !m.assigneeUserId
+              || !needsGalleryDraftReview(row.product, row.editableModules)
+              && !row.product.modules.some(m => m.required && !m.currentVersionId && !m.assigneeUserId
                 && m.moduleStatus === 'PENDING' && m.sourceAvailability === 'MISSING'
                 && m.requirementReasonCode !== 'JJB_PRODUCT_FEES_REQUESTED')) continue
           const added = await openTechnicalMaterialGaps(row.id).catch(cause => {
@@ -582,7 +585,8 @@ function scopeLabel(row) {
       ? '新增待补项为' + row.editableModules.map(moduleName).join('、') + '，原资料已保留'
       : '请原管理员补齐新增资料'
   }
-  const modules = canViewSupplementOverview.value ? row.product.modules.filter(module => module.required).map(module => module.moduleType) : row.assignedModules
+  const assigned = canViewSupplementOverview.value ? row.product.modules.filter(module => module.required).map(module => module.moduleType) : row.assignedModules
+  const modules = assigned.filter(code => !isTechnicalModuleStatusOnly(row.product, code))
   return `${canViewSupplementOverview.value ? '本次' : '我负责'}：${modules.map(moduleName).join('、') || '无需补录'}`
 }
 function isUnassigned(row) { return !row.taskId || row.taskStatus === 'UNASSIGNED' }
@@ -590,7 +594,8 @@ function moduleReason(row, code) { return currentTechnicalModule(row.product, co
 function moduleAction(row, code) {
   if (findModule(row.product, code)?.sourceReference?.startsWith('TECH_SHARED:')) return '查看原资料'
   if (!canViewSupplementOverview.value && !row.assignedModules.includes(code)) return ''
-  if (canManage.value && code === 'DRAWING_BOM' && ['DRAWING_SOURCE_AVAILABLE', 'DRAWING_SOURCE_PENDING'].includes(findModule(row.product, code)?.requirementReasonCode)) return '查看图库 BOM'
+  if (canManage.value && code === 'DRAWING_BOM' && (isUnassigned(row) || !findModule(row.product, code)?.required)
+    && ['DRAWING_SOURCE_AVAILABLE', 'DRAWING_SOURCE_PENDING'].includes(findModule(row.product, code)?.requirementReasonCode)) return '查看图库 BOM'
   if (isTechnicalModuleStatusOnly(row.product, code)) {
     return canAdminDirect.value && !isUnassigned(row) && currentTechnicalModule(row.product, code)?.state === 'MISSING' ? '查看填写页' : ''
   }
@@ -628,10 +633,7 @@ async function startAdmin(row, module) {
 }
 async function openBom(row) {
   const module = bomEntryModule(row, canViewSupplementOverview.value)
-  if (!module) return
-  if (moduleAction(row, module) === '查看原资料') return open(row, module)
-  if (!isUnassigned(row)) { persistState(); return openPanel(row.taskId, module) }
-  return open(row, module)
+  if (module) return open(row, module)
 }
 async function open(row, module) {
   if (submissionBusy.value) return
@@ -642,7 +644,7 @@ async function open(row, module) {
     return openPanel(sourceTaskId, module)
   }
   if (moduleAction(row, module) === '查看图库 BOM') {
-    return router.push({ path: `/ingest/quote-requests/${encodeURIComponent(row.oaNo)}/items/${row.product.oaFormItemId}/costing`, query: { tab: 'PRODUCT_DETAIL', drawingBom: '1' } })
+    return router.push({ path: `/ingest/quote-requests/${encodeURIComponent(row.oaNo)}/items/${row.product.oaFormItemId}/costing`, query: { tab: 'PRODUCT_DETAIL', drawingBom: '1', periodMonth: row.accountingMonth } })
   }
   if (isUnassigned(row)) {
     if (canViewSupplementOverview.value && findModule(row.product, module)?.required && ['PROFILE', 'DRAWING_BOM', 'MANUFACTURING', 'PACKAGE', 'AUXILIARY', 'SOLDER', 'SALARY', 'NET_LOSS', 'PRICE'].includes(module)) {

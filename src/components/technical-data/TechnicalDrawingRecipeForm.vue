@@ -1,7 +1,15 @@
 <template>
   <section class="recipe" :aria-label="row.name + '组分用料'">
-    <h4>{{ row.name }} · 组分用料</h4>
+    <div class="recipe-heading">
+      <h4>{{ row.name }} · 组分用料</h4>
+      <TechnicalRecipeHistory v-if="editable && !trial && productId && parts.length === 2"
+        :product-id="productId" :parts="parts" :units="parts.map(unit)" :row="row" :state="state"
+        :disabled="saving" @apply="applyHistory" />
+    </div>
     <p>图纸原文 {{ row.specification }}</p>
+    <div v-if="reference" class="reference" role="status">
+      已引用 {{ reference }} 的用量，可直接保存或修改后保存。
+    </div>
     <div v-for="part in parts" :key="part.model" class="part">
       <strong>{{ part.model }}</strong>
       <label>U9 料号
@@ -38,10 +46,11 @@ import { fetchDrawingMaterialOptions, saveDrawingSupply } from '../../api/techni
 import { technicalBomQuantity } from '../../utils/technicalBomQuantity.js'
 import { drawingRecipePrice } from '../../utils/technicalBomWorkbench'
 import TechnicalMaterialLookup from './TechnicalMaterialLookup.vue'
+import TechnicalRecipeHistory from './TechnicalRecipeHistory.vue'
 
 const props = defineProps({ row: Object, state: Object, productId: Number, editable: Boolean, trial: Boolean, upload: Boolean })
 const emit = defineEmits(['dirty', 'busy', 'error', 'saved', 'accept'])
-const parts = ref([]), saving = ref(false), dirty = ref(false)
+const parts = ref([]), saving = ref(false), dirty = ref(false), reference = ref('')
 watch(() => props.row.recipeComponents, components => {
   parts.value = components.map(part => ({
     model: part.model, materialNo: part.materialNo || '', originalCode: part.materialNo,
@@ -50,6 +59,7 @@ watch(() => props.row.recipeComponents, components => {
     quantity: technicalBomQuantity(part.quantityPerParent),
   }))
   dirty.value = false
+  reference.value = ''
 }, { immediate: true })
 function unit(part) {
   if (!part.materialNo) return part.manualUnit.trim()
@@ -57,7 +67,15 @@ function unit(part) {
     || (part.materialNo === part.originalCode ? part.originalUnit : part.enteredUnit) || ''
 }
 function lookup(keyword) { return fetchDrawingMaterialOptions(props.productId, keyword) }
-function changed() { dirty.value = true; emit('error', ''); emit('dirty', true) }
+function changed() { reference.value = ''; dirty.value = true; emit('error', ''); emit('dirty', true) }
+function applyHistory(choice) {
+  if (!props.editable || props.trial || saving.value) return
+  const amounts = parts.value.map(part => choice.quantities[part.materialNo])
+  if (amounts.some(value => !value)) return
+  parts.value.forEach((part, index) => { part.quantity = amounts[index] })
+  changed()
+  reference.value = [choice.productCode, choice.productModel, choice.accountingMonth].filter(Boolean).join(' · ')
+}
 async function save(next = false) {
   if (props.trial || !props.editable || saving.value) return
   const components = parts.value.map(part => ({
@@ -90,6 +108,8 @@ defineExpose({ save, get editing() { return props.editable && (dirty.value || pr
 
 <style scoped>
 .recipe h4 { margin: 0; }
+.recipe-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.reference { color: var(--el-color-primary); margin-bottom: 8px; overflow-wrap: anywhere; }
 .recipe p { color: var(--el-text-color-secondary); overflow-wrap: anywhere; }
 .part { display: grid; grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); align-items: center; gap: 8px 16px; padding: 10px 0; border-top: 1px solid var(--el-border-color-lighter); }
 .part label { display: grid; gap: 4px; }

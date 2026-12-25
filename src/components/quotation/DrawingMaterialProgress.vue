@@ -29,7 +29,7 @@
           <el-table-column label="状态" min-width="115"><template #default="{ row }">{{ status[row.status] || '待核实' }}</template></el-table-column>
           <el-table-column v-if="sources" label="依据" min-width="170" show-overflow-tooltip prop="message" />
         </el-table>
-        <p v-else-if="!loading" role="status">{{ sources ? '当前尚无可查的用价物料。' : corrections.length ? '技术已提交联动公式，请财务核对上方明细。' : (errorCount ? '尚有物料取价失败，请重新检查。' : '当前已检查的物料没有待补价格。') }}</p>
+        <p v-else-if="!loading && (sources || !result.supplierPriceReviews?.length)" role="status">{{ sources ? '当前尚无可查的用价物料。' : corrections.length ? '技术已提交联动公式，请财务核对上方明细。' : (errorCount ? '尚有物料取价失败，请重新检查。' : '当前已检查的物料没有待补价格。') }}</p>
         <el-button v-if="!sources && priceRows.length && canSupplement" class="entry" type="primary" plain @click="$emit('supplement')">去补录缺价</el-button>
         <p v-if="!sources && errorCount && priceRows.length">{{ errorCount }} 项取价失败，详见取价来源。</p>
         <p v-if="!sources && financeCount">另有 {{ financeCount }} 项需确认来源或供货比例，详见取价来源。</p>
@@ -62,7 +62,9 @@ const priceRows = computed(() => {
   return sources.value ? demands : [...new Map(demands.filter(row => row.requiresEntry).map(row => [row.entryKey, row])).values()]
 })
 const errorCount = computed(() => demandsWithStatus.value.filter(row => row.status === 'ERROR').length)
-const financeCount = computed(() => new Set(demandsWithStatus.value.filter(row => ['WAIT_FINANCE_SOURCE', 'WAIT_FINANCE_RATIO'].includes(row.status)).map(row => row.entryKey)).size)
+const financeCount = computed(() => new Set(demandsWithStatus.value.filter(row =>
+  row.status === 'WAIT_FINANCE_SOURCE' || (row.status === 'WAIT_FINANCE_RATIO' && !props.result?.supplierPriceReviews?.length))
+  .map(row => row.entryKey)).size)
 const scopeText = computed(() => props.step === 'QUOTE_BOM'
   ? `当前可确定 ${props.result.materials.length} 条。正式明细生成前可在此查看。` : `按本单 ${props.result.month} 的已确定用料检查价格。`)
 </script>

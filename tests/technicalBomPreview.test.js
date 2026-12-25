@@ -46,6 +46,19 @@ test('existing BOM tasks and shared submitted sources retain their original task
   await h.openBom(value)
   assert.deepEqual(h.calls[1], { taskId: '78', module: 'DRAWING_BOM' })
 })
+test('assigned product with a complete gallery BOM opens its own drawing and month instead of the first required form', async () => {
+  const h = workbench(), value = row()
+  Object.assign(value, { taskId: 34, taskStatus: 'IN_PROGRESS', assignedModules: ['PROFILE'], editableModules: ['PROFILE'] })
+  Object.assign(value.product.modules[0], { required: false, moduleStatus: 'NOT_REQUIRED', requirementReasonCode: 'DRAWING_SOURCE_AVAILABLE' })
+  value.product.modules.push({ moduleType: 'PROFILE', required: true, moduleStatus: 'READY' })
+  await h.openBom(value)
+  assert.deepEqual(h.calls, [{ path: '/ingest/quote-requests/BOM-PREVIEW/items/12/costing',
+    query: { tab: 'PRODUCT_DETAIL', drawingBom: '1', periodMonth: '2026-11' } }])
+  const other = workbench(false)
+  await other.openBom(value)
+  assert.deepEqual(other.calls, [])
+})
+
 test('available drawing still opens its existing source and unrelated assignees gain no BOM entry', async () => {
   const h = workbench(), value = row()
   Object.assign(value.product.modules[0], { required: false, requirementReasonCode: 'DRAWING_SOURCE_AVAILABLE' })

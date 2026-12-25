@@ -66,3 +66,10 @@ test('material display is joined by review scope, keeps blank model and includes
   assert.match(component, /prop="specification" label="规格"/)
   assert.match(component, /prop="model" label="型号"/)
 })
+
+test('预览补齐表与选供绑定同一产品、月份、图纸版本和技术任务版本', async () => {
+  const f = downloadFixture(async () => response())
+  await f.run('OA', 1, '2026-12', { drawing: { sourceVersionId: 316, taskVersion: 56 } })
+  assert.equal(f.events.calls[0][0], '/api/v1/quote-requests/OA/items/1/supplier-price-reviews/export?periodMonth=2026-12&sourceVersionId=316&taskVersion=56')
+  assert.equal(f.events.clicks, 1)
+})

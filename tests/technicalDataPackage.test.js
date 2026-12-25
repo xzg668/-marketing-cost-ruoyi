@@ -60,3 +60,13 @@ test('manual model edits send one identity and restored reference retains its ex
   assert.equal(saved.sourceNodeId, 101)
   assert.equal(saved.quantity, '0.12345678')
 })
+
+test('重新打开带占位符的包装时以图号取价并保留已填单价', () => {
+  const source = { componentMaterialNo: '/', componentModel: 'BZ-S040A-02-109', unit: '只',
+    componentName: '瓦楞纸箱', quantity: 0.5, evidence: { kind: 'UPLOAD_CODE', confirmedUnitPrice: 2.933 } }
+  const item = packageRow(source)
+  const line = packagePayload('UPLOAD', { items: [item], parentBaseQuantity: '1' }, 1).items[0]
+  assert.equal(line.componentMaterialNo, source.componentModel)
+  assert.equal(line.confirmedUnitPrice, '2.933')
+  assert.equal(source.componentMaterialNo, '/')
+})

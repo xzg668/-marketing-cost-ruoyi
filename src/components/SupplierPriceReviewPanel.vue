@@ -23,7 +23,7 @@
       <el-table-column prop="model" label="型号" min-width="145" show-overflow-tooltip />
       <el-table-column prop="material" label="材质" min-width="120" show-overflow-tooltip />
       <el-table-column label="说明" min-width="235">
-        <template #default="{ row }">{{ canChoose(row) ? row.candidates.length + ' 家供应商报价不同，请选择主供或导入比率' : row.message }}</template>
+        <template #default="{ row }">{{ props.drawing ? '缺供货比率。' : '' }}{{ canChoose(row) ? row.candidates.length + ' 家供应商报价不同，请选择主供或导入比率' : row.message }}</template>
       </el-table-column>
       <el-table-column label="操作" width="225" fixed="right">
         <template #default="{ row }">
@@ -131,6 +131,7 @@ const props = defineProps({
   readonly: Boolean,
   canConfirm: Boolean,
   prepareNo: { type: String, default: '' },
+  drawing: Object,
 })
 const emit = defineEmits(['updated', 'refresh-gaps'])
 const selected = ref([])
@@ -186,7 +187,7 @@ async function exportRatios() {
     && scope === JSON.stringify([props.oaNo, String(props.itemId), props.periodMonth])
   try {
     await exportQuoteSupplierRatios(props.oaNo, props.itemId, props.periodMonth, {
-      signal: controller.signal, isCurrent,
+      signal: controller.signal, isCurrent, drawing: props.drawing,
     })
   } catch (error) {
     if (!controller.signal.aborted && isCurrent()) ElMessage.error(error.message || '导出失败，请重试')
@@ -290,6 +291,7 @@ async function confirm() {
       scopeKey: review.scopeKey,
       fingerprint: review.fingerprint,
       pricingDate: review.scope.pricingDate,
+      ...(props.drawing ? { drawing: props.drawing } : {}),
     })
     saved = quick
       ? [await selectQuoteSupplier(context.oaNo, context.itemId, { ...reference(quick), supplierCode: supplierCode.value })]
@@ -309,6 +311,14 @@ async function confirm() {
     showSaved(saved)
     checkedRows.value = []
     confirmVisible.value = false
+  }
+  if (props.drawing) {
+    // 预览阶段只重查已确定用料，正式生成物料后仍走原来的取价流程。
+    if (context.isCurrent()) {
+      if (hasNewApproval) beginImport()
+      else emit('refresh-gaps')
+    }
+    return
   }
   await reprice(saved, context, hasNewApproval, selected.value.some(highestCode))
 }
@@ -349,6 +359,7 @@ function retryReprice() {
 }
 
 async function restorePendingReprice() {
+  if (props.drawing) return
   const context = confirmationContext()
   if (props.readonly || !props.canConfirm || saving.value || repricing.value || pendingReviews.value.length
     || !context.oaNo || !context.itemId || !context.periodMonth) return
@@ -372,6 +383,10 @@ function beginImport(row) {
 async function onImported() {
   const context = importContext
   if (!context?.isCurrent() || props.readonly) return
+  if (props.drawing) {
+    emit('refresh-gaps')
+    return
+  }
   if (!context.purchase) {
     // 原新增审核已登记等待记录，由导入完成事件重新取价。
     refreshing.value = true
@@ -401,7 +416,7 @@ async function onImported() {
 
 function schedulePoll(delay = 3000) {
   clearTimeout(timer)
-  if (!disposed && !props.readonly && tableRows.value.some(row => row.status === 'WAIT_IMPORT')) {
+  if (!props.drawing && !disposed && !props.readonly && tableRows.value.some(row => row.status === 'WAIT_IMPORT')) {
     timer = setTimeout(poll, delay)
   }
 }

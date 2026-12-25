@@ -195,7 +195,7 @@ export function drawingPreparationIssues({ drawing, effectiveBom = {}, resolutio
     if (seen.has(key)) return
     seen.add(key)
     result.push({ ...issue, kind, title: titles[kind], type: kind === 'SYSTEM' ? 'error' : 'warning',
-      action: ['MATERIAL_MATCH', 'DRAWING_DETAIL', 'QUANTITY'].includes(kind) ? 'RESOLVE' : kind === 'SYSTEM' ? 'RETRY'
+      action: ['MATERIAL_MATCH', 'DRAWING_DETAIL', 'QUANTITY', 'RECIPE'].includes(kind) ? 'RESOLVE' : kind === 'SYSTEM' ? 'RETRY'
         : kind === 'MATERIAL_SHAPE' ? 'SHAPE' : 'TECHNICAL' })
   }
   if (readError) add({ code: 'READ_FAILED', message: readError, kind: 'SYSTEM' })
@@ -205,6 +205,9 @@ export function drawingPreparationIssues({ drawing, effectiveBom = {}, resolutio
   const phase = supplyPhase(drawing, resolution)
   const calculate = needsCalculation(drawing, resolution, effectiveBom)
   const restored = restoredRelations(drawing, resolution)
+  const pendingRecipes = resolution?.items?.filter(row => row.processingState === 'RECIPE_NEEDED') || []
+  const onlyRecipes = pendingRecipes.length > 0 && !resolution.items.some(row =>
+    row.processingState !== 'RECIPE_NEEDED' && (row.requiresAction || row.pricingUsage?.issue || pendingRowStates.includes(row.processingState)))
   const currentDetailedGaps = currentResolution(drawing, resolution)
     && resolution?.items?.some(row => row.pricingUsage?.issue || row.requiresAction || pendingRowStates.includes(row.processingState))
   for (const issue of effectiveBom.blockIssues || []) {
@@ -218,7 +221,9 @@ export function drawingPreparationIssues({ drawing, effectiveBom = {}, resolutio
         && effectiveBom.state === 'BLOCKED' && !effectiveBom.nodes?.length
         && isMissingMonthlySnapshot(issue)) continue
     if (!readError && (phase || calculate || currentDetailedGaps) && effectiveBom.state === 'BLOCKED' && !effectiveBom.nodes?.length
-        && resolution.complete && isPendingMaterialSelection(issue)) continue
+        && (resolution.complete || onlyRecipes) && isPendingMaterialSelection(issue)) continue
+    if (currentDetailedGaps && onlyRecipes && effectiveBom.state === 'BLOCKED'
+        && issue.message?.includes('配方各组分')) continue
     add({ ...issue, code: issue.issueCode || '', kind: effectiveBom.state === 'ERROR' ? 'SYSTEM' : undefined })
   }
   const rows = resolution?.items || []
@@ -227,7 +232,8 @@ export function drawingPreparationIssues({ drawing, effectiveBom = {}, resolutio
     const path = [], visited = new Set()
     for (let current = row; current && !visited.has(current.sourceSequence); current = bySequence.get(current.parentSourceSequence)) {
       visited.add(current.sourceSequence)
-      path.unshift(current.resolvedMaterialCode || current.drawingCode || current.sourceName)
+      path.unshift(current.processingState === 'RECIPE_NEEDED' ? current.sourceName
+        : current.resolvedMaterialCode || current.drawingCode || current.sourceName)
     }
     return path.filter(Boolean).join(' → ')
   }
@@ -237,7 +243,9 @@ export function drawingPreparationIssues({ drawing, effectiveBom = {}, resolutio
     if (row.pricingUsage?.issue && currentResolution(drawing, resolution)) add({
       kind: 'QUANTITY', message: row.pricingUsage.issue, materialCode: row.resolvedMaterialCode || row.drawingCode,
       materialName: row.sourceName, sourcePath: sourcePath(row) })
-    if (hasMultipleDrawingMaterials(row) || row.requiresAction && row.processingState !== 'SUPPLY_NEEDED') add({ code: 'MAPPING_PENDING', kind: 'MATERIAL_MATCH',
+    if (row.processingState === 'RECIPE_NEEDED') add({ code: row.processingState, kind: 'RECIPE',
+      message: row.processingMessage || '请在下方填写配方用量，可从其他成品带入后修改。', sourcePath: sourcePath(row) })
+    else if (hasMultipleDrawingMaterials(row) || row.requiresAction && row.processingState !== 'SUPPLY_NEEDED') add({ code: 'MAPPING_PENDING', kind: 'MATERIAL_MATCH',
       message: hasMultipleDrawingMaterials(row) ? '存在多个料号，请确认本行采用的 U9 料号' : row.processingMessage || '未唯一匹配到料品档案，请确认对应料号',
       materialCode: row.resolvedMaterialCode || row.drawingCode, materialName: row.sourceName, sourcePath: sourcePath(row) })
     else if (pendingRowStates.includes(row.processingState)) add({
@@ -247,6 +255,7 @@ export function drawingPreparationIssues({ drawing, effectiveBom = {}, resolutio
   for (const module of supplement?.pendingModules || []) {
     const code = typeof module === 'string' ? module : module.moduleType
     if ((phase || restored) && ['MANUFACTURING', 'DRAWING_BOM'].includes(code)) continue
+    if (code === 'MANUFACTURING' && onlyRecipes && currentDetailedGaps) continue
     if (code === 'MANUFACTURING' && !result.some(issue => ['MANUFACTURING', 'DRAWING_SUPPLY'].includes(issue.kind)))
       add({ code, message: '本产品制造件原材料、毛重、净长等明细尚未完成提交或生效，请核对技术补录资料。' })
     if (code === 'DRAWING_BOM' && !result.some(issue => issue.kind === 'DRAWING_DETAIL'))
@@ -295,6 +304,18 @@ export function acceptedDrawingInputs(resolution, supplement, bomReady) {
     && supplement.pendingModules?.length === 0)
 }
 
+// 包装待批只作进度提示，不能作为可核算单价，也不应再次引导补录。
+export function drawingPriceProgress(demands = []) {
+  const entries = rows => [...new Map(rows.map(row => [row.entryKey, row])).values()]
+  const missing = entries(demands.filter(row => row.requiresEntry))
+  const packaging = entries(demands.filter(row => row.reason === 'PACKAGE_PRICE_ENTERED'))
+  const finance = entries(demands.filter(row => ['WAIT_FINANCE_SOURCE', 'WAIT_FINANCE_RATIO'].includes(row.status)))
+  const label = missing.length ? `待补 ${missing.length} 项`
+    : finance.length && finance.every(row => row.status === 'WAIT_FINANCE_RATIO') ? `缺供货比率 ${finance.length} 项`
+      : finance.length ? `待确认 ${finance.length} 项` : '已查部分物料'
+  return { missing, packaging, finance, label }
+}
+
 export function checkedDrawingSteps(result, canCost) {
   if (!result?.materials?.length) return {}
   const steps = { QUOTE_BOM: { label: `已确定 ${result.materials.length} 条`, type: 'success' } }
@@ -302,9 +323,10 @@ export function checkedDrawingSteps(result, canCost) {
   const available = result.demands.filter(row => row.status === 'AVAILABLE' && row.unitPrice != null).length
   const total = result.demands.length
   const ready = available === total && !result.issues?.length
-  const missing = new Set(result.demands.filter(row => row.requiresEntry).map(row => row.entryKey)).size
+  const progress = drawingPriceProgress(result.demands)
   steps.PRICE_TYPE_CONFIRMATION = { label: `可取价 ${available}/${total} 项`, type: ready ? 'success' : 'warning' }
-  steps.PRICE_SOURCE_SUPPLEMENT = { label: ready ? '价格已齐全' : missing ? `待补 ${missing} 项` : '待核对价格来源',
+  steps.PRICE_SOURCE_SUPPLEMENT = { label: ready ? '价格已齐全'
+    : progress.missing.length || progress.finance.length ? progress.label : '待核对价格来源',
     type: ready ? 'success' : 'warning' }
   if (ready && canCost) {
     steps.PRICE_PREPARE = { label: '待核算时生成', type: 'info' }

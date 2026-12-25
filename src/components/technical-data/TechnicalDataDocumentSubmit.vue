@@ -60,7 +60,7 @@ async function submit(replay) {
     if (!pendingRequest.value) return
     const result = await submitTechnicalDataDocument(props.document.formId, pendingRequest.value)
     if (result.status === 'SUCCESS') ElMessage.success('本人资料已提交审批')
-    else if (result.status === 'RETURNED') ElMessage.warning('已退回，待修改；修改保存后可重新提交')
+    else if (result.status === 'RETURNED') ElMessage.warning('已退回，请核对退回意见。资料齐全后可直接重新提交。')
     else ElMessage.warning(result.oaResult?.message || 'OA 结果尚未确认，请查看提交状态')
     if (terminal(result.status)) clearPending()
     await props.refresh()

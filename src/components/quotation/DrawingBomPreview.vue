@@ -6,8 +6,10 @@
       <p v-if="state.bomPublished">实际参与计价的物料和用量请查看计价 BOM。</p>
       <div class="drawing-toolbar">
         <div>
+          <DrawingRecipeUsage v-if="supplementEnabled" ref="recipeEditor" :state="state" :product-model="product?.sunlModel"
+            @saved="recipeSaved" />
           <el-button v-if="pendingTechnicalCount" type="primary" @click="openSupplement()">补录 BOM（{{ pendingTechnicalCount }} 项）</el-button>
-          <el-button plain @click="openResolution()">{{ state.complete ? '查看物料匹配' : '查看并确认物料匹配' }}</el-button>
+          <el-button plain @click="openResolution()">{{ !pendingElectronicDrawingItems(state).length ? '查看物料匹配' : '查看并确认物料匹配' }}</el-button>
         </div>
         <div>
           <el-button size="small" :disabled="!tree.length" @click="setExpanded(true)">展开全部</el-button>
@@ -20,13 +22,16 @@
           :expand-on-click-node="false" aria-label="图库 BOM" @node-click="openDetail">
           <template #default="{ data }">
             <div class="drawing-node" :class="{ 'product-root': data.isProductRoot, 'parent-node': data.children.length }">
-              <span class="node-code" :title="data.isProductRoot || data.resolvedMaterialCode && !isTechnicalSupply(data) ? '料号' : '电子图库图号'">{{ data.isProductRoot ? productIdentity(data) : (isTechnicalSupply(data) ? (data.technicalItemNo || data.drawingCode) : data.resolvedMaterialCode || data.drawingCode || '未匹配料号') }}</span>
+              <span v-if="data.recipeComponents?.length" class="node-code">配方</span>
+              <span v-else class="node-code" :title="data.isProductRoot || data.resolvedMaterialCode && !isTechnicalSupply(data) ? '料号' : '电子图库图号'">{{ data.isProductRoot ? productIdentity(data) : (isTechnicalSupply(data) ? (data.technicalItemNo || data.drawingCode) : data.resolvedMaterialCode || data.drawingCode || '未匹配料号') }}</span>
               <span class="node-name">{{ data.isProductRoot ? data.productName : data.sourceName }}</span>
               <span v-if="inlineDrawingNo(data)" class="node-drawing-no">图号：{{ inlineDrawingNo(data) }}</span>
               <span v-if="(data.quantityUnit || data.nodeOrigin !== 'DRAWING') && data.resolvedMaterialSpec" class="node-drawing-no">{{ data.resolvedMaterialSpec }}</span>
-              <span v-if="!data.isProductRoot && data.quantity != null" class="node-qty"
-                :title="quantityLabel(data)">× {{ data.quantity }} {{ data.nodeOrigin !== 'DRAWING' ? data.resolvedUnit : (data.quantityUnit || '') }}<template v-if="data.nodeOrigin !== 'DRAWING' && data.parentBaseQty != null && Number(data.parentBaseQty) !== 1"> / 母件底数 {{ data.parentBaseQty }}</template></span>
-              <span v-if="data.nodeOrigin === 'DRAWING' && !data.quantityUnit && data.pricingUsage?.quantity != null"
+              <span v-if="data.recipeComponents?.length" class="node-qty">图纸 {{ data.quantity }} 份 · 按组分计价</span>
+              <span v-else-if="data.isRecipeComponent && data.quantity == null" class="node-qty">待填用量 {{ data.resolvedUnit }}</span>
+              <span v-else-if="!data.isProductRoot && data.quantity != null" class="node-qty"
+                :title="quantityLabel(data)">{{ data.isRecipeComponent ? "每份" : "×" }} {{ technicalBomQuantity(data.quantity) }} {{ data.nodeOrigin !== 'DRAWING' ? data.resolvedUnit : (data.quantityUnit || '') }}<template v-if="data.nodeOrigin !== 'DRAWING' && data.parentBaseQty != null && Number(data.parentBaseQty) !== 1"> / 母件底数 {{ data.parentBaseQty }}</template></span>
+              <span v-if="data.nodeOrigin === 'DRAWING' && !data.recipeComponents?.length && !data.quantityUnit && data.pricingUsage?.quantity != null"
                 class="node-qty">
                 <template v-if="Number(data.quantity) > 0 && Number(data.pricingUsage.quantity) !== Number(data.quantity)">
                   单件计价用量 {{ perPieceAmount(data.pricingUsage.quantity, data.quantity) }} {{ data.pricingUsage.unit }} ·
@@ -35,23 +40,27 @@
               </span>
               <el-tag v-if="data.nodeOrigin === 'U9'" type="info" size="small">U9 子 BOM</el-tag>
               <el-tag v-if="data.nodeOrigin === 'TECH_RAW'" type="success" size="small">补录原料</el-tag>
-              <el-tag v-if="data.quantityUnit" class="finance-correction-tag" type="warning" size="small">财务修正</el-tag>
+              <el-tag v-if="data.quantityUnit && !data.isRecipeComponent" class="finance-correction-tag" type="warning" size="small">财务修正</el-tag>
               <el-tag v-if="!data.isProductRoot && data.resolvedMaterialNature" class="material-nature-tag"
                 :type="materialNatureInfo(data.resolvedMaterialNature).type" size="small"
                 :title="isTechnicalSupply(data) ? '技术补录供货方式' : `料品档案属性：${data.resolvedMaterialNature}`">
                 {{ materialNatureInfo(data.resolvedMaterialNature).label }}{{ isTechnicalSupply(data) ? ' · ' + drawingSupplyStatus(state) : '' }}
               </el-tag>
-              <el-tag v-if="hasMultipleDrawingMaterials(data)" class="pending-material-tag" type="warning" size="small">存在多个料号</el-tag>
+              <el-button v-if="data.recipeComponents?.length && data.canModify && supplementEnabled"
+                v-hasPermi="['ingest:quote:cost-run:execute']" link type="primary" size="small" @click.stop="recipeEditor.open()">
+                {{ data.requiresAction ? '填写用量' : '修改用量' }}
+              </el-button>
+              <el-tag v-else-if="hasMultipleDrawingMaterials(data)" class="pending-material-tag" type="warning" size="small">存在多个料号</el-tag>
               <el-tag v-else-if="data.processingState === 'SUPPLY_NEEDED'" class="pending-material-tag" type="warning" size="small">待选供货方式</el-tag>
               <el-tag v-else-if="data.requiresAction" class="pending-material-tag" type="warning" size="small">待财务确认料号</el-tag>
               <el-tag v-else-if="['MISSING_RAW', 'ERROR', 'WAIT_FINANCE'].includes(data.processingState) && !(data.processingState === 'MISSING_RAW' && (isTechnicalSupply(data) || state.complete) && state.supplyStatus === 'WAIT_APPROVAL')"
                 :type="drawingIssueKind(data.processingState, data.processingMessage) === 'SYSTEM' ? 'danger' : 'warning'"
                 size="small" :title="data.processingMessage">{{ nodePreparationLabel(data) }}</el-tag>
               <span v-if="data.children.length" class="node-child-count">{{ data.children.length }} 个子项</span>
-              <span v-if="data.processingState === 'DRAWING_READY' && isDrawingParent(data)" class="node-child-count">按子件核算</span>
+              <span v-if="data.processingState === 'DRAWING_READY' && !data.recipeComponents?.length && isDrawingParent(data)" class="node-child-count">按子件核算</span>
               <el-button v-else-if="canOpenSupplement(data)" link type="primary" size="small"
                 @click.stop="openSupplement(data)">{{ (isTechnicalSupply(data) || data.processingState === 'MISSING_RAW' && state.complete) && ['WAIT_APPROVAL', 'ACCEPTED'].includes(state.supplyStatus) ? '查看补录' : '去 BOM 补录' }}</el-button>
-              <el-button v-if="!data.isProductRoot && data.canModify && !isDrawingParent(data) && (!canOpenSupplement(data) || data.processingState === 'SUPPLY_NEEDED')"
+              <el-button v-if="!data.isProductRoot && data.canModify && !data.recipeComponents?.length && !isDrawingParent(data) && (!canOpenSupplement(data) || data.processingState === 'SUPPLY_NEEDED')"
                 v-hasPermi="['ingest:quote:cost-run:execute']" link type="primary" size="small"
                 @click.stop="openResolution(data.sourceNodeId)">
                 {{ data.requiresAction ? '确认料号 / 拆分' : data.resolvedMaterialCode ? '修正 BOM' : '选择料号 / 拆分' }}
@@ -87,7 +96,10 @@
           <el-descriptions-item label="当前处理情况">{{ hasMultipleDrawingMaterials(selectedNode) ? '存在多个料号，请确认本行采用的 U9 料号' : selectedNode.processingMessage || (selectedNode.requiresAction ? '待确认料号' : '—') }}</el-descriptions-item>
         </template>
       </el-descriptions>
-      <el-button v-if="selectedNode?.canModify" v-hasPermi="['ingest:quote:cost-run:execute']"
+      <el-button v-if="selectedNode?.recipeComponents?.length && selectedNode.canModify && supplementEnabled"
+        v-hasPermi="['ingest:quote:cost-run:execute']" type="primary" class="detail-action"
+        @click="detailVisible = false; recipeEditor.open()">填写配方用量</el-button>
+      <el-button v-else-if="selectedNode?.canModify && !selectedNode.recipeComponents?.length" v-hasPermi="['ingest:quote:cost-run:execute']"
         class="detail-action" type="primary" @click="openResolution(selectedNode.sourceNodeId)">
         修正料号、用量或拆分材料
       </el-button>
@@ -100,10 +112,18 @@ import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { perPieceAmount } from '../../utils/drawingPurchaseQuantity'
 import { fetchElectronicDrawingMaterialResolution } from '../../api/quoteRequests'
-import { buildDrawingSourceTree, isTechnicalSupply, drawingSupplyStatus } from '../../utils/electronicDrawingMaterialResolution'
+import DrawingRecipeUsage from './DrawingRecipeUsage.vue'
+import { technicalBomQuantity } from '../../utils/technicalBomQuantity'
+import { buildDrawingSourceTree, isTechnicalSupply, drawingSupplyStatus, pendingElectronicDrawingItems } from '../../utils/electronicDrawingMaterialResolution'
 import { drawingIssueKind, hasMultipleDrawingMaterials } from '../../utils/drawingPreparation'
 const props = defineProps({ oaNo: String, itemId: [String, Number], product: Object, month: String, revision: String,
   supplementEnabled: Boolean, resolutionState: Object, resolutionLoading: Boolean, resolutionError: String })
+const emit = defineEmits(['saved'])
+const recipeEditor = ref(null)
+function recipeSaved(result) {
+  state.value = result
+  emit('saved')
+}
 const router = useRouter()
 const state = ref({}), loading = ref(false), error = ref('')
 const treeRef = ref(null), selectedNode = ref(null), detailVisible = ref(false)
@@ -133,12 +153,15 @@ function nodePreparationLabel(node) {
     drawingIssueKind(node.processingState, node.processingMessage)] || '待完善资料'
 }
 function quantityLabel(node) {
+  if (node.recipeComponents?.length) return '图纸份数'
+  if (node.isRecipeComponent) return '每份用量'
   if (node.nodeOrigin === 'TECH_RAW') return '单件原料用量'
   if (node.nodeOrigin === 'U9') return 'U9 用量（按母件底数）'
   return node.quantityUnit ? '修正用量（相对父项）' : '图库数量（相对父项）'
 }
 function inlineDrawingNo(node) {
   if (node.isProductRoot) return state.value.electronicDrawingNo
+  if (node.isRecipeComponent) return ''
   if (isTechnicalSupply(node)) return node.technicalItemNo && node.technicalItemNo !== node.drawingCode ? node.drawingCode : ''
   return node.resolvedMaterialCode && node.drawingCode !== '/' ? node.drawingCode : ''
 }

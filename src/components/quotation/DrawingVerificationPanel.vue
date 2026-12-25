@@ -154,6 +154,8 @@ const preparationLabel = computed(() => {
   if (dataIssue.value?.code === 'DRAWING_HIERARCHY_DUPLICATE') return '层级序号待核对'
   if (dataIssue.value) return '待技术核对图纸明细'
   if (current.value?.consumptionState === 'PENDING') return '正在准备'
+  if (props.resolutionState?.sourceVersionId === state.value?.sourceVersionId
+    && props.resolutionState?.items?.some(row => row.processingState === 'RECIPE_NEEDED')) return '待填写配方用量'
   if (state.value?.workflowStage === 'MAPPING_PENDING') {
     return drawingMaterialsConfirmed(state.value, props.resolutionState) ? '物料料号已匹配' : '待确认物料料号'
   }
@@ -184,6 +186,7 @@ async function perform(action) {
   else if (action === 'RESTART' && next.current?.taskState === 'RECEIVED') ElMessage.success('已重新获取电子图库')
   emit('changed')
 }
+defineExpose({ refresh })
 function showResult(resultId) { detailVisible.value = true; openResult(resultId) }
 watch(() => props.costVersionId, refresh)
 // 核算组好计价树后不再读取逐行匹配，重新核对上次待选料号的草稿状态。

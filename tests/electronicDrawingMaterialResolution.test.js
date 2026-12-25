@@ -46,6 +46,29 @@ const state = {
   ],
 }
 
+test('图库树把两种树脂拆成四种采购料，配方份数不代替用量，已存子件只出现一次', () => {
+  const items = ['聚氨酯', '环氧'].map((sourceName, index) => ({
+    sourceName, sourceNodeId: index + 29, sourceSequence: 'G1:R' + (29 + index), drawingCode: '/',
+    quantity: 1, requiresAction: true, processingState: 'RECIPE_NEEDED', canModify: true,
+    recipeComponents: (index ? [['301300031', 'EP119-B'], ['301300030', 'EP119-A']]
+      : [['301300203', 'UF-110-1AC'], ['741300023', 'UF-110BC']])
+      .map(([materialNo, model]) => ({ materialNo, model, unit: '千克', quantityPerParent: null })),
+  }))
+  const tree = buildDrawingSourceTree(items)
+  const parts = tree[0].children.flatMap(group => group.children)
+  assert.deepEqual(parts.map(part => part.resolvedMaterialCode), ['301300203', '741300023', '301300031', '301300030'])
+  assert.ok(parts.every(part => part.quantity == null && !part.canModify && part.resolvedUnit === '千克'))
+  assert.equal(new Set(parts.map(part => part.sourceSequence)).size, 4)
+  assert.deepEqual(pendingElectronicDrawingItems({ items: [...items, state.items[1]] }), [state.items[1]])
+  const saved = { ...items[0], requiresAction: false, processingState: 'DRAWING_READY' }
+  const children = saved.recipeComponents.map((part, i) => ({
+    sourceSequence: 'RECIPE:29:' + (i + 1), parentSourceSequence: saved.sourceSequence,
+    resolvedMaterialCode: part.materialNo, quantity: [0.00191631, 0.00395369][i], quantityUnit: '千克',
+  }))
+  const savedTree = buildDrawingSourceTree([saved, ...children])
+  assert.deepEqual(savedTree[0].children[0].children.map(child => child.quantity), [0.00191631, 0.00395369])
+})
+
 test('图库树以报价成品为唯一根节点，保留原父子关系、重复图号的独立节点和用量', () => {
   const rows = [
     { sourceSequence: 'G1:R2', parentSourceSequence: 'G1:R1', drawingCode: 'PART', quantity: 3 },

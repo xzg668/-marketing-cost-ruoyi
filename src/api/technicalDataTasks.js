@@ -36,6 +36,9 @@ export const fetchTechnicalBomCandidates = (productId, hierarchy, expectedVersio
   request(`/api/v2/technical-data/products/${id(productId)}/bom/candidates`, { params: { hierarchy, expectedVersion }, suppressErrorToast: true })
 export const fetchTechnicalBomRecipe = (productId, hierarchy, expectedVersion) =>
   request('/api/v2/technical-data/products/' + id(productId) + '/bom/recipe', { params: { hierarchy, expectedVersion }, suppressErrorToast: true })
+export const fetchRecipeUsageHistory = (productId, params) =>
+  request(`/api/v2/technical-data/products/${id(productId)}/${params.hierarchy ? 'bom' : 'manufacturing'}/recipe-history`,
+    { params, suppressErrorToast: true })
 export const fetchTechnicalBomScrapOptions = (productId, hierarchy, expectedVersion) =>
   request(`/api/v2/technical-data/products/${id(productId)}/bom/material-scrap-options`, { params: { hierarchy, expectedVersion }, suppressErrorToast: true })
 export const searchTechnicalBomReferences = (productId, keyword) =>

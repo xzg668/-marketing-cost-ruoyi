@@ -53,6 +53,10 @@ export function moduleName(code) {
 // 图库保留明细已取得的说明与查看入口；其他已满足的公共来源只展示结论。
 export function isTechnicalModuleStatusOnly(product, code) {
   const module = findModule(product, code)
+  if (code === 'SOLDER' && module?.requirementReasonCode === 'BARE_GALLERY_MATERIAL_MISSING') {
+    const current = currentTechnicalModule(product, code)
+    if (current?.state === 'AVAILABLE' && current.reasonCode === 'BOM_SOLDER_AVAILABLE') return true
+  }
   return module?.moduleStatus === 'NOT_REQUIRED' && module.sourceAvailability === 'AVAILABLE'
     && !module.requirementReasonCode?.startsWith('SHARED_MODULE_')
     && !(code === 'DRAWING_BOM' && module.requirementReasonCode === 'DRAWING_SOURCE_AVAILABLE')
@@ -201,7 +205,7 @@ export function taskStatusLabel(status) {
     PREPARED: '提交待确认',
     SUBMITTED: '已提交',
     RETURN_PENDING: '退回待确认',
-    PARTIALLY_RETURNED: '已退回，待修改',
+    PARTIALLY_RETURNED: '已退回，待重新提交',
     APPROVED: '已提交',
     CANCELLED: '已作废',
   })[status] || status || '-'
@@ -310,6 +314,18 @@ export function onlyVacuumPower(reason) {
 }
 
 // 制造件或包装已填好的旧任务或失败检查，在打开时检查一次；成功结果不随普通刷新重算。
+// 待查价时由查价事务一起处理，已有价格结论的旧待办也要复核本人尚未提交的焊料。
+export function needsGalleryDraftReview(product, editableModules = []) {
+  const manufacturing = findModule(product, 'MANUFACTURING')
+  if (editableModules.includes('MANUFACTURING') && manufacturing?.required && !manufacturing.currentVersionId
+    && manufacturing.moduleStatus === 'PENDING' && manufacturing.requirementReasonCode === 'DRAWING_RECIPE_NEEDED') return true
+  if (!editableModules.includes('SOLDER')) return false
+  const solder = findModule(product, 'SOLDER')
+  return solder?.required && solder.requirementReasonCode === 'BARE_GALLERY_MATERIAL_MISSING'
+    && ['PENDING', 'EDITING', 'READY'].includes(solder.moduleStatus)
+    && !needsBomPriceCheck(product, editableModules)
+}
+
 export function needsBomPriceCheck(product, editableModules = []) {
   if (editableModules.includes('MANUFACTURING') && needsDrawingRawCorrection(product)) return false
   const price = findModule(product, 'PRICE')

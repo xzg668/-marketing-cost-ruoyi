@@ -32,6 +32,18 @@ export function buildDrawingSourceTree(items = [], product = {}, published = fal
     else roots.push(row)
   }
   for (const row of bySequence.values()) {
+    if (row.recipeComponents?.length) {
+      for (const part of row.children) part.isRecipeComponent = true
+    }
+    if (row.processingState === 'RECIPE_NEEDED') {
+      row.children = (row.recipeComponents || []).map((part, index) => ({
+        sourceSequence: JSON.stringify(['RECIPE', row.sourceSequence, index]),
+        parentSourceSequence: row.sourceSequence, nodeOrigin: 'RECIPE', children: [], canModify: false, isRecipeComponent: true,
+        resolvedMaterialCode: part.materialNo, sourceName: part.name || part.model, resolvedMaterialSpec: part.model,
+        resolvedUnit: part.unit, quantity: part.quantityPerParent,
+        processingMessage: row.processingMessage,
+      }))
+    }
     if (row.processingState === 'U9_READY') row.children.push(...buildMaterialChildren(row, row.u9Children || [], 'U9'))
     const technicalRow = isTechnicalSupply(row) || row.processingState === 'TECH_READY'
     const accepted = technicalRow && supplyStatus ? supplyStatus === 'ACCEPTED' : published
@@ -86,7 +98,7 @@ function buildMaterialChildren(anchor, rows, origin) {
 }
 
 export function pendingElectronicDrawingItems(state) {
-  return (state?.items || []).filter((item) => item?.requiresAction)
+  return (state?.items || []).filter((item) => item?.requiresAction && item.processingState !== 'RECIPE_NEEDED')
 }
 
 export function sourceSearchKeyword(item, searchType) {
@@ -98,7 +110,7 @@ export function sourceSearchKeyword(item, searchType) {
 
 export function buildElectronicDrawingResolutionRequest(state, selections) {
   const pendingIds = new Set(
-    (state?.items || []).filter(item => item.requiresAction || item.canModify)
+    (state?.items || []).filter(item => !item.recipeComponents?.length && (item.requiresAction || item.canModify))
       .map((item) => String(item.sourceNodeId)),
   )
   const values = Object.entries(selections || {})

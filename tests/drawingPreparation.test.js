@@ -383,3 +383,31 @@ test('003 同版来源已还原时，只提示实际数量缺项或原任务提�
   for (const override of [{ sourceVersionId: 73 }, { complete: false }, { items: [] },
     { items: [ordinary, { ...purchase, processingState: 'MISSING_RAW' }] }]) assert.equal(view(override).phase, null)
 })
+
+test('006 包装补价在待审批时不计缺价，独立供货比率和其他用途的缺价仍须处理', async () => {
+  const { drawingPriceProgress, checkedDrawingSteps } = await import('../src/utils/drawingPreparation.js')
+  const packaging = ['250160953', 'BZ-S040A-08-002', 'BZ-S040A-02-109'].map(entryKey =>
+    ({ entryKey, status: 'WAIT_APPROVAL', requiresEntry: false, reason: 'PACKAGE_PRICE_ENTERED' }))
+  const demands = [...packaging, { entryKey: '1053000300954', status: 'WAIT_FINANCE_RATIO' }]
+  const progress = drawingPriceProgress(demands)
+  assert.deepEqual(progress.packaging, packaging)
+  assert.equal(progress.finance.length, 1)
+  assert.equal(progress.missing.length, 0)
+  const steps = checkedDrawingSteps({ materials: [{}], pricesChecked: true, demands }, true)
+  assert.equal(steps.PRICE_SOURCE_SUPPLEMENT.label, '缺供货比率 1 项')
+  assert.equal(steps.COST_RUN, undefined)
+  const gap = { entryKey: '250160953', status: 'MISSING', requiresEntry: true }
+  const mixed = drawingPriceProgress([...demands, gap, gap])
+  assert.deepEqual(mixed.missing, [gap])
+  assert.equal(mixed.label, '待补 1 项')
+})
+
+test('图库两种树脂在报价页处理，不能提示技术员选料或把两条斜线合并', () => {
+  const resolution = { complete: false, items: ['聚氨酯', '环氧'].map((sourceName, i) => ({
+    sourceName, sourceSequence: String(i + 29), drawingCode: '/', processingState: 'RECIPE_NEEDED',
+    processingMessage: '请报价员选择参考成品带入用量', requiresAction: true,
+  })) }
+  const rows = drawingPreparationIssues({ resolution })
+  assert.deepEqual(rows.map(row => [row.kind, row.action, row.sourcePath]),
+    [['RECIPE', 'RESOLVE', '聚氨酯'], ['RECIPE', 'RESOLVE', '环氧']])
+})
