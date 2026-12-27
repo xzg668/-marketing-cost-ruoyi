@@ -279,7 +279,7 @@
               <div class="cost-unit-note">不含税、不含运费</div>
             </template>
             <template #default="{ row }">
-              <span class="product-cost">{{ row.materialChoice && !submittedCost(row) ? '—' : quoteItemCostAmount(finalCosts.get(String(row.id))) ?? '—' }}</span>
+              <span class="product-cost">{{ row.materialChoice && !submittedCost(row) ? '—' : quoteItemCostAmount(finalCosts.get(String(row.id)), row) ?? '—' }}</span>
             </template>
           </el-table-column>
           <el-table-column label="操作" width="120" fixed="right">
@@ -297,7 +297,7 @@
                   @click="openChoices(row.materialChoice.alternatives.length ? 'bom-alternatives' : 'material-shapes', row.id)">
                   去选择
                 </el-button>
-                <el-button v-else-if="needsCostRecalculation(row) || canRegenerateCost(row)" link type="primary"
+                <el-button v-else-if="!awaitingTechnicalReview(row) && (needsCostRecalculation(row) || canRegenerateCost(row))" link type="primary"
                   :disabled="detail.oaWorkflow?.canCost === false"
                   :loading="actionLoadingId === rowActionKey(row)" @click="submitSingleProductCosting(row, 'INPUT_CHANGED')">
                   {{ '重新核算本产品' }}
@@ -547,7 +547,7 @@ import {
 } from '../composables/useQuoteFinalSubmission'
 import { useQuoteCostingPreparation } from '../composables/useQuoteCostingPreparation'
 import { useQuoteBatchCosting } from '../composables/useQuoteBatchCosting'
-import { withQuoteItemWorkflow, hasQuoteItemCostingGap, quoteItemCostStatus, quoteItemCostAmount, quoteCurrentCostSummary } from '../utils/quoteItemWorkflow'
+import { withQuoteItemWorkflow, awaitingTechnicalReview, hasQuoteItemCostingGap, quoteItemCostStatus, quoteItemCostAmount, quoteCurrentCostSummary } from '../utils/quoteItemWorkflow'
 import { rememberQuoteGap } from '../utils/quoteCostingGapEntry'
 import { workflowStatusTagType } from '../utils/workflowStatus'
 import {

@@ -2,13 +2,13 @@
   <div class="cost-run-detail">
     <div class="tool-row">
       <el-button @click="goBack">返回</el-button>
-      <el-button :disabled="!effectiveCostRunNo" @click="openTraceDrawer()">核算底稿</el-button>
-      <el-button type="primary" :disabled="!sheet" :loading="exporting" @click="exportSheet">导出</el-button>
+      <el-button v-if="!trialMode" :disabled="!effectiveCostRunNo" @click="openTraceDrawer()">核算底稿</el-button>
+      <el-button v-if="!trialMode" type="primary" :disabled="!sheet" :loading="exporting" @click="exportSheet">导出</el-button>
     </div>
 
     <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" />
     <div v-loading="loading">
-      <JjbSheet v-if="sheet" :sheet="sheet" :can-supplement-fees="sheet.identity.oaNo === route.params.oaNo && String(sheet.identity.oaFormItemId) === String(route.params.itemId)" @trace="openSheetTrace" />
+      <JjbSheet v-if="sheet" :sheet="sheet" :can-supplement-fees="sheet.identity.oaNo === route.params.oaNo && String(sheet.identity.oaFormItemId) === String(route.params.itemId)" @trace="openSheetTrace" @trial-mode="trialMode = $event" />
     </div>
 
     <CostRunTraceDrawer
@@ -37,6 +37,7 @@ const sheet = ref(null)
 const loadError = ref('')
 const loading = ref(false)
 const exporting = ref(false)
+const trialMode = ref(false)
 const traceDrawerVisible = ref(false)
 const selectedTrace = ref(null)
 const effectiveCostRunNo = computed(() => sheet.value?.identity.costRunNo || '')
@@ -101,7 +102,7 @@ async function exportSheet() {
   if (!identity || exporting.value) return
   exporting.value = true
   try {
-    await exportQuoteCostRunVersion(identity.oaNo, identity.oaFormItemId, identity.versionId, { isCurrent: () => sheet.value?.identity === identity })
+    await exportQuoteCostRunVersion(identity.oaNo, identity.oaFormItemId, identity.versionId, { isCurrent: () => !trialMode.value && sheet.value?.identity === identity })
   } catch (error) {
     ElMessage.error(error?.message || '导出成本版本失败')
   } finally { exporting.value = false }

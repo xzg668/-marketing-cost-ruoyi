@@ -244,9 +244,9 @@ export const fetchTechnicalDataSolder = (productId, versionId = null) =>
     method: 'GET', suppressErrorToast: true, params: versionId == null ? {} : { versionId },
   })
 
-export const fetchTechnicalDataSolderReferences = (productId, keyword) =>
+export const fetchTechnicalDataSolderReferences = (productId, keyword, preferExact = false) =>
   request(`/api/v2/technical-data/products/${id(productId)}/solder/references`, {
-    method: 'GET', suppressErrorToast: true, params: { keyword },
+    method: 'GET', suppressErrorToast: true, params: { keyword, preferExact },
   })
 
 export const fetchTechnicalDataSolderMaterial = (productId, materialNo) =>
@@ -262,9 +262,9 @@ export const fetchTechnicalDataAuxiliary = (productId, versionId) =>
     params: { versionId }, suppressErrorToast: true,
   })
 
-export const fetchTechnicalDataAuxiliaryReferences = (productId, keyword) =>
+export const fetchTechnicalDataAuxiliaryReferences = (productId, keyword, preferExact = false) =>
   request(`/api/v2/technical-data/products/${id(productId)}/auxiliary/references`, {
-    params: { keyword }, suppressErrorToast: true,
+    params: { keyword, preferExact }, suppressErrorToast: true,
   })
 
 export const previewTechnicalDataAuxiliaryUpload = (productId, file, trial = false) => {
@@ -363,9 +363,9 @@ export const fetchTechnicalDataSalary = (productId, versionId = null) =>
     params: versionId == null ? {} : { versionId: id(versionId) }, suppressErrorToast: true,
   })
 
-export const fetchTechnicalDataSalaryReferences = (productId, keyword, entryMode = 'REFERENCE') =>
+export const fetchTechnicalDataSalaryReferences = (productId, keyword, entryMode = 'REFERENCE', preferExact = false) =>
   request(`/api/v2/technical-data/products/${id(productId)}/salary/references`, {
-    params: { keyword, entryMode }, suppressErrorToast: true,
+    params: { keyword, entryMode, preferExact }, suppressErrorToast: true,
   })
 
 export const saveTechnicalDataSalary = (productId, body) =>

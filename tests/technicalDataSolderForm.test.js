@@ -9,7 +9,7 @@ const { descriptor } = parse(fs.readFileSync(new URL('../src/components/technica
 const script = compileScript(descriptor, { id: 'solder-form-test' }).content.replace(/^import .+ from .+$/gm, '').replace('export default', 'return')
 const renderer = Vue.createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode: () => null, nextSibling: () => null })
 async function mount(inspection, lookup = async () => ({}), content = null, workspace = {}) {
-  const deps = { ...Vue, TechnicalVacuumFields: {}, TechnicalMaterialUpload: {}, readMaterialWorkbook: null, ...solder, ElMessage: { warning() {}, success() {} }, showErrorOnce() {},
+  const deps = { ...Vue, TechnicalReferenceSearch: {}, TechnicalVacuumFields: {}, TechnicalMaterialUpload: {}, readMaterialWorkbook: null, ...solder, ElMessage: { warning() {}, success() {} }, showErrorOnce() {},
     fetchTechnicalDataSolder: async () => ({ editable: true, content, expectedVersion: 0, priceRequirements: [{ materialNo: 'OLD', status: 'MISSING' }], issues: [], ...workspace }),
     fetchTechnicalDataSolderMaterial: lookup, fetchTechnicalDataSolderReferences: async () => [], saveTechnicalDataSolder: async () => ({}) }
   const component = new Function(...Object.keys(deps), script)(...Object.values(deps));component.render = () => null

@@ -19,18 +19,18 @@
         </div>
         <template v-else>
           <template v-if="mode === 'REFERENCE'">
-            <div v-if="canEdit || previewData" class="search-bar">
-              <el-input v-model="keyword" :disabled="!canEdit || busy" placeholder="成品料号 / 名称 / 型号 / 规格" @keyup.enter="search" />
-              <el-button :loading="searching" :disabled="!canEdit || busy" @click="search">查询辅料</el-button>
-            </div>
-            <el-table v-if="searched && canEdit" :data="references" border class="auxiliary-references">
-              <el-table-column prop="materialNo" label="成品料号" min-width="160" />
-              <el-table-column prop="name" label="名称" min-width="150" />
-              <el-table-column prop="model" label="型号／图号" min-width="150" />
-              <el-table-column label="辅料科目" width="100"><template #default="{ row }">{{ row.items.length }}</template></el-table-column>
-              <el-table-column label="操作" width="80"><template #default="{ row }"><el-button link type="primary" :disabled="!canEdit || busy" @click="selectReference(row)">选择</el-button></template></el-table-column>
-              <template #empty><el-empty description="没有找到可用辅料，请更换成品或上传辅料表" /></template>
-            </el-table>
+            <TechnicalReferenceSearch v-if="canEdit || previewData" label="辅料" placeholder="成品料号 / 名称 / 型号 / 规格"
+              :disabled="!canEdit || busy" :load="(term, exact) => fetchTechnicalDataAuxiliaryReferences(props.productId, term, exact)"
+              @select="selectReference" v-slot="{ references, choose }">
+              <el-table :data="references" :max-height="360" border class="auxiliary-references">
+                <el-table-column prop="materialNo" label="成品料号" min-width="160" />
+                <el-table-column prop="name" label="名称" min-width="150" />
+                <el-table-column prop="model" label="型号／图号" min-width="150" />
+                <el-table-column label="辅料科目" width="100"><template #default="{ row }">{{ row.items.length }}</template></el-table-column>
+                <el-table-column label="操作" width="80"><template #default="{ row }"><el-button link type="primary" :disabled="!canEdit || busy" @click="choose(row)">选择</el-button></template></el-table-column>
+                <template #empty><el-empty description="没有找到可用辅料，请更换成品或上传辅料表" /></template>
+              </el-table>
+            </TechnicalReferenceSearch>
             <p v-if="form.reference" class="source-note">参考成品：{{ form.reference.materialNo }} {{ form.reference.name }} {{ form.reference.model }}</p>
           </template>
 
@@ -84,6 +84,7 @@
 </template>
 
 <script setup>
+import TechnicalReferenceSearch from './TechnicalReferenceSearch.vue'
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { discardTemporaryTechnicalAttachment, fetchTechnicalDataAuxiliary, fetchTechnicalDataAuxiliaryReferences, previewTechnicalDataAuxiliaryUpload, saveTechnicalDataAuxiliary, downloadTechnicalDataAuxiliary } from '../../api/technicalDataTasks'
@@ -96,8 +97,8 @@ import TechnicalWorkbookActions from './TechnicalWorkbookActions.vue'
 
 const props = defineProps({ productId: Number, editable: Boolean, trial: Boolean, versionId: Number, previewData: Object })
 const emit = defineEmits(['dirty', 'busy', 'saved'])
-const workspace = ref(null), mode = ref('REFERENCE'), loading = ref(false), saving = ref(false), searching = ref(false), uploading = ref(false)
-const keyword = ref(''), searched = ref(false), references = ref([]), fileInput = ref(null), uploadIssues = ref([])
+const workspace = ref(null), mode = ref('REFERENCE'), loading = ref(false), saving = ref(false), uploading = ref(false)
+const fileInput = ref(null), uploadIssues = ref([])
 const modeLabels = { REFERENCE: '参考辅料', UPLOAD: '上传辅料表', MANUAL: '直接填写' }
 const buffers = reactive({})
 const savedInput = ref('')
@@ -121,7 +122,7 @@ const form = computed(() => buffers[mode.value])
 const inputKey = computed(() => JSON.stringify([mode.value, form.value, furnaceKey(furnace.value), vacuumKey()]))
 const dirty = computed(() => inputKey.value !== savedInput.value || mode.value === 'UPLOAD' && uploadIssues.value.length > 0)
 const canEdit = computed(() => !props.previewData && (props.trial && workspace.value && !workspace.value.historical || props.editable && workspace.value?.editable))
-const busy = computed(() => loading.value || saving.value || searching.value || uploading.value || furnaceUploading.value)
+const busy = computed(() => loading.value || saving.value || uploading.value || furnaceUploading.value)
 const savedFile = computed(() => workspace.value?.items[0]?.source?.upload)
 watch(busy, value => emit('busy', value))
 watch(dirty, value => emit('dirty', value))
@@ -158,15 +159,7 @@ watch(() => [props.productId, props.versionId, props.previewData], async () => {
   }
 }, { immediate: true })
 
-async function search() {
-  if (!canEdit.value) return
-  if (!keyword.value.trim()) return ElMessage.warning('请输入参考成品查询条件')
-  searching.value = true; references.value = []; searched.value = true
-  try { references.value = await fetchTechnicalDataAuxiliaryReferences(props.productId, keyword.value.trim()) }
-  catch (error) { showErrorOnce(error, '辅料查询失败') }
-  finally { searching.value = false }
-}
-function selectReference(source) { buffers.REFERENCE = auxiliaryFromCms(source); searched.value = false }
+function selectReference(source) { buffers.REFERENCE = auxiliaryFromCms(source) }
 async function upload(event) {
   if (!canEdit.value) return
   const file = event.target.files[0]
@@ -211,6 +204,6 @@ defineExpose({ getPreviewInputs: () => props.trial && mode.value === 'UPLOAD' ? 
 
 <style scoped>
 .manual-amount { display: grid; gap: 8px; max-width: 260px; margin-bottom: 16px; }
-.auxiliary-form{min-height:180px;color:#303b4b}.modes{margin-bottom:18px}.search-bar,.upload-actions{display:flex;gap:12px;margin-bottom:16px;max-width:820px}.hint{font-size:13px;color:#637085;line-height:1.7}.source-note{padding:14px;background:#f3f6fa;border-radius:6px}.table-scroll{overflow-x:auto;margin:16px 0}.auxiliary-items{width:100%;min-width:760px;border-collapse:collapse;font-size:14px}.auxiliary-items.uploaded{min-width:1740px}.auxiliary-items th,.auxiliary-items td{padding:12px;border:1px solid #e1e6ee;text-align:left;vertical-align:middle}.auxiliary-items th{background:#f4f6f9;color:#586579}.auxiliary-items input{width:155px;border:1px solid #cbd3df;border-radius:4px;padding:9px;font:inherit;box-sizing:border-box}.auxiliary-items input:disabled{background:#f5f7fa;color:#576173}.source-amount{color:#637085}.empty{text-align:center!important;color:#8792a5;padding:30px!important}.total{text-align:right}em{font-style:normal;color:#e05252}
+.auxiliary-form{min-height:180px;color:#303b4b}.modes{margin-bottom:18px}.upload-actions{display:flex;gap:12px;margin-bottom:16px;max-width:820px}.hint{font-size:13px;color:#637085;line-height:1.7}.source-note{padding:14px;background:#f3f6fa;border-radius:6px}.table-scroll{overflow-x:auto;margin:16px 0}.auxiliary-items{width:100%;min-width:760px;border-collapse:collapse;font-size:14px}.auxiliary-items.uploaded{min-width:1740px}.auxiliary-items th,.auxiliary-items td{padding:12px;border:1px solid #e1e6ee;text-align:left;vertical-align:middle}.auxiliary-items th{background:#f4f6f9;color:#586579}.auxiliary-items input{width:155px;border:1px solid #cbd3df;border-radius:4px;padding:9px;font:inherit;box-sizing:border-box}.auxiliary-items input:disabled{background:#f5f7fa;color:#576173}.source-amount{color:#637085}.empty{text-align:center!important;color:#8792a5;padding:30px!important}.total{text-align:right}em{font-style:normal;color:#e05252}
 .auxiliary-items.uploaded th:last-child,.auxiliary-items.uploaded td:last-child{position:sticky;right:0;min-width:180px;width:180px;box-sizing:border-box;background:#fff;box-shadow:-2px 0 3px #e1e6ee;z-index:1}.auxiliary-items.uploaded th:last-child{background:#f4f6f9;z-index:2}
 </style>

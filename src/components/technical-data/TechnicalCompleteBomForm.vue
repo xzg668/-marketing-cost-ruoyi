@@ -55,6 +55,7 @@
         <el-form-item v-for="[key, label] in productFields" :key="key" :label="label"><el-input :model-value="product?.[key] || ''" readonly :placeholder="key === 'code' ? '未提供料号' : '未提供'" /></el-form-item>
       </el-form>
       <TechnicalBomTreeTable :rows="rows" :nodes="nodes" :can-fill="canFillInputs" :preview="preview" :busy="busy" :mode="mode"
+        v-model:replacement-path="replacementPath"
         @quantity="editQuantity" @save-quantity="saveQuantity" @replace="openReplacement" @add="openReplacement($event, 'ADD')" @remove="removePart" @decide="openDecision" @retry="retryCheck" />
       <p v-if="preview && rows.length" class="hint">填写预览，未保存到本产品。</p>
       <el-button v-if="canPreviewInputs && mode === 'REFERENCE' && reference" type="primary" :loading="busy" @click="checkInputs">检查填写</el-button>
@@ -64,6 +65,7 @@
       :state="snapshot" :busy="busy" :error="error" @close="closeDecision" @accept="acceptDecision" />
     <TechnicalBomPartDialog v-if="replacementVisible" v-model:keyword="replacementKeyword" :row="replacementRow"
       :action="partAction" :matches="replacementMatches" :searched="replacementSearched" :busy="busy" :error="error"
+      :part-preview="partPreview" @inspect="inspectReplacement"
       :current-manual="edits?.[replacementRow.hierarchy]?.manual" :descendants="descendantCount(replacementRow)"
       @search="searchReplacement" @reset="resetSearch" @accept="acceptPart" @close="closePart" />
     <el-dialog v-model="templateVisible" title="下载BOM填写模板（含真实成品示例）" width="860px" append-to-body :close-on-click-modal="false">
@@ -97,6 +99,7 @@ const replacements = ref({}), edits = ref(null)
 const partAction = ref('REPLACE')
 const replacementVisible = ref(false), replacementRow = ref(null), replacementKeyword = ref('')
 const replacementMatches = ref([]), replacementSearched = ref(false)
+const partPreview = ref(null), replacementPath = ref('')
 let generation = 0
 const editable = computed(() => !props.preview && props.allowed && props.state.editable)
 const canPreviewInputs = computed(() => props.preview && !!props.previewContext?.itemId && !!props.previewContext?.accountingMonth)
@@ -137,6 +140,7 @@ function releaseTemporary(nextHash) {
 }
 async function choose(next) {
   if (busy.value || mode.value === next || !await allowDiscard()) return
+  replacementPath.value = ''
   releaseTemporary()
   replacements.value = {}; edits.value = null; replacementVisible.value = false; replacementSearched.value = false
   if (snapshot.value.bom?.entryMode === next) { install(snapshot.value); return }
@@ -175,6 +179,7 @@ async function selectReference(row) {
     if (!current()) return
     if (result.issues?.length) { issues.value = result.issues; return }
     releaseTemporary()
+    replacementPath.value = ''
     replacements.value = {}
     edits.value = snapshot.value.bom?.edits ? {} : null
     applyPreview(result)
@@ -223,6 +228,7 @@ function referenceInputs() {
     ...(Object.keys(replacements.value).length ? { replacements: replacements.value } : {}) }
 }
 function resetSearch() {
+  partPreview.value = null
   replacementMatches.value = []
   replacementSearched.value = false
   error.value = ''
@@ -231,7 +237,7 @@ function openReplacement(row, action = 'REPLACE') {
   if (!canFillInputs.value || busy.value || mode.value !== 'REFERENCE') return
   partAction.value = action
   replacementRow.value = row || { hierarchy: '', name: product.value?.name, model: product.value?.model }
-  replacementKeyword.value = ''
+  replacementKeyword.value = action === 'REPLACE' ? row.model || '' : ''
   resetSearch()
   replacementVisible.value = true
 }
@@ -246,6 +252,7 @@ async function searchReplacement() {
   if (!replacementVisible.value || !canFillInputs.value) return
   await run(async current => {
     const query = replacementKeyword.value.trim()
+    resetSearch()
     const found = canPreviewInputs.value
       ? await searchQuoteBomPreviewReplacements(props.previewContext.itemId, props.previewContext.accountingMonth, query)
       : await searchTechnicalBomReplacements(props.productId, query)
@@ -254,12 +261,28 @@ async function searchReplacement() {
     const byCode = found.filter(row => comparable(row.code) === comparable(query))
     const exact = byCode.length ? byCode : found.filter(row => comparable(row.model) === comparable(query))
     const row = replacementRow.value
-    if (partAction.value === 'REPLACE' && exact.length === 1 && exact[0].unit === row.unit) {
-      await applyPart({ materialCode: exact[0].code, quantity: row.quantity }, current)
+    if (partAction.value === 'REPLACE' && found.length === 1 && exact.length === 1 && exact[0].unit === row.unit) {
+      await applyPart({ materialCode: exact[0].code, attribute: exact[0].attribute, quantity: row.quantity }, current)
     } else {
       replacementMatches.value = found
       replacementSearched.value = true
     }
+  })
+}
+async function inspectReplacement(item) {
+  if (!canFillInputs.value || !replacementVisible.value || partAction.value !== 'REPLACE') return
+  await run(async current => {
+    partPreview.value = null
+    const row = replacementRow.value
+    const path = row.hierarchy
+    // 换单位时仅按一个母件试读下级，不把试算值用于保存。
+    const quantity = item.unit === row.unit ? row.quantity : '1'
+    const body = changeReference(referenceInputs(), { action: 'REPLACE', path, materialCode: item.code, quantity })
+    const result = await checkBranch(body)
+    if (!current()) return
+    const children = result.rows.filter(row => row.hierarchy.startsWith(path + '.')
+      && row.hierarchy.lastIndexOf('.') === path.length)
+    partPreview.value = { code: item.code, children }
   })
 }
 async function acceptPart(value) {
@@ -270,10 +293,13 @@ async function applyPart(value, current) {
   const row = replacementRow.value
   if (partAction.value === 'REPLACE' && value.materialCode === row.materialCode &&
       !edits.value?.[row.hierarchy]?.manual && value.quantity === row.quantity) {
+    replacementPath.value = row.hierarchy
     closePart()
     return
   }
-  await changeBranch({ ...value, action: partAction.value, path: row.hierarchy }, current)
+  const applied = await changeBranch({ ...value, action: partAction.value, path: row.hierarchy }, current)
+  if (applied && partAction.value === 'REPLACE') replacementPath.value = value.manual ? '' : row.hierarchy
+  if (applied && partAction.value === 'ADD' && !row.hierarchy) replacementPath.value = ''
 }
 async function removePart(row) {
   if (!canFillInputs.value || busy.value || mode.value !== 'REFERENCE') return
@@ -283,28 +309,36 @@ async function removePart(row) {
   try {
     await ElMessageBox.confirm(message, '删除 BOM 明细', { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' })
   } catch { return }
-  if (generation === active) await run(current => changeBranch({ action: 'REMOVE', path: row.hierarchy }, current))
+  if (generation === active) await run(async current => {
+    const removed = await changeBranch({ action: 'REMOVE', path: row.hierarchy }, current)
+    if (removed && replacementPath.value === row.hierarchy) replacementPath.value = ''
+  })
 }
-async function changeBranch(change, current) {
-  const body = changeReference(referenceInputs(), change, rows.value.map(row => row.hierarchy))
+async function checkBranch(body) {
   const result = canPreviewInputs.value
     ? await checkQuoteBomPreviewReference(props.previewContext.itemId, props.previewContext.accountingMonth, body)
     : await checkTechnicalBomReference(props.productId, body)
-  if (!current()) return
-  if (result.issues?.length) {
-    error.value = result.issues.map(issue => issue.message).join('，')
-    return
+  if (result.issues?.length) throw Error(result.issues.map(issue => issue.message).join('，'))
+  return result
+}
+async function changeBranch(change, current) {
+  const body = changeReference(referenceInputs(), change, rows.value.map(row => row.hierarchy))
+  // 删除、手填件和采购件没有待展开的下级。用量已经完整，保存接口仍会重建整树并校验。
+  if (editable.value && (change.action === 'REMOVE' || change.manual || change.attribute === '采购件')) {
+    return persist(current, { referenceDraft: body })
   }
+  const result = await checkBranch(body)
+  if (!current()) return
   if (editable.value) {
     // 只在保存成功后替换正在编辑的树，校验冲突时保留原行和窗口中的手填内容。
     const quantities = referenceQuantities(result.rows.map(row => ({ ...row, quantity: technicalBomQuantity(row.quantity) })))
-    await persist(current, { referenceDraft: { ...body, quantities } })
-  } else {
-    edits.value = body.edits || null
-    replacements.value = body.replacements || {}
-    applyPreview(result)
-    closePart()
+    return persist(current, { referenceDraft: { ...body, quantities } })
   }
+  edits.value = body.edits || null
+  replacements.value = body.replacements || {}
+  applyPreview(result)
+  closePart()
+  return true
 }
 async function checkInputs() {
   if (!canPreviewInputs.value || mode.value !== 'REFERENCE' || !reference.value) return

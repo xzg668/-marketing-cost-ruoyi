@@ -58,13 +58,23 @@ test('见机表授权后在四个毛重格显示补录，打开旧版仍显示�
   const rows = ['MOULD', 'CERTIFICATION', 'DEPRECIATION', 'TOOLING'].map((suffix, index) =>
     ({ kind: 'FEE', code: 'OTHER_EXP_TECH_' + suffix, name: suffix, key: suffix, amount: index ? null : '0.000000' }))
   rows.push({ kind: 'SUBTOTAL', code: 'PRODUCT_FEES_SUBTOTAL', key: 'subtotal', name: '新品费用小计', amount: '0.000000' })
-  async function html(feeAccess) {
-    return renderToString(createSSRApp({ render, setup: () => ({ groups: [{ code: 'PRODUCT_FEES', rows }],
-      sheet: { identity, header: {} }, rowBasis, sheetRowCells, savedMoney, numericColumns: new Set(), feeAccess,
+  async function html(feeAccess, wageVersion = '') {
+    return renderToString(createSSRApp({ render,
+      components: { FinanceDirectWageEditor: { props: ['itemId', 'productCode', 'month', 'sheetVersion'],
+        template: '<button>{{ itemId }}/{{ productCode }}/{{ month }}/{{ sheetVersion }}</button>' } },
+      setup: () => ({ groups: [
+        { code: 'ORDINARY', rows: [{ kind: 'COST', code: 'DIRECT_LABOR', name: '直接人工工资', amount: '4.250000' }] },
+        { code: 'PRODUCT_FEES', rows },
+      ], sheet: { identity: { ...identity, productCode: 'TEST-A' }, header: {} },
+      inTrial: false, rowBasis, sheetRowCells, savedMoney, numericColumns: new Set(), feeAccess, wageVersion,
       jjbColumns: Array(16), totals: [{ key: 'TOTAL_1', name: '成本1', amount: '85.548432' },
         { key: 'TOTAL_2', name: '成本2', amount: '86.123456' }] }) }))
   }
   const current = await html(true), archived = await html(false)
+  const wagesOnly = await html(false, 'COST-V2')
+  assert.equal((wagesOnly.match(/data-column="grossWeight"[^>]*><button>91\/TEST-A\/2026-12\/COST-V2/g) || []).length, 1)
+  assert.doesNotMatch(wagesOnly, /jjb-fee-link/)
+  assert.doesNotMatch(archived, /TEST-A/)
   assert.equal((current.match(/data-column="grossWeight"[^>]*><button[^>]+class="jjb-fee-link"/g) || []).length, 4)
   assert.doesNotMatch(archived, /jjb-fee-link/)
   for (const table of [current, archived]) {

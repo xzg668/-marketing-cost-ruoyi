@@ -22,3 +22,20 @@ test('current success remains success and only an actual stale result needs reca
   assert.deepEqual(quoteItemCostStatus({ ...item, calcStatus: '待核算' }, { status: 'READY' }), { code: 'COMPLETED', label: '核算完成' })
   assert.deepEqual(quoteItemCostStatus(item, { status: 'STALE' }), { code: 'STALE', label: '待重新核算' })
 })
+
+test('a returned or resubmitted product keeps history but cannot display an old amount as current', () => {
+  const cost = { status: 'READY', totalCost: '53.76894000' }
+  const detail = { items: [322, 323].map(id => ({ id, costingWorkspace: {
+    periodMonth: '2026-12', workspaceStatus: 'SUCCESS', currentCostVersionId: id,
+  } })) }
+  for (const status of ['RETURNED', 'WAIT_APPROVAL']) {
+    const { items: [pending, sibling] } = withQuoteItemWorkflow(detail, {}, {
+      supplements: [{ oaFormItemId: 322, accountingMonth: '2026-12', status, pendingModules: ['PACKAGE', 'SOLDER', 'PRICE'] }],
+    })
+    assert.equal(pending.costingWorkspace.currentCostVersionId, 322)
+    assert.equal(quoteItemCostStatus(pending, cost).label, status === 'RETURNED' ? '已退回，待补录' : '待领导审批')
+    assert.equal(quoteItemCostAmount(cost, pending), null)
+    assert.equal(quoteItemCostAmount(cost, sibling), '53.76894000')
+    assert.equal(quoteItemCostStatus(sibling, cost).label, '核算完成')
+  }
+})

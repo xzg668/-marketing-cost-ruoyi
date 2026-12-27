@@ -232,6 +232,7 @@ export const currentCostingBlockLabel = ({ historyView = false, workspaceStatus,
     WAIT_BOM: '缺少 BOM，待重新核算',
     WAIT_PRICE_TYPE: '待按当前顺序重新检查价格',
     STALE: '当前输入或核算规则已变化，需重新核算；已保存结果仍可查看',
+    SYSTEM_FAILED: '上次核算未完成',
     FAILED: '本次核算失败',
   }
   return labels[workspaceStatus] || (overallStatus === 'BLOCKED' ? '本次核算受阻' : '')

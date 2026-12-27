@@ -62,7 +62,12 @@ export function quoteItemCostStatus(item, cost) {
   return { code: workflow.currentStatus, label: workflow.currentStatusLabel || '待检查' }
 }
 
-export function quoteItemCostAmount(cost) {
+export function awaitingTechnicalReview(item) {
+  return ['RETURNED', 'WAIT_APPROVAL'].includes(item?.costingWorkspace?.supplement?.status)
+}
+
+export function quoteItemCostAmount(cost, item) {
+  if (cost?.submittedDivisions == null && awaitingTechnicalReview(item)) return null
   return cost?.status === 'READY' ? cost.totalCost ?? null : null
 }
 
@@ -173,6 +178,10 @@ export function quoteItemWorkflow(item, drawingWorkspace) {
     )
   }
   if (workspaceStatus === 'WAIT_TECH_DATA') {
+    if (workspace?.supplement?.status === 'WAIT_APPROVAL') {
+      return state(base, 'PENDING', '待领导审批', 'MISSING_TECH_DATA', '待领导审批',
+        'VIEW_COSTING_GAP', '查看缺口', workspace.lastErrorMessage, '产品技术')
+    }
     const returned = workspace?.supplement?.status === 'RETURNED'
     return state(base, 'PENDING', returned ? '补录已退回' : '待技术资料', 'MISSING_TECH_DATA', returned ? '已退回，待补录' : '待技术资料',
       'VIEW_COSTING_GAP', '查看缺口', workspace?.lastErrorMessage || '当前月份缺少已审核生效的技术资料', '产品技术')

@@ -4,13 +4,14 @@
       <div v-if="mode !== 'UPLOAD'" class="upload-actions"><el-button :loading="downloading" :disabled="busy" @click="download('template')">下载工时填写模板</el-button></div>
       <section v-if="!previewData && !versionId" class="salary-card" aria-label="工时PDF附件">
         <div class="card-heading"><h4>工时PDF附件</h4>
-          <el-button v-if="canEdit" :loading="pdfUploading" :disabled="busy || !!pdfError" @click="pdfInput.click()">{{ pdfDocument ? '重新上传PDF' : '上传工时PDF' }}</el-button>
+          <el-button v-if="canEdit" :loading="pdfUploading" :disabled="busy || pdfLoading || !!pdfError" @click="pdfInput.click()">{{ pdfDocument ? '重新上传PDF' : '上传工时PDF' }}</el-button>
           <input ref="pdfInput" type="file" accept=".pdf,application/pdf" hidden @change="uploadPdf" />
         </div>
         <p class="hint">上传后自动保存，按本产品料号或型号命名。仅保存文档，不从PDF计算工资，文件不超过10MB。</p>
         <div v-if="pdfDocument" class="upload-actions"><span>{{ pdfDocument.fileName }}</span><el-button link type="primary" :disabled="busy" @click="downloadPdf">下载PDF</el-button></div>
+        <p v-else-if="pdfLoading" class="hint">正在读取工时PDF…</p>
         <p v-else-if="!pdfError" class="hint">尚未上传工时PDF</p>
-        <el-alert v-if="pdfError" :title="pdfError" type="error" :closable="false"><el-button link @click="loadPdf(generation)">重新读取</el-button></el-alert>
+        <el-alert v-if="pdfError" :title="pdfError" type="error" :closable="false"><el-button link :disabled="pdfLoading" @click="loadPdf(generation)">重新读取</el-button></el-alert>
       </section>
       <el-alert v-if="workspace.moduleStatus === 'NOT_REQUIRED'" type="info" :closable="false"
         :title="workspace.items.length ? '本产品已有工资来源，无需补录；以下为之前保存的补录记录。' : '本产品已有工资来源，无需补录。'" />
@@ -73,21 +74,21 @@
           <template v-if="(type === 'DIRECT' && mode === 'REFERENCE') || (type === 'INDIRECT' && mode !== 'REFERENCE' && form.hasIndirectSalary === true && !indirectManual)">
             <p v-if="canEdit" class="hint">{{ mode === 'REFERENCE' ? '选择参考成品，默认同时带出两项工资。参考成品只有直接人工时，辅助人员工资默认按 0 计。' : '选择参考成品，带出辅助人员工资。' }}</p>
             <template v-if="(canEdit || previewData) && picking">
-              <div class="search-bar">
-                <el-input v-model="keyword" :disabled="!canEdit || busy" placeholder="输入参考产品料号或型号" @keyup.enter="search" />
-                <el-button :loading="searching" :disabled="!canEdit || busy" @click="search">查询工资</el-button>
-              </div>
-              <el-table v-if="searched" :data="references" border class="salary-references">
-                <el-table-column prop="materialNo" label="产品料号" min-width="150" />
-                <el-table-column prop="model" label="型号" min-width="130" />
-                <el-table-column v-if="mode === 'REFERENCE'" label="直接人工（元）" min-width="130"><template #default="{ row }">{{ salaryAmountText(row.direct?.amountYuan) }}</template></el-table-column>
-                <el-table-column label="辅助人员（元）" min-width="130"><template #default="{ row }">{{ mode === 'REFERENCE' && row.direct && !row.indirect && !row.issues.length ? '0（无辅助工资）' : salaryAmountText(row.indirect?.amountYuan) }}</template></el-table-column>
-                <el-table-column label="操作" min-width="150"><template #default="{ row }">
-                  <el-button v-if="!row.issues.length" link type="primary" :disabled="!canEdit || busy" @click="select(row)">选择</el-button>
-                  <small v-else class="invalid">{{ row.issues.join('；') }}</small>
-                </template></el-table-column>
-                <template #empty><el-empty description="未找到本年度、本业务单元的工资参考，请更换查询条件" /></template>
-              </el-table>
+              <TechnicalReferenceSearch :key="mode" label="工资" placeholder="输入参考产品料号或型号"
+                :disabled="!canEdit || busy" :load="(term, exact) => fetchTechnicalDataSalaryReferences(props.productId, term, mode === 'MANUAL' ? 'UPLOAD' : mode, exact)"
+                @select="select" v-slot="{ references, choose }">
+                <el-table :data="references" :max-height="360" border class="salary-references">
+                  <el-table-column prop="materialNo" label="产品料号" min-width="150" />
+                  <el-table-column prop="model" label="型号" min-width="130" />
+                  <el-table-column v-if="mode === 'REFERENCE'" label="直接人工（元）" min-width="130"><template #default="{ row }">{{ salaryAmountText(row.direct?.amountYuan) }}</template></el-table-column>
+                  <el-table-column label="辅助人员（元）" min-width="130"><template #default="{ row }">{{ mode === 'REFERENCE' && row.direct && !row.indirect && !row.issues.length ? '0（无辅助工资）' : salaryAmountText(row.indirect?.amountYuan) }}</template></el-table-column>
+                  <el-table-column label="操作" min-width="150"><template #default="{ row }">
+                    <el-button v-if="!row.issues.length" link type="primary" :disabled="!canEdit || busy" @click="choose(row)">选择</el-button>
+                    <small v-else class="invalid">{{ row.issues.join('；') }}</small>
+                  </template></el-table-column>
+                  <template #empty><el-empty description="未找到本年度、本业务单元的工资参考，请更换查询条件" /></template>
+                </el-table>
+              </TechnicalReferenceSearch>
             </template>
             <div v-if="selected" class="reference-meta"><b>{{ selected.materialNo }}</b><span>{{ selected.model }}</span>
               <el-button v-if="canEdit && !picking" link type="primary" :disabled="!canEdit || busy" @click="picking = true">更换参考产品</el-button>
@@ -127,7 +128,8 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import TechnicalReferenceSearch from './TechnicalReferenceSearch.vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { discardTemporaryTechnicalAttachment, fetchTechnicalDataSalary, fetchTechnicalDataSalaryReferences, saveTechnicalDataSalary, previewTechnicalDataSalaryUpload, downloadTechnicalDataSalary,
   fetchTechnicalDataSalaryPdf, uploadTechnicalDataSalaryPdf, downloadTechnicalDataSalaryPdf } from '../../api/technicalDataTasks'
@@ -138,10 +140,10 @@ import TechnicalWorkbookActions from './TechnicalWorkbookActions.vue'
 
 const props = defineProps({ productId: Number, editable: Boolean, versionId: Number, previewData: Object })
 const emit = defineEmits(['dirty', 'busy', 'saved'])
-const workspace = ref(null), mode = ref('REFERENCE'), originalKey = ref(''), keyword = ref(''), references = ref([])
-const loading = ref(false), saving = ref(false), searching = ref(false), uploading = ref(false), downloading = ref(false)
-const searched = ref(false), picking = ref(true), uploadIssues = ref([]), fileInputs = ref([])
-const pdfDocument = ref(null), pdfInput = ref(null), pdfUploading = ref(false), pdfError = ref('')
+const workspace = ref(null), mode = ref('REFERENCE'), originalKey = ref('')
+const loading = ref(false), saving = ref(false), uploading = ref(false), downloading = ref(false)
+const picking = ref(true), uploadIssues = ref([]), fileInputs = ref([])
+const pdfDocument = ref(null), pdfInput = ref(null), pdfUploading = ref(false), pdfLoading = ref(false), pdfError = ref('')
 function salaryBuffer() {
   return { reference: null, upload: null, adjustMode: 'DEFAULT', adjustValue: '', amount: '', note: '',
     hasIndirectSalary: null, indirectMode: 'REFERENCE', indirectManual: { amount: '', note: '' } }
@@ -162,7 +164,7 @@ const adjustedAmount = computed(() => adjustment.value ? adjustedDirectSalary(se
 const fileInput = computed(() => fileInputs.value[0])
 let generation = 0
 const canEdit = computed(() => !props.previewData && props.editable && workspace.value?.editable)
-const busy = computed(() => loading.value || saving.value || searching.value || uploading.value || downloading.value || pdfUploading.value)
+const busy = computed(() => loading.value || saving.value || uploading.value || downloading.value || pdfUploading.value)
 const zeroIndirect = computed(() => !indirectManual.value && (mode.value === 'REFERENCE'
   ? !!selected.value?.direct && !selected.value.indirect && !selected.value.issues?.length
   : form.value.hasIndirectSalary === false))
@@ -183,7 +185,7 @@ const currentKey = computed(() => JSON.stringify([mode.value, selected.value?.fi
 watch(busy, value => emit('busy', value))
 watch([currentKey, () => mode.value === 'UPLOAD' && uploadIssues.value.length > 0],
   () => emit('dirty', currentKey.value !== originalKey.value || (mode.value === 'UPLOAD' && uploadIssues.value.length > 0)))
-watch(mode, () => { generation++; references.value = []; searched.value = false; keyword.value = ''; picking.value = !selected.value })
+watch(mode, () => { picking.value = !selected.value })
 onBeforeUnmount(() => { generation++ })
 function line(type) {
   if (type === 'DIRECT' && mode.value === 'MANUAL') return { amount: form.value.amount || null }
@@ -220,35 +222,30 @@ function restore(data) {
   if (savedMode !== 'REFERENCE') {
     saved.hasIndirectSalary = indirect?.noIndirectSalary ? false : indirect?.manual || indirect?.reference ? true : null
   }
-  mode.value = savedMode; picking.value = !selected.value; searched.value = false; uploadIssues.value = []
+  mode.value = savedMode; picking.value = !selected.value; uploadIssues.value = []
   originalKey.value = currentKey.value
   emit('dirty', false)
 }
 watch(() => [props.productId, props.versionId, props.previewData], async () => {
   const request = ++generation
-  loading.value = true; workspace.value = null; references.value = []; keyword.value = ''; pdfDocument.value = null; pdfError.value = ''
-  try { const data = props.previewData || await fetchTechnicalDataSalary(props.productId, props.versionId); if (request === generation) { restore(data); await nextTick(); await loadPdf(generation) } }
+  loading.value = true; workspace.value = null; pdfLoading.value = false; pdfDocument.value = null; pdfError.value = ''
+  try {
+    const data = props.previewData || await fetchTechnicalDataSalary(props.productId, props.versionId)
+    if (request !== generation) return
+    restore(data)
+    void loadPdf(request)
+  }
   catch (error) { if (request === generation) showErrorOnce(error, '工资资料加载失败') }
-  finally { loading.value = false }
+  finally { if (request === generation) loading.value = false }
 }, { immediate: true })
-async function search() {
-  if (!canEdit.value) return
-  if (!keyword.value.trim()) return ElMessage.warning('请输入参考成品料号或型号')
-  if (busy.value) return
-  const request = generation
-  searching.value = true; references.value = []; searched.value = true
-  try { const data = await fetchTechnicalDataSalaryReferences(props.productId, keyword.value.trim(), mode.value === 'MANUAL' ? 'UPLOAD' : mode.value); if (request === generation) references.value = data }
-  catch (error) { if (request === generation) showErrorOnce(error, '工资查询失败') }
-  finally { searching.value = false }
-}
 function select(row) { if (mode.value === 'REFERENCE') { form.value.adjustMode = 'DEFAULT'; form.value.adjustValue = '' }
-  form.value.reference = row; picking.value = false; searched.value = false }
+  form.value.reference = row; picking.value = false }
 function chooseIndirect(value) {
   form.value.hasIndirectSalary = value
   form.value.indirectMode = 'REFERENCE'
   form.value.indirectManual = { amount: '', note: '' }
   form.value.reference = null
-  keyword.value = ''; references.value = []; searched.value = false; picking.value = true
+  picking.value = true
 }
 async function upload(event) {
   const file = event.target.files[0]
@@ -279,15 +276,17 @@ async function download(kind) {
 }
 async function loadPdf(request) {
   if (props.previewData || props.versionId || !props.productId) return
+  pdfLoading.value = true
   try {
     const document = await fetchTechnicalDataSalaryPdf(props.productId)
     if (request === generation) { pdfDocument.value = document; pdfError.value = '' }
   } catch (error) { if (request === generation) pdfError.value = error.message || '工时PDF读取失败，请重试' }
+  finally { if (request === generation) pdfLoading.value = false }
 }
 async function uploadPdf(event) {
   const file = event.target.files[0]
   event.target.value = ''
-  if (!file || !canEdit.value || busy.value) return
+  if (!file || !canEdit.value || busy.value || pdfLoading.value || pdfError.value) return
   if (!file.name.toLowerCase().endsWith('.pdf') || !file.size || file.size > 10 * 1024 * 1024) return ElMessage.warning('请选择不超过10MB的PDF文件')
   const request = generation
   pdfUploading.value = true
@@ -346,8 +345,7 @@ defineExpose({ getPreviewInputs: () => ({ salary: currentPayload() }), save, can
 h4 { margin: 0; font-size: 16px; }
 .card-heading strong, .total strong { color: var(--el-color-primary); margin-left: auto; }
 .hint { color: var(--el-text-color-secondary); font-size: 13px; }
-.search-bar, .reference-meta, .upload-actions { display: flex; align-items: center; gap: 12px; margin: 14px 0; }
-.search-bar .el-input { max-width: 420px; }
+.reference-meta, .upload-actions { display: flex; align-items: center; gap: 12px; margin: 14px 0; }
 .reference-meta, .upload-actions { flex-wrap: wrap; }
 .file-meta { padding: 12px; background: var(--el-fill-color-light); border-radius: 4px; }
 .invalid { color: var(--el-color-warning-dark-2); }

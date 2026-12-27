@@ -53,6 +53,7 @@ export function moduleName(code) {
 // 图库保留明细已取得的说明与查看入口；其他已满足的公共来源只展示结论。
 export function isTechnicalModuleStatusOnly(product, code) {
   const module = findModule(product, code)
+  if (code === 'PRICE' && currentTechnicalModule(product, code)?.state === 'ERROR') return false
   if (code === 'SOLDER' && module?.requirementReasonCode === 'BARE_GALLERY_MATERIAL_MISSING') {
     const current = currentTechnicalModule(product, code)
     if (current?.state === 'AVAILABLE' && current.reasonCode === 'BOM_SOLDER_AVAILABLE') return true

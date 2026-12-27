@@ -1,6 +1,18 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import * as layout from '../src/utils/jjbSheet.js'
+
+test('制造成本只加强合并标题的字重，金额仍为保存值', () => {
+  const row = { code: 'MANUFACTURE_COST', kind: 'COST', name: '制造成本', amount: '51.842893' }
+  const cells = layout.sheetRowCells(row, { code: 'ORDINARY' }, 0)
+  assert.equal(cells[0].value, '制造成本')
+  assert.equal(cells[0].colspan, 3)
+  assert.equal(cells[0].label, true)
+  assert.equal(cells.find(c => c.key === 'amount').value, row.amount)
+  const component = readFileSync(new URL('../src/components/JjbSheet.vue', import.meta.url), 'utf8')
+  assert.match(component, /\.summary-row \.side-label\s*\{\s*font-weight:\s*900\b/)
+})
 
 test('processing fees display their original units and tax basis in the former remark column', () => {
   const group = { code: 'ORDINARY_PARTS' }

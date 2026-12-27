@@ -370,6 +370,7 @@ test('手输无档型号直接保存，新增下级后数量独立，保存失�
     await h.state.searchReplacement()
     assert.equal(h.state.replacementSearched, true)
     await h.state.acceptPart({ manual, quantity: '5' })
+    assert.deepEqual(h.calls.map(call => call.name), ['searchTechnicalBomReplacements', 'saveTechnicalBom'])
     assert.equal(h.state.error, '资料已变化')
     assert.equal(h.state.rows.length, 1)
     assert.equal(h.state.saved, true)
@@ -383,5 +384,77 @@ test('手输无档型号直接保存，新增下级后数量独立，保存失�
     assert.equal(body.expectedVersion, 4)
     assert.deepEqual(body.quantities, { 1: '2', '1.1': '6' })
     assert.deepEqual(body.edits, { '1.1': { action: 'ADD', manual } })
+  } finally { h.app.unmount() }
+})
+
+function replacementForm({ preview = false, fail = false } = {}) {
+  const reference = { productCode: 'REF', fingerprint: 'source' }
+  const original = { hierarchy: '1', materialCode: 'A', model: 'S-6', quantity: '0.57', unit: '只' }
+  const other = { hierarchy: '10', materialCode: 'B', quantity: '2', unit: '只' }
+  const candidates = ['A', 'B'].map(code => ({ code, name: '套管', model: 'S-6', unit: '只', attribute: '制造件' }))
+  const inputs = [original, { hierarchy: '1.1', materialCode: 'OLD', quantity: '99' }, other]
+  const updated = [{ ...original, materialCode: 'B', name: '新套管' },
+    { hierarchy: '1.1', materialCode: 'R', attribute: '采购件', quantity: '0.76', unit: '米' },
+    { hierarchy: '1.2', materialCode: 'V', attribute: '虚拟件', quantity: '0.01' },
+    { hierarchy: '1.2.1', materialCode: 'P', attribute: '采购件', quantity: '2' }, other]
+  const bom = { entryMode: 'REFERENCE', reference, product: target, nodes: inputs.map(input => ({ input })) }
+  const checked = { product: target, reference, rows: updated, issues: fail ? [{ message: '来源变化' }] : [] }
+  const h = mount({ productId: 34, state: { editable: true, rowVersion: 9, target, bom }, allowed: true,
+    preview, previewContext: preview ? { itemId: 45, accountingMonth: '2026-12' } : undefined }, {
+    searchTechnicalBomReplacements: candidates, searchQuoteBomPreviewReplacements: candidates,
+    checkTechnicalBomReference: checked, checkQuoteBomPreviewReference: checked,
+    saveTechnicalBom: (id, body) => ({ rowVersion: body.expectedVersion + 1,
+      bom: { ...bom, replacements: body.replacements, nodes: updated.map(input =>
+        ({ input: { ...input, quantity: body.quantities[input.hierarchy] } })) } }),
+  })
+  h.state.openReplacement(h.state.rows[0])
+  h.state.replacementKeyword = 'S-6'
+  return { ...h, choice: candidates[1] }
+}
+
+test('同型号先看所选料号的直接下级，不保存，不混入同料另一处和孙件', async () => {
+  const h = replacementForm()
+  try {
+    await h.state.searchReplacement()
+    assert.deepEqual(h.state.replacementMatches.map(item => item.code), ['A', 'B'])
+    assert.deepEqual(h.calls.map(x => x.name), ['searchTechnicalBomReplacements'])
+    await h.state.inspectReplacement(h.choice)
+    assert.equal(h.state.partPreview.code, 'B')
+    assert.deepEqual(h.state.partPreview.children.map(row => [row.materialCode, row.quantity]), [['R', '0.76'], ['V', '0.01']])
+    assert.deepEqual(h.calls[1].args[1].replacements, { 1: 'B' })
+    assert.deepEqual(h.calls[1].args[1].quantities, { 1: '0.57', 10: '2' })
+    assert.equal(h.calls.length, 2)
+    assert.equal(h.state.rows[0].materialCode, 'A')
+    h.state.resetSearch()
+    assert.equal(h.state.partPreview, null)
+  } finally { h.app.unmount() }
+})
+
+test('同型号换件后定位到新树，原有下级用量不得串入，改量再保存保留料号和其它位置', async () => {
+  const h = replacementForm()
+  try {
+    await h.state.searchReplacement()
+    await h.state.acceptPart({ materialCode: h.choice.code, attribute: h.choice.attribute, quantity: '0.57' })
+    assert.equal(h.state.replacementPath, '1')
+    assert.deepEqual(h.state.rows.map(r => r.materialCode), ['B', 'R', 'V', 'P', 'B'])
+    assert.deepEqual(h.calls[2].args[1].quantities, { 1: '0.57', '1.1': '0.76', '1.2': '0.01', '1.2.1': '2', 10: '2' })
+    h.state.editQuantity(h.state.rows[1], '0.80')
+    await h.state.saveQuantity()
+    assert.equal(h.state.rows[1].quantity, '0.80')
+    assert.equal(h.state.rows[4].quantity, '2')
+    assert.deepEqual(h.calls[3].args[1].replacements, { 1: 'B' })
+  } finally { h.app.unmount() }
+})
+
+test('管理员看委外下级只走预览，校验失败保留原行和选料窗口', async () => {
+  const h = replacementForm({ preview: true, fail: true })
+  try {
+    await h.state.inspectReplacement({ ...h.choice, attribute: '委外加工件' })
+    assert.equal(h.state.error, '来源变化')
+    assert.equal(h.state.partPreview, null)
+    assert.equal(h.state.replacementVisible, true)
+    assert.equal(h.state.rows[0].materialCode, 'A')
+    assert.deepEqual(h.calls.map(x => x.name), ['checkQuoteBomPreviewReference'])
+    assert.deepEqual(h.calls[0].args.slice(0, 2), [45, '2026-12'])
   } finally { h.app.unmount() }
 })

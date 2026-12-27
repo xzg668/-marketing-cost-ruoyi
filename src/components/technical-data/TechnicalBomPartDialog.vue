@@ -25,6 +25,13 @@
         </el-table-column>
         <el-table-column prop="attribute" label="属性" width="98" />
         <el-table-column prop="unit" label="单位" width="70" />
+        <el-table-column v-if="!adding" label="U9 下级" width="100">
+          <template #default="{ row: item }">
+            <span v-if="item.attribute === '采购件'">无下级</span>
+            <el-button v-else-if="['制造件','委外加工件'].includes(item.attribute)" link type="primary"
+              :disabled="busy" @click="emit('inspect', item)">查看下级</el-button>
+          </template>
+        </el-table-column>
         <el-table-column label="操作" width="72" fixed="right">
           <template #default="{ row: item }"><el-button link type="primary" :disabled="busy" @click="choose(item)">选用</el-button></template>
         </el-table-column>
@@ -33,6 +40,21 @@
           <el-button link type="primary" :disabled="busy" @click="useKeyword">用此型号手工录入</el-button>
         </template>
       </el-table>
+      <div v-if="partPreview && !selected" class="part-preview" role="region" aria-label="U9 下级用量">
+        <strong>{{ partPreview.code }}</strong>
+        <span v-if="!partPreview.children.length"> 在 U9 没有下级，选用后请核实用料。</span>
+        <template v-else>
+          <span> 的直接下级，选用后可修改用量</span>
+          <el-table :data="partPreview.children" size="small" max-height="200">
+            <el-table-column prop="materialCode" label="子件料号" min-width="135" />
+            <el-table-column prop="name" label="零件名称" min-width="120" />
+            <el-table-column prop="attribute" label="属性" width="105" />
+            <el-table-column label="每个母件用量" min-width="145" align="right">
+              <template #default="{ row: child }">{{ technicalBomQuantity(child.quantity) }} {{ child.unit }}</template>
+            </el-table-column>
+          </el-table>
+        </template>
+      </div>
       <p v-if="selected" class="chosen">
         {{ [selected.code, selected.name, selected.model, selected.attribute].filter(Boolean).join(' · ') }}
         <el-button link type="primary" :disabled="busy" @click="selected = null">重选</el-button>
@@ -77,10 +99,11 @@
 <script setup>
 import { computed, reactive, ref } from 'vue'
 import { partNumber } from '../../utils/drawingPartIdentity.js'
+import { technicalBomQuantity } from '../../utils/technicalBomQuantity.js'
 
 const props = defineProps({ row: Object, action: String, matches: Array, searched: Boolean,
-  busy: Boolean, error: String, descendants: Number, currentManual: Object })
-const emit = defineEmits(['close', 'search', 'reset', 'accept'])
+  busy: Boolean, error: String, descendants: Number, currentManual: Object, partPreview: Object })
+const emit = defineEmits(['close', 'search', 'reset', 'accept', 'inspect'])
 const keyword = defineModel('keyword', { type: String, default: '' })
 const adding = props.action === 'ADD'
 const current = adding ? null : props.currentManual
@@ -111,12 +134,14 @@ function useKeyword() {
 }
 function choose(item) {
   selected.value = item
-  if (!adding && item.unit && item.unit === props.row.unit) accept()
+  if (adding) return
+  quantity.value = item.unit === props.row.unit ? props.row.quantity : ''
+  if (item.unit && quantity.value) accept()
 }
 function accept() {
   if (props.busy || !ready.value) return
   const identity = manual.value ? { manual: { ...part, name: part.name.trim(), model: part.model.trim(), unit: part.unit.trim() } }
-    : { materialCode: selected.value.code }
+    : { materialCode: selected.value.code, attribute: selected.value.attribute }
   emit('accept', { ...identity, quantity: quantity.value.trim() })
 }
 </script>
@@ -129,6 +154,8 @@ function accept() {
 .part-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(216px,1fr)); column-gap:18px; }
 .part-fields :deep(.el-form-item) { margin-bottom:14px; }
 .notice { margin:0 0 16px; color:#925112; }
+.part-preview { margin-top:14px; border-left:3px solid #186b96; padding:10px 12px; background:#f2f8fb; color:#29465d; }
+.part-preview .el-table { margin-top:8px; }
 .hint,small { display:block; color:#536780; line-height:1.55; }
 .hint { margin:0 0 6px; }
 @media (max-width:600px) { .part-fields { grid-template-columns:1fr; } }

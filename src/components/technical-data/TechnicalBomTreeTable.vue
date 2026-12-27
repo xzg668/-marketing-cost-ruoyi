@@ -3,19 +3,25 @@
     <strong>BOM 明细</strong>
     <span>共 {{ rows.length }} 行</span>
     <el-input v-if="rows.length" v-model="keyword" class="tree-filter" size="small" clearable
-      placeholder="查找名称、型号或料号" aria-label="在 BOM 明细中查找" />
+      placeholder="查找名称、型号或料号" aria-label="在 BOM 明细中查找" @input="replacementPath = ''" />
     <el-button v-if="canFill && mode === 'REFERENCE' && rows.length" link type="primary" :disabled="busy"
       @click="$emit('add', null)">新增一级件</el-button>
     <template v-if="pending.length">
       <span class="attention" role="status">{{ pending.length }} 行待处理</span>
-      <el-checkbox v-model="onlyPending" :disabled="busy">只看待处理</el-checkbox>
+      <el-checkbox v-model="onlyPending" :disabled="busy" @change="replacementPath = ''">只看待处理</el-checkbox>
     </template>
     <span class="guidance">{{ mode === 'UPLOAD' ? '单重按图上数量相乘，标注总重时直接换算' : '用量按每个直接母件填写，换件后请核对下级用量' }}</span>
-    <el-button v-if="!onlyPending && !keyword.trim() && branches.length" link type="primary" class="expand"
+    <el-button v-if="!replacementPath && !onlyPending && !keyword.trim() && branches.length" link type="primary" class="expand"
       @click="toggleBranches">{{ expanded ? '收起全部' : '展开全部' }}</el-button>
   </div>
+  <div v-if="branch.length" class="replacement-summary" role="status">
+    <strong>当前换件 {{ branch[0].materialCode }} · {{ branch[0].name }}</strong>
+    <span v-if="branch.length > 1">含 {{ branch.length - 1 }} 行下级，可直接修改用量</span>
+    <span v-else>{{ branch[0].attribute === '采购件' ? '采购件，无下级' : '暂无下级' }}</span>
+    <el-button link type="primary" @click="replacementPath = ''">查看完整 BOM</el-button>
+  </div>
   <el-table :data="visible" border size="small" max-height="500" class="technical-bom-table" row-key="hierarchy"
-    :default-expand-all="expanded || !!keyword.trim()" :key="String(onlyPending) + expanded + !!keyword.trim()" :indent="14" :row-class-name="rowStyle">
+    :default-expand-all="!!branch.length || expanded || !!keyword.trim()" :key="String(onlyPending) + expanded + !!keyword.trim() + replacementPath" :indent="14" :row-class-name="rowStyle">
     <template #empty>{{ keyword.trim() ? '没有匹配的 BOM 明细' : '尚未填写 BOM，补录后在这里查看子件明细' }}</template>
     <el-table-column label="层级 / 零件名称" min-width="192" fixed="left">
       <template #default="{ row }">
@@ -48,7 +54,7 @@
         <div v-if="mode === 'REFERENCE' && canFill && !row.generated" class="quantity">
           <el-input :model-value="row.input.quantity" inputmode="decimal" size="small" :disabled="busy"
             :aria-label="'层级' + row.hierarchy + '子件用量'" @input="changeQuantity(row, $event)"
-            @change="$emit('save-quantity')" @keyup.enter="$event.target.blur()" /> {{ row.unit }}
+            @change="$emit('save-quantity')" @keyup.enter="$event.target.blur()" /> {{ row.input.unit }}
         </div>
         <span v-else-if="row.actual !== ''">{{ row.actual }} {{ row.selection?.components ? '份' : row.unit }}</span>
         <span v-else>—</span>
@@ -102,6 +108,7 @@ import { partNumber } from '../../utils/drawingPartIdentity.js'
 import { bomTree, filterBomTree } from '../../utils/technicalBomTree.js'
 
 const props = defineProps({ rows: Array, nodes: Array, canFill: Boolean, preview: Boolean, busy: Boolean, mode: String })
+const replacementPath = defineModel('replacementPath', { type: String, default: '' })
 const emit = defineEmits(['quantity', 'save-quantity', 'replace', 'add', 'remove', 'decide', 'retry'])
 const actions = { RECIPE: '填写组分用料', MATERIAL: '选料号', SUPPLY: '选料号或供货方式', USAGE: '填计价用量', RAW: '补用料' }
 const tree = computed(() => bomTree(props.rows, props.nodes))
@@ -121,7 +128,16 @@ const pending = computed(() => {
   return rows
 })
 watch(() => pending.value.length, count => { if (!count) onlyPending.value = false })
-const visible = computed(() => filterBomTree(onlyPending.value ? pending.value : tree.value, keyword.value))
+watch(replacementPath, path => {
+  if (!path) return
+  keyword.value = ''
+  onlyPending.value = false
+})
+// 换件只聚焦本次操作的位置，保存和待处理统计始终用完整 BOM。
+const branch = computed(() => replacementPath.value ? props.rows.filter(row =>
+  row.hierarchy === replacementPath.value || row.hierarchy.startsWith(replacementPath.value + '.')) : [])
+const visible = computed(() => branch.value.length ? bomTree(branch.value, props.nodes)
+  : filterBomTree(onlyPending.value ? pending.value : tree.value, keyword.value))
 function toggleBranches() { expanded.value = !expanded.value }
 function rowStyle({ row }) { return row.pending ? 'pending-row' : '' }
 function changeQuantity(row, value) { emit('quantity', row.input, value) }
@@ -134,6 +150,9 @@ function canAdjustUsage(row) { return byWeight(row) || row.selection?.unitUsage 
 .tree-heading,.quantity { display:flex;align-items:center;gap:10px; }
 .tree-heading { font-size:13px;color:#54657a;margin:10px 0;flex-wrap:wrap; }
 .tree-heading strong { color:#253445;font-size:15px; }
+.replacement-summary { display:flex; gap:12px; flex-wrap:wrap; align-items:center; padding:8px 12px;
+  color:#315671; background:#edf7fc; border-left:3px solid #186b96; font-size:13px; }
+.replacement-summary .el-button { margin-left:auto; }
 .tree-heading .expand { margin-left:auto; }
 .tree-filter { width:196px; }
 .part-actions { display:flex; gap:12px; }

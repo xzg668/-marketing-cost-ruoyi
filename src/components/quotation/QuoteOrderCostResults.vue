@@ -10,12 +10,12 @@
     <el-button v-if="error" @click="load()">重新读取结果</el-button>
     <div v-loading="loading">
       <template v-if="sheet">
-        <el-descriptions :column="2" border>
+        <el-descriptions v-if="!trialMode" :column="2" border>
           <el-descriptions-item label="不含税成本1（元/只）">{{ sheet.totals.totalCost }}</el-descriptions-item>
           <el-descriptions-item label="不含税成本2（元/只）">{{ sheet.totals.finalQuoteAmount }}</el-descriptions-item>
         </el-descriptions>
         <JjbSheet :sheet="sheet" :can-supplement-fees="active && sheet.identity.oaNo === oaNo
-          && String(sheet.identity.oaFormItemId) === selectedId && String(sheet.identity.versionId) === String(currentVersion(current))" @trace="openTrace" />
+          && String(sheet.identity.oaFormItemId) === selectedId && String(sheet.identity.versionId) === String(currentVersion(current))" @trace="openTrace" @trial-mode="trialMode = $event" />
       </template>
       <p v-else-if="current?.materialChoice" class="result-empty-message" role="status">本产品待选择物料，核算成功后在此显示结果</p>
       <p v-else-if="!loading && !error" class="result-empty-message" role="status">{{ current?.workflow?.currentStatusLabel
@@ -35,6 +35,7 @@ import CostRunTraceDrawer from '../CostRunTraceDrawer.vue'
 const props = defineProps({ oaNo: { type: String, required: true }, items: { type: Array, default: () => [] }, active: Boolean, focusItemId: String })
 const selectedId = ref(''), sheet = ref(null), loading = ref(false), error = ref(''), traceVisible = ref(false), trace = ref(null)
 const current = computed(() => props.items.find(item => String(item.id) === selectedId.value))
+const trialMode = ref(false)
 let generation = 0
 function currentVersion(item) {
   const workspace = item?.costingWorkspace

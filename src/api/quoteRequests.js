@@ -1,5 +1,6 @@
 import { request } from './http'
 import { downloadAuthenticatedBlob } from '../utils/auxiliaryClassification'
+import { formatJjbExport } from '../utils/jjbExport'
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || ''
 const encodePath = (value) => encodeURIComponent(String(value || '').trim())
@@ -249,8 +250,22 @@ export const fetchCurrentQuoteBatchCostRun = (oaNo, params = {}) =>
 export const fetchCurrentQuoteProductCostRunTask = (oaNo, itemId, params = {}) =>
   request(`/api/v1/quote-requests/${encodePath(oaNo)}/items/${encodePath(itemId)}/cost-runs/current`, { params })
 
+const costRunVersionPath = (oaNo, itemId, versionId) =>
+  `/api/v1/quote-requests/${encodePath(oaNo)}/items/${encodePath(itemId)}/cost-run/versions/${encodePath(versionId)}`
+
 export const costRunVersionExportUrl = (oaNo, itemId, versionId) =>
-  `/api/v1/quote-requests/${encodePath(oaNo)}/items/${encodePath(itemId)}/cost-run/versions/${encodePath(versionId)}/export`
+  `${costRunVersionPath(oaNo, itemId, versionId)}/export`
+
+export const previewJjbTrial = ({ oaNo, oaFormItemId, versionId }, changes) =>
+  request(`${costRunVersionPath(oaNo, oaFormItemId, versionId)}/finance-trial`, {
+    method: 'POST', body: changes, suppressErrorToast: true,
+  })
+
+export const exportJjbTrial = ({ oaNo, oaFormItemId, versionId }, payload, isCurrent) => {
+  const filename = `见机表_财务试算版_${oaNo}_${oaFormItemId}_${versionId}.xlsx`.replace(/[\\/:*?"<>|]/g, '_')
+  return downloadAuthenticatedBlob(`${costRunVersionPath(oaNo, oaFormItemId, versionId)}/finance-trial/export`,
+    filename, { isCurrent, jsonBody: payload, transformBlob: formatJjbExport })
+}
 
 export const exportQuoteCostRunVersion = async (oaNo, itemId, versionId, options) => {
   if (!oaNo || !itemId || !versionId) throw new Error('导出需要明确的报价产品和成本版本')
@@ -258,6 +273,7 @@ export const exportQuoteCostRunVersion = async (oaNo, itemId, versionId, options
   const token = localStorage.getItem('token')
   return downloadAuthenticatedBlob(costRunVersionExportUrl(oaNo, itemId, versionId), filename, {
     ...options,
+    transformBlob: formatJjbExport,
     isCurrent: () => token === localStorage.getItem('token') && (options?.isCurrent?.() ?? true),
   })
 }

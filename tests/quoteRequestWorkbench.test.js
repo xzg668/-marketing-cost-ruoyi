@@ -842,6 +842,8 @@ describe('T11 报价单接入页面契约', () => {
 
 it('current blockage takes precedence while historical frozen success remains readable', () => {
   assert.equal(currentCostingBlockLabel({workspaceStatus:'WAIT_PRICE', overallStatus:'BLOCKED'}), '缺少价格，待重新核算')
+  assert.equal(currentCostingBlockLabel({workspaceStatus:'SYSTEM_FAILED', overallStatus:'PENDING'}), '上次核算未完成')
+  assert.equal(currentCostingBlockLabel({workspaceStatus:'SYSTEM_FAILED', historyView:true}), '')
   assert.equal(currentCostingBlockLabel({workspaceStatus:'SUCCESS', overallStatus:'DONE'}), '')
   assert.equal(currentCostingBlockLabel({workspaceStatus:'SUCCESS', overallStatus:'PENDING'}), '')
   assert.equal(currentCostingBlockLabel({workspaceStatus:'WAIT_PRICE', overallStatus:'BLOCKED', historyView:true}), '')

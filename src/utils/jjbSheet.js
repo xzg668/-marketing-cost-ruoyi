@@ -51,6 +51,10 @@ export function sheetRowCells(row, group, index) {
   if (group.code === 'PRODUCT_FEES' && row.kind === 'FEE' && Object.hasOwn(productFeeNames, row.code)) {
     cells[7].productFeeCode = row.code
   }
+  if (group.code === 'ORDINARY' && row.kind === 'COST' && row.code === 'DIRECT_LABOR'
+      && cells[7].value === '' && row.remark !== 'OEM 压缩机按整机取价，本项不计') {
+    cells[7].directWage = true
+  }
   if (grouped) {
     if (index === 0) Object.assign(cells[0], { value: group.label, rowspan: group.rows.length, label: true })
     else cells[0].omit = true

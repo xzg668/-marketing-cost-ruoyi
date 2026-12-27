@@ -1,13 +1,16 @@
 export const classificationScope = (oaNo, itemId, month) => JSON.stringify([oaNo, String(itemId), month])
 export const canConfirmClassification = (preview, file, scope, currentScope) => Boolean(file && preview?.valid && preview.fingerprint && scope === currentScope)
 
-export async function downloadAuthenticatedBlob(path, filename, { isCurrent = () => true, signal } = {}) {
+export async function downloadAuthenticatedBlob(path, filename, { isCurrent = () => true, signal, transformBlob, jsonBody } = {}) {
   const active = () => !signal?.aborted && isCurrent()
   if (!active()) return false
-  const response = await fetch((import.meta.env.VITE_API_BASE_URL || '') + path, {
-    headers: { Authorization: `Bearer ${localStorage.getItem('token') || ''}` },
-    signal,
-  })
+  const options = { headers: { Authorization: `Bearer ${localStorage.getItem('token') || ''}` }, signal }
+  if (jsonBody !== undefined) {
+    options.method = 'POST'
+    options.headers['Content-Type'] = 'application/json'
+    options.body = JSON.stringify(jsonBody)
+  }
+  const response = await fetch((import.meta.env.VITE_API_BASE_URL || '') + path, options)
   if (!active()) return false
   const contentType = response.headers.get('content-type') || ''
   if (!response.ok || contentType.includes('json')) {
@@ -16,8 +19,12 @@ export async function downloadAuthenticatedBlob(path, filename, { isCurrent = ()
     if (!active()) return false
     throw new Error(message)
   }
-  const blob = await response.blob()
+  let blob = await response.blob()
   if (!active()) return false
+  if (transformBlob) {
+    blob = await transformBlob(blob)
+    if (!active()) return false
+  }
   const url = URL.createObjectURL(blob)
   try {
     const link = document.createElement('a')

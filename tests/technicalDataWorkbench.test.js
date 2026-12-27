@@ -3,6 +3,21 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { needsBomPriceCheck, unassignedModulePresentation, modulePresentation, nextTechnicalModule, validateTechnicalDataProfile, technicalEntryProgress, technicalModuleSummary, isTechnicalModuleStatusOnly } from '../src/utils/technicalDataWorkbench.js'
 
+test('current price failure explains the affected material despite a previous no-price-needed result', () => {
+  const price = { moduleType: 'PRICE', moduleStatus: 'NOT_REQUIRED', sourceAvailability: 'AVAILABLE' }
+  const current = { type: 'PRICE', state: 'ERROR', message: 'BALL（克）价格依据不一致' }
+  const product = { oaFormItemId: 11, accountingMonth: '2026-12', modules: [price],
+    currentCheck: { identity: { quoteItemId: 11, month: '2026-12' }, modules: [current] } }
+  assert.equal(isTechnicalModuleStatusOnly(product, 'PRICE'), false)
+  assert.equal(technicalModuleSummary(product, 'PRICE'), current.message)
+  assert.equal(modulePresentation(product, 'PRICE').label, '检查失败')
+  current.state = 'AVAILABLE'
+  assert.equal(isTechnicalModuleStatusOnly(product, 'PRICE'), true)
+  current.state = 'ERROR'
+  product.currentCheck.identity.quoteItemId = 12
+  assert.equal(isTechnicalModuleStatusOnly(product, 'PRICE'), true)
+})
+
 test('source check errors display the business reason and retain a fallback for missing explanations', () => {
   const row = { moduleType: 'PROFILE', sourceAvailability: 'ERROR', requirementReason: '产品 1053900000078 的料品档案名称不一致，请核实后重查' }
   assert.equal(technicalModuleSummary({ modules: [row] }, 'PROFILE'), row.requirementReason)

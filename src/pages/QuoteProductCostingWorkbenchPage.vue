@@ -1154,7 +1154,7 @@
                 <h2>{{ historyViewMode ? historyResultLabel : '成本核算' }}</h2>
                 <p>{{ historyViewMode ? '按保存时的成本版本展示，不重新读取当前 BOM、价格或费率。' : costRunBlockingText }}</p>
               </div>
-              <div class="toolbar-actions">
+              <div v-if="!trialMode" class="toolbar-actions">
                 <el-button
                   v-if="!historyViewMode"
                   type="primary"
@@ -1236,7 +1236,7 @@
               title="存在旧的未完成试算，请重新核算生成成功版本"
             />
 
-            <el-button v-if="costRun.sheet" size="small" @click="openSavedPricingBom">查看本版本计价树</el-button>
+            <el-button v-if="costRun.sheet && !trialMode" size="small" @click="openSavedPricingBom">查看本版本计价树</el-button>
             <el-dialog v-model="savedPricingBomVisible" title="本版本计价树（只读）" width="85%">
               <el-tree :data="savedPricingBomTree" node-key="nodeKey" default-expand-all :props="bomTreeProps">
                 <template #default="{ data }">
@@ -1249,9 +1249,9 @@
               :can-supplement-fees="(quotationWritesAllowed || historyViewMode) && costRun.sheet.identity?.pricingMonth === displayedPeriodMonth
                 && String(costRun.sheet.identity?.oaFormItemId) === itemId && costRun.sheet.identity?.oaNo === oaNo"
               :can-edit-shape="canSelectAlternative && !historyViewMode"
-              @trace="openSheetTrace" @edit-shape="editShapeFromSheet" />
+              @trial-mode="trialMode = $event" @trace="openSheetTrace" @edit-shape="editShapeFromSheet" />
 
-            <div class="subsection-head"><strong>成本版本</strong><span>{{ costRunVersions.length }} 条</span></div>
+            <div class="subsection-head"><strong>成本版本</strong><span>{{ costRunVersions.length }} 条</span><span v-if="trialMode">以下均为正式核算结果，切换版本将清除本次试算。</span></div>
             <TableTopScrollbar :table="workbenchTables.versions" :active="activeTab === tab.code" label="成本版本" />
             <el-table :ref="workbenchTableRefs.versions"
               :data="costRunVersions"
@@ -1309,6 +1309,7 @@
                       查看本版本
                     </el-button>
                     <el-button
+                      v-if="!trialMode"
                       link
                       type="primary"
                       :disabled="!row.canViewSheet"
@@ -1317,6 +1318,7 @@
                       查看一览表
                     </el-button>
                     <el-button
+                      v-if="!trialMode"
                       link
                       type="primary"
                       :disabled="!row.canViewTrace"
@@ -1325,6 +1327,7 @@
                       核算底稿
                     </el-button>
                     <el-button
+                      v-if="!trialMode"
                       link
                       type="primary"
                       :loading="costRunActionLoading"
@@ -1657,6 +1660,7 @@ const noScrapConfirmForm = ref({ confirmReason: '' })
 const pricePrepare = ref(emptyPricePrepareResponse())
 const costRunLoading = ref(false)
 const costRunActionLoading = ref(false)
+const trialMode = ref(false)
 const costRun = ref(emptyCostRunResponse())
 const costRunError = ref('')
 const repriceLockMessage = '本报价单所属业务单元正在月度调价，可查看已有资料和成本结果。业务总监确认调价后可继续报价。'
