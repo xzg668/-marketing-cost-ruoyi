@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { parse, babelParse } from '@vue/compiler-sfc'
 import { computed, ref } from 'vue'
 import { findModule, TECHNICAL_DATA_MODULES, canEditTechnicalModule } from '../src/utils/technicalDataWorkbench.js'
+import { bomGroup } from '../src/utils/technicalBomWorkbench.js'
 
 const source = parse(readFileSync(new URL('../src/components/technical-data/TechnicalDataProductEditor.vue', import.meta.url), 'utf8')).descriptor.scriptSetup.content
 const names = ['discoveredManufacturing', 'scope', 'editableScope']
@@ -35,4 +36,27 @@ test('readonly history, another owner and unknown source cannot expose editing',
     if(variant==='error')s.currentCheck.value.modules[0].state='ERROR'
     assert.deepEqual(s.editableScope.value,[],variant)
   }
+})
+
+test('a product owner can open an existing BOM without adding it to the five required steps', () => {
+  const steps = ['PACKAGE', 'AUXILIARY', 'SOLDER', 'SALARY', 'NET_LOSS']
+  const deps = { computed, bomGroup, scope: ref(steps), editableScope: ref(steps),
+    workflow: ref({ canCorrectMakePartUsage: true }), readOnly: ref(false), props: {} }
+  const body = babelParse(source, { sourceType: 'module' }).program.body.filter(node =>
+    node.type === 'VariableDeclaration' && ['optionalMakeParts', 'visibleScope', 'visibleEditableScope']
+      .includes(node.declarations[0].id.name)).map(node => source.slice(node.start, node.end)).join('\n')
+  const view = new Function(...Object.keys(deps), body + ';return {visibleScope, visibleEditableScope}')(...Object.values(deps))
+  assert.ok(view.visibleScope.value.includes('BOM'), 'BOM补录应可打开')
+  assert.deepEqual(view.visibleEditableScope.value, steps)
+  for (const props of [{ submissionId: 'saved' }, { productFeeScope: { feeCode: 'AUXILIARY' } }]) {
+    Object.assign(deps.props, props)
+    deps.workflow.value = { canCorrectMakePartUsage: true }
+    assert.ok(!view.visibleScope.value.includes('BOM'))
+    for (const key of Object.keys(props)) delete deps.props[key]
+  }
+  deps.readOnly.value = true
+  assert.ok(!view.visibleScope.value.includes('BOM'))
+  deps.readOnly.value = false
+  deps.workflow.value = { canCorrectMakePartUsage: false }
+  assert.ok(!view.visibleScope.value.includes('BOM'))
 })

@@ -1,9 +1,10 @@
 <template>
   <section class="complete-bom" :class="{ populated: editable && rows.length }">
-    <el-alert v-if="!state.editable && state.source?.message" :title="state.source.message" type="info" :closable="false" />
+    <el-alert v-if="state.source?.state === 'MANUAL_ENTRY'" :title="state.source.message" type="warning" :closable="false" />
+    <el-alert v-else-if="!state.editable && state.source?.message" :title="state.source.message" type="info" :closable="false" />
     <div v-if="editable || preview" class="source-actions">
-      <el-button :type="mode === 'REFERENCE' ? 'primary' : ''" :disabled="busy" @click="choose('REFERENCE')">参考成品BOM</el-button>
-      <el-button :type="mode === 'UPLOAD' ? 'primary' : ''" :disabled="busy" @click="choose('UPLOAD')">上传BOM</el-button>
+      <el-button :type="mode === 'REFERENCE' ? 'primary' : ''" :disabled="structureLocked" @click="choose('REFERENCE')">参考成品BOM</el-button>
+      <el-button :type="mode === 'UPLOAD' ? 'primary' : ''" :disabled="structureLocked" @click="choose('UPLOAD')">上传BOM</el-button>
     </div>
     <p v-if="editable && !rows.length" class="hint">
       <template v-if="snapshot.bom">仍保留已保存的 BOM，引用或上传成功后才会替换。<el-button link type="primary" :disabled="busy" @click="install(snapshot)">返回已保存的 BOM</el-button></template>
@@ -15,12 +16,12 @@
       <el-table v-if="searched" :data="matches" border size="small" class="reference-table">
         <el-table-column prop="code" label="成品料号" /><el-table-column prop="name" label="产品名称" />
         <el-table-column prop="model" label="产品型号" /><el-table-column prop="specification" label="产品规格" />
-        <el-table-column label="操作" width="110"><template #default="{ row }"><el-button link type="primary" :disabled="busy" @click="selectReference(row)">{{ preview ? '查看BOM' : '引用BOM' }}</el-button></template></el-table-column>
+        <el-table-column label="操作" width="110"><template #default="{ row }"><el-button link type="primary" :disabled="structureLocked" @click="selectReference(row)">{{ preview ? '查看BOM' : '引用BOM' }}</el-button></template></el-table-column>
         <template #empty>未找到匹配的成品，请更换条件查询</template>
       </el-table>
     </template>
     <template v-if="(editable || preview) && mode === 'UPLOAD'">
-      <TechnicalWorkbookActions :download-disabled="!canFillInputs || busy" :upload-disabled="!canFillInputs || busy"
+      <TechnicalWorkbookActions :download-disabled="!canFillInputs || busy" :upload-disabled="!canFillInputs || structureLocked"
         :uploading="busy" @download="downloadTemplate()" @choose="fileInput.click()">
         <el-button link type="primary" :disabled="!canFillInputs || busy" @click="templateVisible = true">下载带成品示例的模板</el-button>
         <template #instructions>只导入「BOM填写」表。序号、图号、名称、数量、材料、单重必填。重要性、风险、备注可留空。用 1、1.1、1.2 表示上下级。数量为 6 时，单重填 5.8 表示每件 5.8 克，填「总重 5.8g」表示六件合计 5.8 克。</template>
@@ -44,7 +45,7 @@
           </details>
         </template>
         <template v-else>{{ file?.fileName }} <el-button v-if="saved && snapshot.bom?.upload" link type="primary" :disabled="busy" @click="downloadOriginal">下载原表</el-button>
-          <el-button v-if="saved && editable && snapshot.bom?.upload" link type="primary" :disabled="busy" @click="retryCheck">重新检查并保存</el-button>
+          <el-button v-if="saved && editable && snapshot.bom?.upload" link type="primary" :disabled="structureLocked" @click="retryCheck">重新检查并保存</el-button>
         </template>
         <el-button v-if="recoveryItems.length && !pendingRecoveries" class="recovery-link" link type="primary" :disabled="busy"
           @click="recoverySection?.$el.scrollIntoView({ block: 'start' })">查看回收废料 ↓</el-button>
@@ -61,19 +62,19 @@
         <div v-for="line in file.excluded" :key="line.hierarchy">
           {{ line.hierarchy }} {{ line.name }} · {{ line.materialCode }}
           <span v-if="line.component">（随配方修改）</span>
-          <el-button v-else-if="editable && saved" link type="primary" :disabled="busy"
+          <el-button v-else-if="editable && saved" link type="primary" :disabled="structureLocked"
             @click="acceptDecision({ reset: line.hierarchy })">撤销选料</el-button>
         </div>
       </div>
       <el-form v-if="!editable" label-position="top" class="product-inputs">
         <el-form-item v-for="[key, label] in productFields" :key="key" :label="label"><el-input :model-value="product?.[key] || ''" readonly :placeholder="key === 'code' ? '未提供料号' : '未提供'" /></el-form-item>
       </el-form>
-      <TechnicalBomTreeTable :rows="rows" :nodes="nodes" :can-fill="canFillInputs" :preview="preview" :busy="busy" :mode="mode"
+      <TechnicalBomTreeTable :rows="rows" :nodes="nodes" :can-fill="canFillInputs" :preview="preview" :busy="structureLocked" :mode="mode"
         v-model:replacement-path="replacementPath"
         @quantity="editQuantity" @save-quantity="saveQuantity" @replace="openReplacement" @add="openReplacement($event, 'ADD')" @remove="removePart" @decide="openDecision" @retry="retryCheck" />
       <TechnicalBomRecovery v-if="recoveryItems.length" ref="recoverySection" :key="snapshot.rowVersion"
         :product-id="productId" :version="snapshot.rowVersion" :rows="recoveryItems" :pending="pendingRecoveries" :editable="editable"
-        :busy="busy" @choose="chooseRecovery" />
+        :busy="busy" @choose="chooseRecovery" @dirty="recoveryDirty = $event; emit('dirty', $event)" />
       <p v-if="preview && rows.length" class="hint">填写预览，未保存到本产品。</p>
       <el-button v-if="canPreviewInputs && mode === 'REFERENCE' && reference" type="primary" :loading="busy" @click="checkInputs">检查填写</el-button>
       <el-alert v-if="previewChecked && !issues.length" title="填写检查通过，未保存或提交资料" type="success" :closable="false" />
@@ -116,7 +117,9 @@ const previewChecked = ref(false)
 const snapshot = ref(props.state)
 const nodes = ref([]), decision = ref(null)
 const recoverySection = ref(null)
-const recoveryItems = computed(() => saved.value ? recoveryRows(nodes.value, props.scrapGaps) : [])
+const recoveryDirty = ref(false)
+const structureLocked = computed(() => busy.value || recoveryDirty.value)
+const recoveryItems = computed(() => saved.value ? recoveryRows(nodes.value, props.scrapGaps, snapshot.value.adoptedNetWeightsG) : [])
 const pendingRecovery = computed(() => recoveryItems.value.find(row => !row.scrap && !row.noScrap))
 const pendingRecoveries = computed(() => recoveryItems.value.filter(row => !row.scrap && !row.noScrap).length)
 const replacements = ref({}), edits = ref(null)
@@ -133,6 +136,7 @@ const productFields = [['code', '产品料号'], ['name', '产品名称'], ['mod
 function changed() { saved.value = false; previewChecked.value = false; if (!props.preview) emit('dirty', true) }
 function setBusy(value) { busy.value = value; emit('busy', value) }
 function install(state) {
+  recoveryDirty.value = false
   snapshot.value = state
   error.value = ''; issues.value = []; searched.value = false; matches.value = []; previewChecked.value = false
   const bom = state.bom
@@ -421,6 +425,13 @@ async function persist(current, change, next = false) {
 }
 async function save(next = false) {
   if (!canSave.value) return false
+  if (recoveryDirty.value) {
+    const recovery = recoverySection.value?.currentChoice()
+    if (!recovery) { recoverySection.value?.focusPending(); return false }
+    let completed = false
+    await run(async current => { completed = await persist(current, { recovery }, next) })
+    return completed
+  }
   if (saved.value) { if (next) emit('saved', { ...snapshot.value, next }); return true }
   let completed = false
   await run(async current => { completed = await persist(current, undefined, next) })

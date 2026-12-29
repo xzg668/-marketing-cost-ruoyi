@@ -140,14 +140,14 @@ import TechnicalMakePartDetails from './TechnicalMakePartDetails.vue'
 import TechnicalCompleteBomForm from './TechnicalCompleteBomForm.vue'
 
 import { technicalBomQuantity } from '../../utils/technicalBomQuantity'
-import { canConfirmDrawingRelations, drawingRelationRows, previousDrawingInputs, drawingRecipeChildIds, drawingRecipePrice, drawingLocations, pendingDrawingNodes, supplyLabels } from '../../utils/technicalBomWorkbench'
+import { allowsTechnicalBom, canConfirmDrawingRelations, drawingRelationRows, previousDrawingInputs, drawingRecipeChildIds, drawingRecipePrice, drawingLocations, pendingDrawingNodes, supplyLabels } from '../../utils/technicalBomWorkbench'
 
-const props = defineProps({ productId: Number, oaNo: String, drawingEditable: Boolean, manufacturingEditable: Boolean, manufacturingTrial: Boolean,
+const props = defineProps({ productId: Number, oaNo: String, drawingEditable: Boolean, manufacturingEditable: Boolean, manufacturingTrial: Boolean, optionalMakeParts: Boolean,
   drawingVersionId: Number, manufacturingVersionId: Number, focusNodeId: String, focusVersion: String, historical: Boolean, priceEditable: Boolean, previewContext: Object, scrapGaps: Array, bomIssues: Array, sourceRevision: String })
 const emit = defineEmits(['dirty', 'busy', 'saved', 'open-price'])
 const drawingForm = ref(null), manufacturingForm = ref(null), activeNodeId = ref(null)
 const completeForm = ref(null), bomState = ref(null), loading = ref(false), sourceError = ref('')
-const technicalPath = computed(() => !!bomState.value?.bom || bomState.value?.source?.state === 'MISSING')
+const technicalPath = computed(() => !!bomState.value?.bom || allowsTechnicalBom(bomState.value?.source))
 const manufacturing = ref(null), manufacturingError = ref('')
 const canFillManufacturing = computed(() => !props.historical && !manufacturing.value?.historical
   && (props.manufacturingEditable || props.manufacturingTrial))
@@ -155,9 +155,9 @@ const drawingRows = ref([])
 const savedComponents = computed(() => (manufacturing.value?.saved?.supplies || []).filter(part => part.quantityPerParent != null))
 const previousDrawingDraft = computed(() => previousDrawingInputs(manufacturing.value))
 const relationRows = computed(() => drawingRelationRows(manufacturing.value?.source?.nodes))
-const showMakeParts = computed(() => props.manufacturingEditable && !props.manufacturingTrial
-  && manufacturing.value?.editable && !manufacturing.value.historical && manufacturing.value.bomComposed
-  && manufacturing.value.saved?.evidence && !previousDrawingDraft.value && relationRows.value.length > 0)
+const showMakeParts = computed(() => !props.historical && !props.manufacturingTrial && manufacturing.value?.bomComposed
+  && !manufacturing.value.historical && !previousDrawingDraft.value && relationRows.value.length > 0
+  && (props.optionalMakeParts || props.manufacturingEditable && manufacturing.value.editable && manufacturing.value.saved?.evidence))
 const needsRelationCheck = computed(() => props.manufacturingEditable && activeNodeId.value == null
   && !dirtyParts.drawing && !dirtyParts.manufacturing && canConfirmDrawingRelations(manufacturing.value))
 const dirtyParts = reactive({ drawing: false, manufacturing: false, complete: false, usage: false })

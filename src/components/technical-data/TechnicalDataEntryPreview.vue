@@ -27,6 +27,7 @@
 </template>
 
 <script setup>
+import { allowsTechnicalBom } from '../../utils/technicalBomWorkbench'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { checkQuotePriceSources, fetchQuoteCostingWorkbench } from '../../api/quoteRequests'
 import { fetchQuoteBomPreviewSource } from '../../api/technicalDataTasks'
@@ -56,7 +57,7 @@ const forms = { PACKAGE: TechnicalDataPackageForm, AUXILIARY: TechnicalDataAuxil
 const formComponent = computed(() => forms[props.moduleType])
 const reason = computed(() => findModule(props.row.product, props.moduleType)?.requirementReason)
 const bomPreviewState = ref(null), receivedRows = ref([])
-const bomAllowsEntry = computed(() => !loading.value && !error.value && bomPreviewState.value?.source?.state === 'MISSING')
+const bomAllowsEntry = computed(() => !loading.value && !error.value && allowsTechnicalBom(bomPreviewState.value?.source))
 const drawingScopeKey = computed(() => JSON.stringify([props.row.oaNo, props.row.product.oaFormItemId, props.row.accountingMonth]))
 const bomLocation = computed(() => ({ path: `/ingest/quote-requests/${encodeURIComponent(props.row.oaNo)}/items/${props.row.product.oaFormItemId}/costing`,
   query: { tab: 'PRODUCT_DETAIL', drawingBom: '1', periodMonth: props.row.accountingMonth } }))
@@ -78,7 +79,7 @@ async function load() {
     try {
       const state = await fetchQuoteBomPreviewSource(row.product.oaFormItemId, row.accountingMonth)
       if (current !== generation) return
-      if (!['MISSING', 'U9', 'GALLERY', 'UNCONFIRMED'].includes(state?.source?.state)) throw new Error('BOM来源未返回明确结论，请重试')
+      if (!allowsTechnicalBom(state?.source) && !['U9', 'GALLERY', 'UNCONFIRMED'].includes(state?.source?.state)) throw new Error('BOM来源未返回明确结论，请重试')
       bomPreviewState.value = state
     } catch (cause) {
       if (current === generation) error.value = cause.message || 'BOM来源读取失败，请重试'

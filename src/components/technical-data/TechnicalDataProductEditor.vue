@@ -163,7 +163,9 @@ const scope = computed(() => TECHNICAL_DATA_MODULES.map(module => module.code).f
 const editableScope = computed(() => readOnly.value ? [] : scope.value.filter(code =>
   code === 'MANUFACTURING' && discoveredManufacturing.value
   || canEditTechnicalModule(workflow.value, code, findModule(product.value, code)?.moduleStatus)))
-const visibleScope = computed(() => bomGroup(scope.value))
+const optionalMakeParts = computed(() => workflow.value?.canCorrectMakePartUsage
+  && !readOnly.value && !props.submissionId && !props.productFeeScope)
+const visibleScope = computed(() => bomGroup(optionalMakeParts.value ? [...scope.value, 'MANUFACTURING'] : scope.value))
 const visibleEditableScope = computed(() => bomGroup(editableScope.value))
 const activeStep = computed(() => visibleEditableScope.value.indexOf(activeModule.value))
 const nextModule = computed(() => visibleEditableScope.value[activeStep.value + 1])
@@ -243,7 +245,7 @@ const formProps = computed(() => activeModule.value === 'PROFILE' ? { product: p
       && route.query.accountingMonth === task.value.accountingMonth ? route.query.sourceNodeId : undefined,
     focusVersion: route.query.drawingVersion,
     drawingEditable: editableScope.value.includes('DRAWING_BOM'), manufacturingEditable: editableScope.value.includes('MANUFACTURING'),
-    manufacturingTrial: manufacturingTrial.value,
+    manufacturingTrial: manufacturingTrial.value, optionalMakeParts: optionalMakeParts.value,
     drawingVersionId: viewVersion(findModule(product.value, 'DRAWING_BOM')),
     manufacturingVersionId: viewVersion(findModule(product.value, 'MANUFACTURING')),
     scrapGaps: props.submissionId ? [] : currentCheck.value?.bom?.scrapGaps,
@@ -265,6 +267,7 @@ const formKey = computed(() => `${props.taskId}:${activeModule.value}:${props.su
 
 function moduleName(code) { return isBomModule(code) ? 'BOM补录' : originalModuleName(code) }
 function moduleStatus(code) {
+  if (code === 'BOM' && optionalMakeParts.value) return '已有用料，可按需修改'
   if (code === 'BOM' && formRef.value?.needsRelationCheck) return '制造件关系待核实'
   const saved = findModule(product.value, code)
   if (!props.submissionId && !['FROZEN', 'SUBMITTED', 'APPROVED'].includes(saved?.moduleStatus) && (inputPending.value || checkingSources.value)) return '待检查'

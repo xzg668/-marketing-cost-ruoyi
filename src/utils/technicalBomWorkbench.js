@@ -49,6 +49,10 @@ export function manufacturingNodeRows(rows, sourceNodeId) {
 
 export const supplyLabels = { MANUFACTURE: '自制', OUTSOURCE: '委外加工', PURCHASE: '采购' }
 
+export function allowsTechnicalBom(source) {
+  return source?.state === 'MISSING' || source?.state === 'MANUAL_ENTRY'
+}
+
 export function drawingRecipePrice(prices, priceKey, unit) {
   if (!priceKey) return '价格待核实'
   const row = prices?.find(item => item.materialNo === priceKey && item.role === 'DRAWING_PURCHASE'

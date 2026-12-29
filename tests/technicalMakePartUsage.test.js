@@ -1,11 +1,43 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { drawingRelationRows } from '../src/utils/technicalBomWorkbench.js'
-import { editUsage, replaceRaw, usageChange, needsInput, usageProblem } from '../src/utils/technicalMakePartUsage.js'
+import { editUsage, replaceRaw, usageChange, needsInput, usageProblem, usageGap } from '../src/utils/technicalMakePartUsage.js'
 
 const row = { parentPath: '/P/ED:3/', originalMaterialNo: 'A', rawMaterialNo: 'A', grossWeightKg: 0.00044785,
   netWeightG: 0.0979, scraps: [{ materialNo: 'X', name: '铜废料' }], noScrap: false }
 const sheet = { expectedVersion: 36, sourceVersionId: 316, sourceFingerprint: 'fp', sourceRevision: 'rev', lines: [row] }
+test('图库已有下级默认不列为待补，按位置只列缺原料和未确定回收的用料', () => {
+  const complete = Array.from({ length: 16 }, (_, i) => ({ ...row, parentPath: '/P/' + i, corrected: i < 12 }))
+  assert.equal(complete.filter(needsInput).length, 0)
+  const missingRaw = { ...row, rawMaterialNo: '', scraps: [] }
+  const missingScrap = { ...row, scraps: [] }
+  const chooseScrap = { ...row, scraps: [{ materialNo: 'X' }, { materialNo: 'Y' }] }
+  const rows = [...complete, { ...row, noScrap: true, scraps: [] }, missingRaw, missingScrap, chooseScrap]
+  assert.deepEqual(rows.filter(needsInput), [missingRaw, missingScrap, chooseScrap])
+  assert.deepEqual(rows.filter(needsInput).map(usageGap), ['缺原材料', '缺回收废料', '请选择回收废料'])
+  assert.equal(needsInput({ ...row, netLengthMm: null, netWeightG: null }), false)
+})
+test('单件净长选填，按毫米带出和清除，原行重量与计价用量不受影响', () => {
+  const saved = { ...row, netLengthMm: '1.205e2' }
+  const form = editUsage(saved)
+  assert.equal(form.netLengthMm, '120.5')
+  assert.equal(usageChange(sheet, saved, form).material.netLengthMm, '120.5')
+  for (const input of ['0', '-2', '文字', 'Infinity']) {
+    form.netLengthMm = input
+    assert.match(usageProblem(form), /净长/)
+  }
+  form.netLengthMm = ''
+  assert.equal(usageProblem(form), '')
+  assert.equal(usageChange(sheet, saved, form).clearNetLength, true)
+  assert.equal(usageChange(sheet, saved, form).material.netLengthMm, null)
+  assert.equal(usageChange(sheet, row, editUsage(row)).material.netLengthMm, null)
+  form.netLengthMm = '0.125'
+  const changed = usageChange(sheet, saved, form)
+  assert.equal(changed.clearNetLength, false)
+  assert.equal(changed.material.grossWeightKg, '0.00044785')
+  assert.equal(changed.material.netWeightG, '0.0979')
+  assert.equal(changed.material.netLengthMm, '0.125')
+})
 test('完整树中同一条路径只显示一次，优先采用直接母件，不合并其他位置', () => {
   const child = { nodeKey: '/P/ED:1/ED:3/U9SRC:1/', materialCode: 'A' }
   const rows = drawingRelationRows([

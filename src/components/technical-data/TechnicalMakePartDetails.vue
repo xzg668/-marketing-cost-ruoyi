@@ -1,19 +1,19 @@
 <template>
   <section class="make-detail" aria-label="自制件明细">
-    <header>
-      <h3>自制件明细</h3>
-      <span v-if="sheet">{{ parents }} 个自制件 · {{ lines.length }} 行用料</span>
-      <span v-if="missing" class="warning">{{ missing }} 行待核实</span>
-      <el-checkbox v-if="missing" v-model="onlyMissing" size="small">只看待核实</el-checkbox>
-    </header>
     <p v-if="loading" role="status">正在核对参与核算的用料…</p>
     <p v-else-if="readError" role="alert" class="warning">
       {{ readError }} <el-button link type="primary" @click="load">重新读取</el-button>
     </p>
     <p v-else-if="!lines.length">当前没有需要单独核算的自制件用料。</p>
     <template v-else>
-      <p>只列出参与核算的用料。已有数据无需重填，发现错误可逐行修改。</p>
-      <div class="usage-table" tabindex="0" role="region" aria-label="参与核算的用料">
+      <header>
+        <h3 v-if="pending.length" class="warning">自制件用料待补 · {{ pending.length }} 行</h3>
+        <el-button v-if="pending.length < lines.length" link type="primary" :aria-expanded="expanded"
+          @click="expanded = !expanded">{{ expanded ? (pending.length ? '只看待补用料' : '收起已有用料') : '查看并更正已有用料' }}</el-button>
+        <span v-if="expanded">{{ parents }} 个自制件 · {{ lines.length }} 行用料</span>
+      </header>
+      <p v-if="expanded">已有用料无需重填。发现错误时，只修改对应的原料行。</p>
+      <div v-if="visibleLines.length" class="usage-table" tabindex="0" role="region" aria-label="参与核算的用料">
         <table>
           <thead><tr>
             <th scope="col">自制件 / 料号</th><th scope="col">原材料 / 料号</th>
@@ -37,6 +37,7 @@
                 <span v-else class="warning">{{ row.scraps.length ? '待选择' : '待核实' }}</span>
               </td>
               <td>
+                <small v-if="usageGap(row)" class="warning">{{ usageGap(row) }}</small>
                 <el-button type="primary" link :disabled="disabled" @click="open(row)">{{ needsInput(row) ? '补充' : '修改' }}</el-button>
                 <small v-if="row.corrected" class="applied">已修改</small>
               </td>
@@ -59,7 +60,7 @@
         </div>
         <div class="material-summary">
           <strong>{{ form.rawName }}</strong> <span>{{ form.rawMaterialNo }}</span>
-          <span>{{ form.rawSpec }}</span>
+          <span>{{ form.rawSpec }}</span><span v-if="form.unit">采购单位 {{ form.unit }}</span>
         </div>
         <div v-if="changing" class="picker">
           <div class="query">
@@ -78,6 +79,10 @@
             placeholder="无型号可留空" :disabled="saving || changing" />
         </label>
         <div class="weights">
+          <label>单件净长（mm）
+            <el-input v-model.trim="form.netLengthMm" inputmode="decimal" aria-label="单件净长（mm）"
+              placeholder="选填" :disabled="saving" />
+          </label>
           <label>单件毛重
             <el-input v-model.trim="form.grossWeightKg" inputmode="decimal" aria-label="单件毛重" :disabled="saving">
               <template #append>kg</template>
@@ -132,16 +137,16 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { fetchManufacturingMaterialOptions, fetchTechnicalMakeParts, saveTechnicalMakePart } from '../../api/technicalDataTasks'
 import { technicalBomQuantity as quantity } from '../../utils/technicalBomQuantity'
-import { editUsage, needsInput, replaceRaw, usageChange, usageProblem } from '../../utils/technicalMakePartUsage'
+import { editUsage, needsInput, replaceRaw, usageChange, usageGap, usageProblem } from '../../utils/technicalMakePartUsage'
 import TechnicalScrapPicker from './TechnicalScrapPicker.vue'
 
 const props = defineProps({ productId: Number, version: Number, disabled: Boolean })
 const emit = defineEmits(['busy', 'dirty', 'saved'])
-const loading = ref(false), readError = ref(''), sheet = ref(null), onlyMissing = ref(false)
+const loading = ref(false), readError = ref(''), sheet = ref(null), expanded = ref(false)
 const lines = computed(() => sheet.value?.lines || [])
 const parents = computed(() => new Set(lines.value.map(row => row.parentPath)).size)
-const missing = computed(() => lines.value.filter(needsInput).length)
-const visibleLines = computed(() => onlyMissing.value ? lines.value.filter(needsInput) : lines.value)
+const pending = computed(() => lines.value.filter(needsInput))
+const visibleLines = computed(() => expanded.value ? lines.value : pending.value)
 const selected = ref(null), form = ref(null), editing = ref(false), saving = ref(false), error = ref('')
 const keyword = ref(''), options = ref([]), changing = ref(false), picking = ref(false)
 const searching = ref(false), lookupError = ref('')
@@ -257,7 +262,7 @@ small { display:block; font-size:12px; font-weight:400; }
 .part-context strong { font-size:15px; }
 .material-summary { line-height:1.6; overflow-wrap:anywhere; }
 .material-summary :deep(.el-button) { margin-left:auto; }
-.weights { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px; }
+.weights { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; }
 .weights label, .model { display:grid; gap:6px; font-weight:600; }
 .usage-form p { margin:0; }
 .recovery { border-top:1px solid #dce5ed; padding-top:10px; }

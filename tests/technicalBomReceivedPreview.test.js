@@ -5,6 +5,7 @@ import { parse, babelParse, compileScript } from '@vue/compiler-sfc'
 import * as Vue from 'vue'
 import { findModule, moduleName, technicalModuleSummary } from '../src/utils/technicalDataWorkbench.js'
 import { drawingReceipt } from '../src/utils/drawingPreparation.js'
+import { allowsTechnicalBom } from '../src/utils/technicalBomWorkbench.js'
 import { drawingColumns, drawingText } from '../src/utils/drawingVerification.js'
 
 const descriptor = parse(readFileSync(new URL('../src/components/technical-data/TechnicalDataEntryPreview.vue', import.meta.url), 'utf8')).descriptor
@@ -21,7 +22,7 @@ const response = state => ({ editable: false, target: { code: '1008900032106' },
 function mount(fetchSource, props = {}) {
   const calls = []
   const deps = { ...Object.fromEntries(imports.map(name => [name, {}])), ...Vue,
-    findModule, moduleName, drawingReceipt, drawingColumns, drawingText,
+    findModule, moduleName, drawingReceipt, drawingColumns, drawingText, allowsTechnicalBom,
     useTechnicalDataIdentity: () => ({ roles: ['admin'], permissions: ['*:*:*'] }),
     fetchQuoteBomPreviewSource: async (...args) => { calls.push(args); return fetchSource(...args) },
   }
@@ -44,10 +45,10 @@ test('received drawing with failed import checks current source instead of openi
     assert.equal(h.state.bomPreviewState.source.state, 'UNCONFIRMED')
   } finally { h.app.unmount() }
 })
-test('only confirmed absence enables reference/upload; existing U9 and gallery remain source views', async () => {
-  for (const source of ['MISSING', 'U9', 'GALLERY', 'UNCONFIRMED']) {
+test('confirmed absence or permitted manual entry enables reference/upload; U9 and gallery remain source views', async () => {
+  for (const source of ['MISSING', 'MANUAL_ENTRY', 'U9', 'GALLERY', 'UNCONFIRMED']) {
     const h = mount(() => response(source))
-    try { await flush(); assert.equal(h.state.bomAllowsEntry, source === 'MISSING') }
+    try { await flush(); assert.equal(h.state.bomAllowsEntry, ['MISSING', 'MANUAL_ENTRY'].includes(source)) }
     finally { h.app.unmount() }
   }
 })

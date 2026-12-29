@@ -186,6 +186,8 @@
             </template>
             <div v-else-if="isUnassigned(row) || !hasEditableModuleDraft(row, module.code)" class="module-secondary-actions">
               <el-button v-if="module.code === 'BOM' && bomEntryModule(row, canViewSupplementOverview) && moduleAction(row, bomEntryModule(row, canViewSupplementOverview))" link type="primary" size="small" @click="openBom(row)">{{ !isUnassigned(row) && (row.editableModules || []).some(isBomModule) ? '补录BOM' : '查看BOM' }}</el-button>
+              <el-button v-if="module.code === 'BOM' && row.canCorrectMakePartUsage" link type="primary" size="small"
+                :disabled="submissionBusy" @click="openPanel(row.taskId, 'MANUFACTURING')">修改自制件用料</el-button>
               <el-button v-else-if="module.code !== 'BOM' && moduleAction(row, module.code)" link type="primary" size="small" @click="open(row, module.code)">{{ moduleAction(row, module.code) }}</el-button>
               <el-button v-if="module.code === 'PRICE' && !canViewSupplementOverview && row.editableModules.some(code => ['MANUFACTURING','PACKAGE','SOLDER','PRICE'].includes(code))" link type="primary" size="small" :loading="rechecking" @click="recheckBomPrices(row)">检查价格</el-button>
               <el-button v-if="module.code === 'PRICE' && canManage && findModule(row.product, 'PRICE')?.required" link type="primary" size="small" @click="priceGapRow = row">查看缺价明细</el-button>
