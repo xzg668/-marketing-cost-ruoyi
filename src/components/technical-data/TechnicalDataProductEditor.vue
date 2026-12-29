@@ -58,6 +58,9 @@
             </header>
             <div class="technical-module-body">
               <p v-if="inputPending || checkingSources" class="current-source" role="status">{{ checkingSources ? '正在核实资料…' : '当前填写待检查' }}</p>
+              <p v-else-if="activeModule === 'PRICE' && pendingScrap" class="current-source" role="status">
+                请先在 BOM 补录中确认原料 {{ pendingScrap.materialCode }} 是否有回收废料。确认后自动检查回收价，已填价格会保留。
+              </p>
               <p v-else-if="currentModule?.message && !(formRef?.needsRelationCheck && currentModule.state === 'AVAILABLE') && !rawIssueInForm && (!formRef?.showsPackageCosts || ['ERROR', 'WAITING'].includes(currentModule.state)) && (!formRef?.autoSaveBom || currentModule.state === 'ERROR' || !currentCheck?.bom?.confirmed?.length)" class="current-source" aria-label="当前资料检查">{{ currentModule.message }}</p>
               <p v-if="editable && !coveredState && !formRef?.autoSaveBom && !formRef?.needsRelationCheck && !formRef?.showsPackageCosts && moduleGuides[activeModule] && !(activeModule === 'PROFILE' && isJjbFeeProfile(product))" class="entry-guide">{{ compressorPriceOnly(product) ? '按一件整机填写固定不含税单价，生效后重新核算。' : moduleGuides[activeModule] }}</p>
               <el-table v-if="validation && !validation.valid" :data="validation.issues" size="small" border>
@@ -144,7 +147,6 @@ const moduleGuides = {
   BOM: '按当前页面补明细。看到“技术待补”时，点开待处理零件，按提示选形态或填用料。',
   PACKAGE: '已有每件包装总额，选“直接填写”，无需填包装子件价格。按子件计价时，系统按每件用量和单价汇总包装费。',
   NET_LOSS: '选参考成品带入费率，或选“直接填写”并输入百分比。',
-  PRICE: '先选待补价物料，再按它的取价方式填写单价或联动公式。',
 }
 const previewModules = ['PROFILE', 'MANUFACTURING', 'PACKAGE', 'AUXILIARY', 'SOLDER', 'SALARY', 'NET_LOSS', 'PRICE']
 const previewRow = computed(() => ({ oaNo: task.value.oaNo, accountingMonth: task.value.accountingMonth, product: product.value }))
@@ -168,6 +170,7 @@ const nextModule = computed(() => visibleEditableScope.value[activeStep.value + 
 const currentMissing = computed(() => props.submissionId ? [] : bomGroup((currentCheck.value?.modules || [])
   .filter(module => module.state === 'MISSING' && (readOnly.value || editableScope.value.includes(module.type)))
   .map(module => module.type)))
+const pendingScrap = computed(() => !props.submissionId && currentCheck.value?.bom?.scrapGaps?.[0])
 const priceWait = computed(() => {
   const checked = currentCheck.value
   if (props.submissionId || readOnly.value || !['UPLOAD', 'REFERENCE'].includes(checked?.bom?.source)) return ''
@@ -243,6 +246,7 @@ const formProps = computed(() => activeModule.value === 'PROFILE' ? { product: p
     manufacturingTrial: manufacturingTrial.value,
     drawingVersionId: viewVersion(findModule(product.value, 'DRAWING_BOM')),
     manufacturingVersionId: viewVersion(findModule(product.value, 'MANUFACTURING')),
+    scrapGaps: props.submissionId ? [] : currentCheck.value?.bom?.scrapGaps,
     historical: Boolean(props.submissionId), bomIssues: currentCheck.value?.bom?.issues, priceEditable: editableScope.value.includes('PRICE'),
     sourceRevision: props.submissionId ? undefined : currentCheck.value?.modules?.find(module => module.type === 'DRAWING_BOM')?.sourceRevision ?? props.initialDrawingRevision,
     previewContext: props.adminDirect && readOnly.value && !props.submissionId
@@ -251,6 +255,7 @@ const formProps = computed(() => activeModule.value === 'PROFILE' ? { product: p
     ...(activeModule.value === 'PACKAGE' ? { quoteItemId: product.value.oaFormItemId, month: task.value.accountingMonth, product: product.value.materialNo || product.value.sourceModel, financeAdjustment: financePackage.value } : {}),
     ...(['PACKAGE', 'SOLDER', 'PRICE'].includes(activeModule.value) ? { priceInspection: {
       demands: currentCheck.value?.priceDemands || [], checking: checkingSources.value,
+      confirmed: activeModule.value === 'PRICE' && !props.submissionId ? currentCheck.value?.bom?.confirmed : undefined,
       settlementRows: activeModule.value === 'PRICE' && currentCheck.value?.bom?.source === 'REFERENCE'
         ? currentCheck.value.bom.settlementRows : undefined,
       pending: inputPending.value, error: sourceError.value } } : {}),
@@ -265,6 +270,9 @@ function moduleStatus(code) {
   if (!props.submissionId && !['FROZEN', 'SUBMITTED', 'APPROVED'].includes(saved?.moduleStatus) && (inputPending.value || checkingSources.value)) return '待检查'
   if (sourceError.value && !props.submissionId && !['FROZEN', 'SUBMITTED', 'APPROVED'].includes(saved?.moduleStatus)) return '检查失败'
   const current = !props.submissionId && !['FROZEN', 'SUBMITTED', 'APPROVED'].includes(saved?.moduleStatus) && currentCheck.value?.modules?.find(module => module.type === code)
+  if (code === 'PRICE' && pendingScrap.value && ['AVAILABLE', 'INPUT_COMPLETE'].includes(current?.state)) return '待确认回收废料'
+  if (code === 'BOM' && pendingScrap.value) return '回收废料待确认'
+  if (current?.reasonCode === 'BOM_SCRAP_REQUIRED') return '回收废料待确认'
   if (current) return currentTechnicalPresentation(current).label
   if (code === 'BOM') return BOM_MODULE_CODES.filter(type => scope.value.includes(type) && (type !== 'MANUFACTURING' || !hasCompleteBom(product.value))).map(type => `${type === 'DRAWING_BOM' ? '明细' : '图库制造件'}：${moduleStatus(type)}`).join(' · '); return ({ PENDING: '待处理', EDITING: '填写中', READY: '已补齐', FROZEN: '待确认', SUBMITTED: '已提交', APPROVED: '已提交', RETURNED: '已退回' })[findModule(product.value, code)?.moduleStatus] || '待处理' }
 async function load(autoCheck = true, reconcileGaps = false, fresh = false) {

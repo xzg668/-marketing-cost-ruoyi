@@ -1,4 +1,5 @@
 import { request } from './http'
+import { accountToken } from '../utils/accountSession.js'
 import { downloadAuthenticatedBlob } from '../utils/auxiliaryClassification'
 import { formatJjbExport } from '../utils/jjbExport'
 
@@ -22,10 +23,10 @@ export const fetchQuoteCostingGapDetails = (oaNo, category) =>
 export const exportQuoteCostingGaps = async (oaNo, category, options) => {
   const labels = { RATIO: '缺供货比率', PRICE: '缺价格', OTHER: '其他原因' }
   if (!oaNo || !labels[category]) throw new Error('请选择报价单和缺口类别')
-  const token = localStorage.getItem('token')
+  const token = accountToken()
   return downloadAuthenticatedBlob(`/api/v1/quote-requests/${encodePath(oaNo)}/costing-gaps/export?category=${category}`,
     `${labels[category]}_${oaNo}.xlsx`.replace(/[\\/:*?"<>|]/g, '_'), {
-      ...options, isCurrent: () => token === localStorage.getItem('token') && (options?.isCurrent?.() ?? true),
+      ...options, isCurrent: () => token === accountToken() && (options?.isCurrent?.() ?? true),
     })
 }
 
@@ -213,13 +214,13 @@ export const supplierRatioExportUrl = (oaNo, itemId, periodMonth) =>
 export const exportQuoteSupplierRatios = async (oaNo, itemId, periodMonth, options) => {
   if (!oaNo || !itemId || !periodMonth) throw new Error('导出需要明确的报价产品和核算月份')
   const filename = `供货比率补齐_${oaNo}_${itemId}_${periodMonth}.xlsx`.replace(/[\\/:*?"<>|]/g, '_')
-  const token = localStorage.getItem('token')
+  const token = accountToken()
   const url = supplierRatioExportUrl(oaNo, itemId, periodMonth)
   const drawing = options?.drawing
   const scope = drawing ? '&' + new URLSearchParams(drawing).toString() : ''
   return downloadAuthenticatedBlob(url + scope, filename, {
     ...options,
-    isCurrent: () => token === localStorage.getItem('token') && (options?.isCurrent?.() ?? true),
+    isCurrent: () => token === accountToken() && (options?.isCurrent?.() ?? true),
   })
 }
 
@@ -270,11 +271,11 @@ export const exportJjbTrial = ({ oaNo, oaFormItemId, versionId }, payload, isCur
 export const exportQuoteCostRunVersion = async (oaNo, itemId, versionId, options) => {
   if (!oaNo || !itemId || !versionId) throw new Error('导出需要明确的报价产品和成本版本')
   const filename = `cost-run_${oaNo}_${itemId}_${versionId}.xlsx`.replace(/[\\/:*?"<>|]/g, '_')
-  const token = localStorage.getItem('token')
+  const token = accountToken()
   return downloadAuthenticatedBlob(costRunVersionExportUrl(oaNo, itemId, versionId), filename, {
     ...options,
     transformBlob: formatJjbExport,
-    isCurrent: () => token === localStorage.getItem('token') && (options?.isCurrent?.() ?? true),
+    isCurrent: () => token === accountToken() && (options?.isCurrent?.() ?? true),
   })
 }
 

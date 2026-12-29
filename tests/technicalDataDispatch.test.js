@@ -16,7 +16,7 @@ const renderer = Vue.createRenderer({
 })
 
 const a = { userId: 888, name: '甲', employeeNo: 'A' }, b = { userId: 777, name: '乙', employeeNo: 'B' }
-async function mount(publish, defaultPeople = [a], count = 1, defaultOwners = [], businessUnitType = 'HOUSEHOLD') {
+async function mount(publish, defaultPeople = [a], count = 1, defaultOwners = [], businessUnitType = 'HOUSEHOLD', products = {}, lookup = () => null) {
   const events = [], sent = [], storage = new Map()
   const row = { id: 6, oaNo: 'FI-SC-006-20261029-002', materialNo: '1145100050625', costingWorkspace: { periodMonth: '2026-10' } }
   const dependencies = {
@@ -25,14 +25,15 @@ async function mount(publish, defaultPeople = [a], count = 1, defaultOwners = []
     createUuid: () => 'dispatch-test-request', useUserStore: () => ({ userId: 1, businessUnitType }),
     sessionStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) },
     ElMessage: { success: message => events.push(['message', message]) },
-    checkTechnicalDataSources: async () => ({ accountingMonth: '2026-10', fingerprint: 'checked', modules: [
+    checkTechnicalDataSources: async (id, month) => ({ accountingMonth: products[id]?.checkedMonth ?? month, fingerprint: 'checked', modules: [
       { moduleType: 'PRICE', required: true, availability: 'MISSING' },
     ] }),
+    queryDispatchReceipt: lookup,
     publishTechnicalDataTasks: async command => { sent.push(command); return publish() },
   }
   const component = new Function(...Object.keys(dependencies), script)(...Object.values(dependencies))
   component.render = () => null
-  const rows = Array.from({ length: count }, (_, index) => ({ ...row, id: row.id + index, defaultOwner: defaultOwners[index] }))
+  const rows = Array.from({ length: count }, (_, index) => ({ ...row, id: row.id + index, defaultOwner: defaultOwners[index], ...products[row.id + index] }))
   const app = renderer.createApp(component, { modelValue: false, rows, defaultPeople,
     'onUpdate:modelValue': value => events.push(['open', value]), onDispatched: () => events.push(['refresh']) })
   const instance = app.mount({}).$
@@ -44,6 +45,74 @@ async function mount(publish, defaultPeople = [a], count = 1, defaultOwners = []
 const sharedLoss = { moduleType: 'NET_LOSS', status: 'SUBMITTED', sourceTaskId: 61, sourceVersionId: 66 }
 const profileGap = { moduleType: 'PROFILE', required: true, availability: 'MISSING', reasonCode: 'PRODUCT_PROPERTY_MISSING' }
 const coveredLoss = { moduleType: 'NET_LOSS', required: false, availability: 'AVAILABLE', reasonCode: 'SHARED_MODULE_SUBMITTED' }
+
+test('同单全选后排除已交行，四款沿用原人和一款上月待分派一起确认，月份逐款传递', async () => {
+  const products = Object.fromEntries([6, 7, 8, 9].map(id => [id, {
+    redispatchRecipientId: 100 + id, assigneeUserId: a.userId, assigneeName: a.name, dispatchModuleTypes: ['SOLDER'],
+  }]))
+  products[10] = { costingWorkspace: { periodMonth: '2026-09' } }
+  const { app, state, sent } = await mount(async () => ({ oaResult: { status: 'SUCCESS' } }),
+    [a], 5, Array(5).fill(a.userId), 'COMMERCIAL', products)
+  try {
+    assert.equal(state.canPublish, true, state.error)
+    await state.publish()
+    assert.equal(sent.length, 1)
+    assert.equal(sent[0].accountingMonth, undefined)
+    assert.deepEqual(sent[0].oaFormItemIds, [6, 7, 8, 9, 10])
+    assert.deepEqual(sent[0].productAccountingMonths, {
+      6: '2026-10', 7: '2026-10', 8: '2026-10', 9: '2026-10', 10: '2026-09',
+    })
+    assert.deepEqual(sent[0].redispatchRecipients, { 6: 106, 7: 107, 8: 108, 9: 109 })
+    assert.equal(sent[0].assigneeUserId, a.userId)
+  } finally { app.unmount() }
+})
+
+test('重查返回的月份与所选任务不符时，不能把上月产品改派到本月', async () => {
+  const { app, state, sent } = await mount(async () => ({}), [a], 2, [a.userId, a.userId], 'COMMERCIAL', {
+    6: { costingWorkspace: { periodMonth: '2026-09' }, checkedMonth: '2026-10' },
+  })
+  try {
+    assert.equal(state.canPublish, false)
+    await state.publish()
+    assert.equal(sent.length, 0)
+    assert.match(state.error, /月份/)
+  } finally { app.unmount() }
+})
+
+test('原人再次发起、改派草稿和新产品可一次确认，只向在办行传原接收记录', async () => {
+  const open = { assigneeUserId: a.userId, assigneeName: a.name, dispatchModuleTypes: ['PROFILE', 'PACKAGE'] }
+  const { app, state, sent } = await mount(async () => ({ oaResult: { status: 'SUCCESS' } }),
+    [a, b], 3, [a.userId, b.userId, b.userId], 'COMMERCIAL', {
+      6: { ...open, redispatchRecipientId: 202 }, 7: { ...open, redispatchRecipientId: 203 },
+    })
+  try {
+    assert.equal(state.canPublish, true, state.splitIssue)
+    await state.refresh()
+    await state.publish()
+    assert.equal(sent.length, 1)
+    assert.deepEqual(sent[0].redispatchRecipients, { 6: 202, 7: 203 })
+    assert.deepEqual(sent[0].productAssignees, { 6: 888, 7: 777, 8: 777 })
+    assert.deepEqual(sent[0].oaFormItemIds, [6, 7, 8])
+  } finally { app.unmount() }
+})
+
+test('再次分派被 OA 拒绝或未收到回执时说明原待办状态，不引导去追加已分派产品', async () => {
+  for (const status of ['REJECTED', 'UNKNOWN']) {
+    const { app, state, sent } = await mount(async () => ({
+      oaResult: { status, errorCode: '1200504', message: '节点未确认' },
+    }), [b], 1, [b.userId], 'COMMERCIAL', {
+      6: { redispatchRecipientId: 202, assigneeUserId: a.userId, assigneeName: a.name, dispatchModuleTypes: ['PACKAGE'] },
+    })
+    try {
+      await state.publish()
+      assert.equal(sent.length, 1)
+      assert.match(state.error, /节点未确认/)
+      assert.doesNotMatch(state.error, /只追加产品/)
+      if (status === 'REJECTED') assert.match(state.error, /1200504.*原负责人.*草稿/)
+      else assert.match(state.error, /等待.*不要重复/)
+    } finally { app.unmount() }
+  }
+})
 
 test('商用产品资料待补且净损失率已提交，核对后仍分派这一款并带上检查指纹', async () => {
   const { app, state, sent } = await mount(async () => ({ oaResult: { status: 'SUCCESS' } }), [a], 1, [a.userId], 'COMMERCIAL')
@@ -115,6 +184,7 @@ test('列表已分好的两款和一款直接确认，重查资料保留分工�
     assert.equal(sent.length, 1)
     assert.deepEqual(sent[0].productAssignees, { 6: 888, 7: 888, 8: 777 })
     assert.deepEqual(sent[0].assigneeUserIds, [777, 888])
+    assert.equal('redispatchRecipients' in sent[0], false)
   } finally { app.unmount() }
 })
 
@@ -282,4 +352,97 @@ test('列表勾选的同工号两个部门进入核对，五款合并发给一�
     assert.deepEqual(sent[0].assigneeUserIds, [888])
     assert.deepEqual(sent[0].productAssignees, { 6: 888, 7: 888, 8: 888, 9: 888, 10: 888 })
   } finally { app.unmount() }
+})
+
+
+test('五行跨月分派断线后只查原请求，展示 OA 拒绝并保留人员', async () => {
+  const lookups = []
+  const screen = await mount(async () => { throw Object.assign(new Error('502'), { httpStatus: 502 }) },
+    [a], 5, Array(5).fill(a.userId), 'COMMERCIAL', {
+      6: { redispatchRecipientId: 101, dispatchModuleTypes: ['SOLDER'] },
+      10: { costingWorkspace: { periodMonth: '2026-09' } },
+    }, async key => {
+      lookups.push(key)
+      return { status: 'REJECTED', errorCode: '1200504', message: '核算员无流程提交权限' }
+    })
+  try {
+    await screen.state.publish()
+    assert.equal(screen.sent.length, 1)
+    assert.deepEqual(lookups, [screen.sent[0].requestId])
+    assert.match(screen.state.error, /核算员无流程提交权限.*1200504.*原负责人.*草稿/)
+    assert.equal(screen.storage.size, 0)
+    assert.equal(screen.state.assignee, a.userId)
+    assert.equal(screen.state.canPublish, false)
+  } finally { screen.app.unmount() }
+})
+
+test('连接未恢复时保留原编号，手动查询只读回执，成功后只刷新一次', async () => {
+  const ids = []
+  const screen = await mount(async () => { throw Object.assign(new Error('无法连接'), { httpStatus: 504 }) },
+    [a], 1, [], 'HOUSEHOLD', {}, async id => {
+      ids.push(id)
+      return ids.length < 2 ? { status: 'PENDING' } : { status: 'SUCCESS' }
+    })
+  try {
+    await screen.state.publish()
+    assert.match(screen.state.error, /不要重复/)
+    assert.equal(screen.storage.size, 1)
+    assert.equal(screen.state.canPublish, false)
+    await screen.state.publish()
+    await screen.state.lookup()
+    assert.equal(screen.sent.length, 1)
+    assert.deepEqual(ids, Array(2).fill(screen.sent[0].requestId))
+    assert.equal(screen.storage.size, 0)
+    assert.deepEqual(screen.events.slice(-2), [['open', false], ['refresh']])
+  } finally { screen.app.unmount() }
+})
+
+test('明确的权限错误不查回执，不能用网关提示覆盖业务拒绝', async () => {
+  let lookups = 0
+  const screen = await mount(async () => { throw Object.assign(new Error('当前账号不是有效办理人'), { resultCode: 400 }) },
+    [a], 1, [], 'HOUSEHOLD', {}, async () => { lookups++ })
+  try {
+    await screen.state.publish()
+    assert.equal(screen.state.error, '当前账号不是有效办理人')
+    assert.equal(lookups, 0)
+  } finally { screen.app.unmount() }
+})
+
+
+const queryScript = fs.readFileSync(new URL('../src/api/technicalDataDispatchReceipt.js', import.meta.url), 'utf8')
+  .replace(/^import .+ from .+$/gm, '').replace('export async function', 'return async function')
+function receiptApi(sequence, calls) {
+  return new Function('request', 'setTimeout', queryScript)(async (path, options) => {
+    calls.push({ path, ...options })
+    const step = sequence.shift()
+    if (step instanceof Error) throw step
+    return step
+  }, fn => fn())
+}
+
+test('网关切换期间只轮询本次请求的 GET，查不到和接收中都不能当成分派成功', async () => {
+  const calls = []
+  const endpoint = receiptApi([Object.assign(new Error('502'), { httpStatus: 502, resultCode: 502 }),
+    { status: 'NOT_FOUND' }, { status: 'PENDING' }, { status: 'REJECTED', errorCode: '1200504' }], calls)
+  assert.equal((await endpoint('key-1', true)).errorCode, '1200504')
+  assert.equal(calls.length, 4)
+  for (const call of calls) {
+    assert.equal(call.path, '/api/v2/technical-data/tasks/publish-from-quote/result')
+    assert.equal(call.method ?? 'GET', 'GET')
+    assert.deepEqual(call.params, { requestId: 'key-1' })
+    assert.equal(call.body, undefined)
+  }
+})
+
+test('只查一次时不后台重试，登录过期或权限不足直接停止轮询', async () => {
+  for (const status of [401, 403]) {
+    const calls = []
+    const endpoint = receiptApi([Object.assign(new Error('无权查看'), { httpStatus: status, resultCode: status })], calls)
+    await assert.rejects(endpoint('key-2', true), /无权查看/)
+    assert.equal(calls.length, 1)
+  }
+  const calls = []
+  const endpoint = receiptApi([{ status: 'PENDING' }, { status: 'SUCCESS' }], calls)
+  assert.equal((await endpoint('key-2')).status, 'PENDING')
+  assert.equal(calls.length, 1)
 })

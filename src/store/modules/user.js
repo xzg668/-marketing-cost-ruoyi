@@ -1,11 +1,10 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { login as apiLogin, fetchCurrentUser } from '../../api/auth'
-
-const TOKEN_KEY = 'token'
+import { accountToken, saveAccountToken, clearAccountToken } from '../../utils/accountSession.js'
 
 export const useUserStore = defineStore('user', () => {
-  const token = ref(localStorage.getItem(TOKEN_KEY) || '')
+  const token = ref(accountToken())
   const username = ref('')
   const nickName = ref('')
   const userId = ref(null)
@@ -19,9 +18,9 @@ export const useUserStore = defineStore('user', () => {
       password,
       businessUnitType: unit,
     })
+    saveAccountToken(data.token)
     token.value = data.token
     username.value = data.username || u
-    localStorage.setItem(TOKEN_KEY, data.token)
     return data
   }
 
@@ -44,7 +43,7 @@ export const useUserStore = defineStore('user', () => {
     roles.value = []
     permissions.value = []
     businessUnitType.value = ''
-    localStorage.removeItem(TOKEN_KEY)
+    clearAccountToken()
   }
 
   return {

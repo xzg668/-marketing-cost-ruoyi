@@ -15,6 +15,26 @@ const submitted = {
 const next = { ...unassigned, taskId: null, product: { ...unassigned.product, oaFormItemId: 1094 } }
 const plan = rows => workbench.workbenchBatch(rows)
 
+test('同单待处理和已保存草稿可与新产品分组分派，确认时仍绑定原待办', () => {
+  const assigned = { ...unassigned, taskStatus: 'PENDING', assigneeUserId: 20, assigneeName: '原技术员',
+    redispatchRecipientId: 761, product: { ...unassigned.product, modules: [
+      { moduleType: 'SALARY', required: true, moduleStatus: 'PENDING', assigneeUserId: 20 },
+      { moduleType: 'PACKAGE', required: true, moduleStatus: 'READY', assigneeUserId: 20, currentVersionId: 52 },
+    ] } }
+  assert.equal(workbench.canDispatchWorkbenchRow(assigned), true)
+  assert.equal(workbench.canReturnRow(assigned), false)
+  assert.deepEqual(plan([assigned, next]).dispatch, [assigned, next])
+  const preview = workbench.workbenchDispatchRow(assigned)
+  assert.equal(preview.redispatchRecipientId, 761)
+  assert.equal(preview.assigneeName, '原技术员')
+  assert.deepEqual(preview.dispatchModuleTypes, ['SALARY', 'PACKAGE'])
+  assert.equal(workbench.canDispatchCheckedRow({ ...preview, check: { modules: [], fingerprint: 'current' } }), true)
+  assert.equal(workbench.canDispatchCheckedRow({ ...preview, error: '核对失败' }), false)
+  assert.equal(workbench.canDispatchWorkbenchRow({ ...assigned, redispatchRecipientId: null }), false)
+  assert.equal(workbench.canDispatchWorkbenchRow({ ...assigned, sourceSystem: 'QUOTE_ADMIN_DIRECT' }), false)
+  assert.match(plan([assigned, submitted]).issue, /分开/)
+})
+
 test('同单多位技术员的已提交产品可一次退回，保持勾选顺序和任务编号', () => {
   const a = { ...submitted, taskId: 7 }
   const b = { ...submitted, taskId: 11, assigneeName: '另一位技术员' }

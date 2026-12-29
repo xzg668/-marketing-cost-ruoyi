@@ -69,10 +69,10 @@ function formHarness(props, response, overrides = {}) {
     recordTechnicalScrapGap: async (...args) => { calls.push(['gap', ...args]); return { missing: args[1].action === 'NOTIFY', noticeId: args[1].action === 'NOTIFY' ? 91 : null } },
     saveTechnicalDataManufacturing: async (...args) => { calls.push(['save', ...args]); return { ...response, issues: [] } }, ...overrides }
   const body = formDeclarations.filter(node =>
-    node.type === 'FunctionDeclaration' && ['install', 'load', 'currentInput', 'save', 'displayValue', 'appliedWeightGrams', 'netWeightGrams', 'changed', 'rawMaterialChanged', 'clear', 'rawInput','readSupplyRaw','setRaw', 'rawResult', 'autoScrap','matchesNotice','canNotify','reflectCodeMapping','syncGap','reportMissing','confirmRaw','findScrapForSpec','switchBasis','withdrawGap','recheckScrap','lookupRaw','lookupEnteredMaterial','onlyScrap'].includes(node.id.name)
+    node.type === 'FunctionDeclaration' && ['install', 'load', 'currentInput', 'save', 'displayValue', 'appliedWeightGrams', 'netWeightGrams', 'changed', 'rawMaterialChanged', 'clear', 'clearScrap','setScrapMode','chooseScrap','canDecideScrap','canPickScrap','scrapMode','scrapKeyword','rawInput','readSupplyRaw','setRaw', 'rawResult', 'autoScrap','matchesNotice','canNotify','reflectCodeMapping','syncGap','reportMissing','confirmRaw','findScrapForSpec','switchBasis','withdrawGap','recheckScrap','lookupRaw','lookupEnteredMaterial','onlyScrap'].includes(node.id.name)
     || node.type === 'VariableDeclaration' && ['canEdit', 'canFill', 'editableRows', 'visibleRows', 'visibleSaved', 'visibleIssues', 'routineIssues', 'scrapWeights'].includes(node.declarations[0].id.name)
   ).map(node => formSource.slice(node.start, node.end)).join('\n')
-  const methods = new Function(...Object.keys(deps), `${body}; return { load, save, canEdit, canFill, editableRows, displayValue, netWeightGrams, rawMaterialChanged, clear, setRaw, rawResult, autoScrap, currentInput, visibleRows, readSupplyRaw, confirmRaw, switchBasis, recheckScrap, reportMissing, withdrawGap, canNotify, onlyScrap, lookupEnteredMaterial, visibleSaved, visibleIssues, scrapWeights }`)(...Object.values(deps))
+  const methods = new Function(...Object.keys(deps), `${body}; return { load, save, setScrapMode, chooseScrap, canPickScrap, scrapMode, scrapKeyword, canEdit, canFill, editableRows, displayValue, netWeightGrams, rawMaterialChanged, clear, setRaw, rawResult, autoScrap, currentInput, visibleRows, readSupplyRaw, confirmRaw, switchBasis, recheckScrap, reportMissing, withdrawGap, canNotify, onlyScrap, lookupEnteredMaterial, visibleSaved, visibleIssues, scrapWeights }`)(...Object.values(deps))
   return { ...methods, calls, state, draft, options: deps.options, candidates: deps.candidates, reported: deps.reported, error: deps.error, pendingMode: deps.pendingMode, visibleSupplies: deps.visibleSupplies }
 }
 
@@ -504,4 +504,48 @@ test('原型的单件净长按 mm 原值保存及回显，留空可保存，有�
   await assert.rejects(reopened.readSupplyRaw(1473),/单件净长/)
   reopened.draft[1473].netLengthMm=''
   assert.equal((await reopened.readSupplyRaw(1473)).netLengthMm,'')
+})
+
+test('自制件缺回收关系，可有料手填、选用或者确认无废料，换原料不沿用', async () => {
+  for (const processType of ['原材料加工', '毛坯加工']) {
+    const h = formHarness(filmScope, filmData)
+    await h.load()
+    h.setRaw(film, steel.materialNo)
+    Object.assign(h.draft[1473], { processType, grossWeightKg: '0.002' })
+    h.rawResult(film, { status: 'matched', keyword: steel.materialNo, option: steel })
+    assert.equal(h.scrapMode(film), '')
+    assert.equal(h.canPickScrap(film), true)
+    assert.equal(h.scrapKeyword(film), 'SUS301-CSP')
+    h.setScrapMode(film, 'yes')
+    h.chooseScrap(film, { scrapText: '废不锈钢316L' })
+    assert.equal(h.canNotify(film), false)
+    const typed = await h.readSupplyRaw(1473)
+    assert.equal(typed.scrapText, '废不锈钢316L')
+    assert.equal(typed.scrapMaterialNo, undefined)
+    h.chooseScrap(film, { scrapMaterialNo: chips.materialNo }, chips.name)
+    const selected = await h.readSupplyRaw(1473)
+    assert.equal(selected.scrapText, undefined)
+    assert.equal(selected.scrapMaterialNo, chips.materialNo)
+    h.setScrapMode(film, 'no')
+    const none = await h.readSupplyRaw(1473)
+    assert.equal(none.noScrap, true)
+    assert.equal(none.scrapText, undefined)
+    assert.equal(none.scrapMaterialNo, undefined)
+    assert.equal(h.canPickScrap(film), false)
+    h.setRaw(film, 'NEW-RAW')
+    assert.equal(h.draft[1473].noScrap, undefined)
+    assert.equal(h.draft[1473].scrapLabel, undefined)
+  }
+})
+
+test('手填废料重新打开后仍按原标识提交，不能变成档案料号', async () => {
+  const previous = { parentSourceNodeId: '1473', rawMaterialNo: steel.materialNo, netWeightKg: 0.001, grossWeightKg: 0.002,
+    evidence: { processType: '原材料加工', manualScrap: true, scrapStatus:'MATCHED',
+      scrapMappings:[{materialNo:'废不锈钢316L',name:'废不锈钢316L',unit:'KG',entryMode:'MANUAL'}] } }
+  const h = formHarness(filmScope, { ...filmData, saved: { items:[previous] } })
+  await h.load()
+  const input = await h.readSupplyRaw(1473)
+  assert.equal(input.scrapText,'废不锈钢316L')
+  assert.equal(input.scrapMaterialNo,undefined)
+  assert.equal(h.canPickScrap(film),true)
 })

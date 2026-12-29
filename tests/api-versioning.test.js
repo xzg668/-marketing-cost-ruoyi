@@ -11,6 +11,7 @@ const apiFiles = fs.readdirSync(API_DIR)
 
 const API_VERSION_BY_FILE = Object.freeze({
   'technicalDataTasks.js': 'v2',
+  'technicalDataDispatchReceipt.js': 'v2',
 })
 
 describe('API 版本前缀检查', () => {

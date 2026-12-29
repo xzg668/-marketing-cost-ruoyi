@@ -1,3 +1,5 @@
+import { accountToken } from './accountSession.js'
+
 export const OA_SESSION_KEY = 'oaCollaborationSession'
 export const OA_BROWSER_KEY = 'oaLoginBrowserKey'
 
@@ -11,8 +13,8 @@ export function readOaSession(storage = sessionStorage) {
 }
 
 // OA 页面绝不回退到浏览器里残留的 admin 或普通账号。
-export function requestToken(path, local = localStorage, session = sessionStorage) {
-  return isOaEntry(path) ? readOaSession(session)?.accessToken || '' : local.getItem('token') || ''
+export function requestToken(path, session = sessionStorage) {
+  return isOaEntry(path) ? readOaSession(session)?.accessToken || '' : accountToken(session)
 }
 
 export function browserKey(cryptoApi = crypto) {

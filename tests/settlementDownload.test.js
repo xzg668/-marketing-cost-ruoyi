@@ -3,16 +3,16 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
-const helper = read('../src/utils/auxiliaryClassification.js').replaceAll('export ', '').replaceAll('import.meta.env', 'viteEnv')
+const helper = read('../src/utils/auxiliaryClassification.js').replace(/^import .*$/gm, '').replaceAll('export ', '').replaceAll('import.meta.env', 'viteEnv')
 const settlement = read('../src/api/settlementPrices.js').replace(/^import .*$/gm, '').replaceAll('export ', '')
 function fixture(response) {
   const calls = [], downloads = []
   const fetch = async path => { calls.push(path); return response }
   const url = { createObjectURL: () => 'blob:workbook', revokeObjectURL() {} }
   const doc = { createElement: () => ({ click() { downloads.push(this.download) } }) }
-  const load = new Function('fetch', 'localStorage', 'URL', 'document', 'viteEnv',
+  const load = new Function('fetch', 'accountToken', 'URL', 'document', 'viteEnv',
     helper + '\n' + settlement + '\nreturn downloadSettlementRecord')
-  return { calls, downloads, download: load(fetch, { getItem: () => 'test' }, url, doc, {}) }
+  return { calls, downloads, download: load(fetch, () => 'test', url, doc, {}) }
 }
 
 const response = kind => new Response(new Blob(['book']), { headers: { 'X-Settlement-Workbook': kind } })

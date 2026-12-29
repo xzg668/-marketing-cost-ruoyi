@@ -2,17 +2,24 @@
   <section v-loading="loading && !!workspace" class="price-form" :aria-busy="loading">
     <el-skeleton v-if="loading && !workspace" :rows="4" animated aria-label="正在读取价格资料" />
     <template v-if="workspace">
-      <el-alert v-if="missingRows.length" class="missing-prices" type="warning" :closable="false" show-icon>
-        <template #title>还有 {{ missingRows.length }} 项价格资料未填完整，请补录齐全</template>
+      <div v-if="missingRows.length" class="missing-prices">
+        <b>待补价格（{{ missingRows.length }} 项）</b>
         <ul aria-label="未填完整的价格资料">
           <li v-for="{ row, problems } in missingRows" :key="row.itemKey">
-            <button type="button" @click="openMissingRow(row)">{{ drawingPriceLabel(row.materialNo, row.specification, row.model) }} {{ row.name }}</button>
+            <button type="button" @click="openMissingRow(row)">{{ titleForPrice(row) }}</button>
             <span>{{ problems.join('，') }}</span>
           </li>
         </ul>
-      </el-alert>
-      <p class="hint">先查公共价，没有可用公共价才使用已确认可用的补录价。其他报价还在填写或送审时，本单可独立补价；提交前会重新检查已生效的适用价格。</p>
+      </div>
+      <details class="price-rule">
+        <summary>取价规则</summary>
+        优先使用公共价。没有可用公共价时，使用已确认的补录价。其他报价还在填写或送审时，本单可独立补价。提交前会重新检查已生效的适用价格。
+      </details>
       <el-alert v-if="workspace.requirements?.issues.length" type="warning" :closable="false" :title="workspace.requirements.issues.join('；')" />
+      <p v-for="row in recovered" :key="row.itemKey" class="recovery-price">
+        <b>{{ row.label }}</b>
+        <span>已有回收价{{ row.unitPrice != null ? ' ' + row.unitPrice + ' 元/' + (row.unit === 'KG' ? '千克' : row.unit) : '' }}，无需补填</span>
+      </p>
       <p v-for="row in resolvedDrafts" :key="row.itemKey" class="hint">
         {{ drawingPriceLabel(row.materialNo, row.specification, row.model) }} · 已有适用价格 {{ row.unitPrice }} 元/{{ row.unit }}，本次提交免填
       </p>
@@ -22,7 +29,8 @@
         <el-input v-if="visibleRows.length" v-model="materialKeyword" clearable placeholder="查找料号 / 名称" size="small" />
         <div ref="priceList" class="price-material-list">
         <button v-for="row in filteredRows" :key="row.itemKey" type="button" :class="{ active: selectedKey === row.itemKey }" @click="select(row)">
-          <b>{{ drawingPriceLabel(row.materialNo, row.specification, row.model) }}</b><span>{{ row.name || '未提供名称' }}</span>
+          <b>{{ labelForPrice(row) }}</b>
+          <span v-if="row.name !== row.materialNo">{{ row.name || '未提供名称' }}</span>
           <small>{{ row.status === 'AVAILABLE' ? `已有价格 ${row.unitPrice}` : row.status === 'ERROR' ? row.message : ownerLabel(row) }}</small>
           <em v-if="drafts[row.itemKey] && ['MISSING', 'REVISION'].includes(row.status)">{{ PRICE_MODES[drafts[row.itemKey].entryMode] }}</em>
         </button>
@@ -30,10 +38,10 @@
         </div>
       </aside>
       <div v-if="selected && draft" class="price-editor">
-        <h3 ref="editorHeading" tabindex="-1">{{ drawingPriceLabel(selected.materialNo, selected.specification, selected.model) }} · {{ selected.name || '价格资料' }}</h3>
-        <el-alert v-if="publication && selected.status !== 'AVAILABLE' && !(selected.status === 'REVISION' && publication.status === 'DRAFT')" :type="publication.status === 'AVAILABLE' ? 'success' : 'warning'" :closable="false" :title="publication.message" />
+        <h3 ref="editorHeading" tabindex="-1">{{ titleForPrice(selected) }}</h3>
+        <el-alert v-if="publication && selected.status !== 'AVAILABLE' && !(selected.status === 'REVISION' && publication.status === 'DRAFT')" :type="publication.status === 'AVAILABLE' ? 'success' : publication.status === 'DRAFT' ? 'info' : 'warning'" :closable="false" :title="publication.message" />
         <el-button v-if="canEdit && !trial && publication && ['FAILED','UNPUBLISHED'].includes(publication.status)" :disabled="busy" @click="recheck">重新检查补录价格</el-button>
-        <p>不含税价格 · {{ selected.unit }} · {{ selected.organizationCode }}</p>
+        <p class="price-basis">不含税价格 · 每{{ selected.unit === 'KG' ? '千克' : selected.unit }}<span v-if="selected.organizationCode"> · 取价组织 {{ selected.organizationCode }}</span></p>
         <p v-if="selectedQuantities.length">每件成品{{ selectedQuantities.length > 1 ? '各处' : '' }}用量
           {{ selectedQuantities.map(qty => qty + ' ' + selected.unit).join('、') }}</p>
         <template v-if="selected.status === 'AVAILABLE'">
@@ -58,8 +66,8 @@
           <el-radio-button v-for="(label, mode) in PRICE_MODES" :key="mode" :value="mode">{{ label }}</el-radio-button>
         </el-radio-group>
         <template v-if="draft.entryMode === 'FIXED'">
-          <label>不含税单价（元/{{ selected.unit }}）</label>
-          <el-input v-model="draft.unitPrice" aria-label="固定不含税单价" :disabled="!itemEditable || busy" placeholder="大于 0" />
+          <label>{{ selected.roles?.includes('SCRAP') ? '废料回收不含税单价' : '不含税单价' }}（元/{{ selected.unit }}）</label>
+          <el-input v-model="draft.unitPrice" class="fixed-price" aria-label="固定不含税单价" :disabled="!itemEditable || busy" placeholder="大于 0" />
         </template>
         <template v-else>
           <div v-if="draft.entryMode === 'REFERENCE'" class="reference-selection">
@@ -80,7 +88,7 @@
         </template>
       </div>
       </div>
-      <el-alert v-if="workspace.issues.length" type="warning" :closable="false" :title="workspace.issues.join('；')" />
+      <el-alert v-if="otherIssues.length" type="warning" :closable="false" :title="otherIssues.join('；')" />
       <el-dialog v-model="referenceOpen" title="参考联动公式" width="1000px" append-to-body>
         <div class="search-bar"><el-select v-model="searchBy" aria-label="查询方式"><el-option value="CODE" label="料号" /><el-option value="MODEL" label="型号" /></el-select><el-input v-model="keyword" aria-label="参考查询条件" placeholder="输入料号或型号" @keyup.enter="search" /><el-button :loading="searching" @click="search">查询</el-button></div>
         <p v-if="isDrawingPurchase" class="hint">当前按{{ selected.unit }}计价。请选用相同单位的公式，需调整单位时请回到 BOM 补录核对用量。</p>
@@ -95,7 +103,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { fetchTechnicalDataPrice, fetchTechnicalDataPriceReferences, saveTechnicalDataPrice, recheckTechnicalDataPrice } from '../../api/technicalDataTasks'
-import { fixedPriceOnly, drawingPriceLabel, incompletePriceRows, PRICE_MODES, priceDraft, pricePayload, switchPriceDraft } from '../../utils/technicalDataPrice'
+import { fixedPriceOnly, drawingPriceLabel, incompletePriceRows, otherPriceIssues, pricedRecoveries, PRICE_MODES, priceDraft, pricePayload, switchPriceDraft } from '../../utils/technicalDataPrice'
 import { compatiblePurchaseUnit } from '../../utils/drawingPurchaseQuantity'
 import { showErrorOnce } from '../../utils/errorHandler'
 
@@ -119,6 +127,8 @@ const rows = computed(() => workspace.value?.historical
   : workspace.value?.requirements?.items || [])
 const resolvedDrafts = computed(() => gapsOnly.value ? rows.value.filter(row => row.status === 'AVAILABLE'
   && workspace.value?.content?.items?.some(saved => saved.itemKey === row.itemKey)) : [])
+const recovered = computed(() => gapsOnly.value
+  ? pricedRecoveries(rows.value, props.priceInspection?.confirmed, resolvedDrafts.value) : [])
 const selected = computed(() => visibleRows.value.find(row => row.itemKey === selectedKey.value))
 const selectedQuantities = computed(() => {
   const item = selected.value, check = props.priceInspection
@@ -134,11 +144,21 @@ const itemEditable = computed(() => canEdit.value && ['MISSING', 'REVISION'].inc
 const signature = computed(() => JSON.stringify(drafts.value))
 const missingRows = computed(() => canEdit.value && gapsOnly.value
   ? incompletePriceRows(visibleRows.value, workspace.value.issuesByItemKey, props.priceInspection) : [])
+const otherIssues = computed(() => otherPriceIssues(workspace.value, canEdit.value && gapsOnly.value ? visibleRows.value : []))
 let disposed = false, generation = 0, searchGeneration = 0
 watch([searchBy, keyword], () => { searchGeneration++; searching.value = false; references.value = [] }, { flush: 'sync' })
 watch(busy, value => emit('busy', value))
 watch(signature, value => emit('dirty', value !== original.value))
-const ownerLabel = row => row.status === 'MISSING' && row.message ? row.message : row.status === 'WAIT_FINANCE_SOURCE' ? '待财务确认加工费来源' : row.status === 'WAIT_FINANCE_RATIO' ? '待财务补齐供货比率' : row.status === 'SHARED' ? '已有资料' : row.status === 'ASSIGNED' ? '原任务办理中' : row.status === 'REVISION' ? '修改原补录来源' : row.status === 'RECORDED' ? '已提交资料' : owner(row) ? `${owner(row).assigneeName || '原技术员'}办理 · ${['SUBMITTED', 'APPROVED'].includes(owner(row).moduleStatus) ? '已提交，待可用性检查' : '等待原资料完成'}` : '需要补价'
+function labelForPrice(row) {
+  const label = drawingPriceLabel(row.materialNo, row.specification, row.model)
+  return row.roles?.includes('SCRAP') ? '废料回收价 · ' + label : label
+}
+function titleForPrice(row) {
+  const label = labelForPrice(row)
+  return row.name && row.name !== row.materialNo ? label + ' · ' + row.name : label
+}
+const ownerLabel = row => row.status === 'MISSING' && row.roles?.includes('SCRAP') && missingRows.value.some(item => item.row.itemKey === row.itemKey)
+  ? '请补录废料回收价' : row.status === 'MISSING' && row.message ? row.message : row.status === 'WAIT_FINANCE_SOURCE' ? '待财务确认加工费来源' : row.status === 'WAIT_FINANCE_RATIO' ? '待财务补齐供货比率' : row.status === 'SHARED' ? '已有资料' : row.status === 'ASSIGNED' ? '原任务办理中' : row.status === 'REVISION' ? '修改原补录来源' : row.status === 'RECORDED' ? '已提交资料' : owner(row) ? `${owner(row).assigneeName || '原技术员'}办理 · ${['SUBMITTED', 'APPROVED'].includes(owner(row).moduleStatus) ? '已提交，待可用性检查' : '等待原资料完成'}` : '需要补价'
 function viewOriginal() {
   const source = selected.value && owner(selected.value)
   if (source) router.push({ query: { ...route.query, supplement: String(source.taskId), module: 'PRICE' } })
@@ -245,9 +265,45 @@ defineExpose({ refresh, getPreviewInputs: () => ({ prices: pricePayload(drafts.v
 </script>
 
 <style scoped>
-.missing-prices ul { display: grid; gap: 5px; margin: 6px 0 0; padding: 0; list-style: none; }
-.missing-prices li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 12px; }
-.missing-prices button { padding: 0; border: 0; background: none; color: var(--el-color-primary-dark-2); font: inherit; text-align: left; text-decoration: underline; cursor: pointer; }
-.hint{color:#637085;font-size:13px;line-height:1.8}.price-editor{padding:0 0 0 22px;min-width:0}.price-editor label{display:block;margin:16px 0 8px}.parameters{display:grid;grid-template-columns:repeat(3,minmax(120px,1fr));gap:0 20px}.search-bar{display:flex;gap:12px;margin-bottom:16px}.search-bar .el-select{width:120px;flex-shrink:0}.el-alert{margin:12px 0}.reference-selection{margin-top:16px}
-.price-layout{display:grid;grid-template-columns:240px minmax(0,1fr);gap:0;margin-top:18px}.price-materials{border-right:1px solid #e1e7ef;padding-right:18px}.price-materials>.el-input{margin:12px 0}.price-material-list{max-height:440px;overflow:auto;padding-right:4px}.price-material-list>button{display:flex;flex-direction:column;gap:7px;width:100%;padding:13px;margin:8px 0;background:white;border:1px solid #e2e7ef;border-radius:5px;text-align:left;color:#53647a;cursor:pointer}.price-material-list>button.active{background:#f1f7ff;border-color:#409eff}.price-material-list small{color:#8793a6;line-height:1.5}.price-material-list em{font-style:normal;color:#4287c7;font-size:12px}.price-editor h3{margin-top:0;font-size:16px}@media(max-width:800px){.price-layout{grid-template-columns:1fr}.price-materials{border-right:0}.price-editor{padding:18px 0}.parameters{grid-template-columns:1fr 1fr}}
+.price-form { color:#17364e; font-variant-numeric:tabular-nums; }
+.missing-prices { display:flex; align-items:baseline; gap:5px 16px; flex-wrap:wrap; color:#8f500d; background:#fff9ef; border-left:3px solid #c07316; padding:8px 12px; font-size:13px; line-height:1.6; }
+.missing-prices ul { display:grid; gap:5px; max-height:142px; overflow:auto; margin:0; padding:0; list-style:none; }
+.missing-prices li { display:flex; flex-wrap:wrap; align-items:baseline; gap:3px 12px; overflow-wrap:anywhere; }
+.missing-prices button { padding:0; border:0; background:none; color:#12668b; font:inherit; text-align:left; text-decoration:underline; text-underline-offset:3px; cursor:pointer; }
+.recovery-price { display:flex; gap:4px 18px; align-items:baseline; flex-wrap:wrap; margin:10px 0; color:#0f6a65; line-height:1.55; font-size:13px; }
+.recovery-price b { overflow-wrap:anywhere; }
+.price-rule { color:#4d6478; font-size:13px; line-height:1.7; margin:8px 0; }
+.price-rule summary { color:#12668b; cursor:pointer; width:fit-content; }
+.hint, .price-basis { color:#4d6478; font-size:13px; line-height:1.7; }
+.price-editor { padding:0 0 0 22px; min-width:0; }
+.price-editor h3 { margin:0; font-size:16px; line-height:1.5; overflow-wrap:anywhere; }
+.price-editor label { display:block; margin:16px 0 8px; }
+.price-editor .fixed-price { max-width:360px; display:flex; }
+.price-editor :deep(.el-radio-group) { --el-color-primary:#12668b; }
+.parameters { display:grid; grid-template-columns:repeat(3,minmax(120px,1fr)); gap:0 20px; }
+.search-bar { display:flex; gap:12px; margin-bottom:16px; }
+.search-bar .el-select { width:120px; flex-shrink:0; }
+.el-alert { margin:12px 0; }
+.reference-selection { margin-top:16px; }
+.price-layout { display:grid; grid-template-columns:minmax(244px,26%) minmax(0,1fr); margin-top:14px; }
+.price-materials { border-right:1px solid #dce6ed; padding-right:18px; min-width:0; }
+.price-materials > .el-input { margin:12px 0 8px; }
+.price-material-list { max-height:440px; overflow:auto; }
+.price-material-list > button {
+  display:flex; flex-direction:column; gap:4px; width:100%; padding:10px 12px;
+  background:#fff; border:0; border-bottom:1px solid #dce6ed; border-left:3px solid transparent;
+  text-align:left; color:#37556c; cursor:pointer; line-height:1.5; overflow-wrap:anywhere; font-size:13px;
+}
+.price-material-list > button:hover { background:#f5f8fa; }
+.price-material-list > button.active { background:#edf6fa; border-left-color:#12668b; color:#17364e; }
+.price-material-list small { color:#546c80; font-size:12px; }
+.price-material-list em { font-style:normal; color:#12668b; font-size:12px; }
+.price-form button:focus-visible { outline:2px solid #12668b; outline-offset:-2px; }
+@media(max-width:800px) {
+  .price-layout { grid-template-columns:1fr; }
+  .price-materials { border-right:0; padding:0; }
+  .price-material-list { max-height:200px; }
+  .price-editor { padding:18px 0; }
+  .parameters { grid-template-columns:1fr 1fr; }
+}
 </style>

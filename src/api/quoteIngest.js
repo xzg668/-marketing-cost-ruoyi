@@ -1,4 +1,5 @@
 import { request } from './http'
+import { accountToken } from '../utils/accountSession.js'
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || ''
 
@@ -43,7 +44,7 @@ export const fetchQuoteExcelTemplates = () =>
 export const downloadQuoteExcelTemplate = async (templateType) => {
   const encodedType = encodePath(templateType)
   const headers = {}
-  const token = localStorage.getItem('token')
+  const token = accountToken()
   if (token) {
     headers.Authorization = `Bearer ${token}`
   }

@@ -1,10 +1,12 @@
+import { accountToken } from './accountSession.js'
+
 export const classificationScope = (oaNo, itemId, month) => JSON.stringify([oaNo, String(itemId), month])
 export const canConfirmClassification = (preview, file, scope, currentScope) => Boolean(file && preview?.valid && preview.fingerprint && scope === currentScope)
 
 export async function downloadAuthenticatedBlob(path, filename, { isCurrent = () => true, signal, transformBlob, jsonBody } = {}) {
   const active = () => !signal?.aborted && isCurrent()
   if (!active()) return false
-  const options = { headers: { Authorization: `Bearer ${localStorage.getItem('token') || ''}` }, signal }
+  const options = { headers: { Authorization: `Bearer ${accountToken()}` }, signal }
   if (jsonBody !== undefined) {
     options.method = 'POST'
     options.headers['Content-Type'] = 'application/json'

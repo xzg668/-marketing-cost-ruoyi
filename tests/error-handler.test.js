@@ -29,7 +29,7 @@ describe('errorHandler 基础结构', () => {
 
 describe('HTTP 错误分支', () => {
   it('401 清除 token', () => {
-    assert.match(content, /localStorage\.removeItem\(['"]token['"]\)/)
+    assert.match(content, /clearAccountToken\(\)/)
   })
 
   it('401 跳转 /login 并带 redirect', () => {

@@ -176,7 +176,7 @@ export function resetDynamicRoutes() {
 router.beforeEach(async (to, from, next) => {
   const userStore = useUserStore()
   const permissionStore = usePermissionStore()
-  const token = userStore.token || localStorage.getItem('token')
+  const token = userStore.token
   const isPublic = to.meta?.public
 
   if (isPublic) {

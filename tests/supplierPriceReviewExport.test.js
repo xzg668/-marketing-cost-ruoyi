@@ -5,18 +5,18 @@ import { readFileSync } from 'node:fs'
 const api = readFileSync(new URL('../src/api/quoteRequests.js', import.meta.url), 'utf8')
   .replace(/^import .*$/gm, '').replaceAll('export ', '').replaceAll('import.meta.env', 'viteEnv')
 const helper = readFileSync(new URL('../src/utils/auxiliaryClassification.js', import.meta.url), 'utf8')
-  .replaceAll('export ', '').replaceAll('import.meta.env', 'viteEnv')
+  .replace(/^import .*$/gm, '').replaceAll('export ', '').replaceAll('import.meta.env', 'viteEnv')
 const component = readFileSync(new URL('../src/components/SupplierPriceReviewPanel.vue', import.meta.url), 'utf8')
 function downloadFixture(fetch) {
   const events = { calls: [], clicks: 0, token: 'test-token' }
-  const storage = { getItem: () => events.token }
-  const download = new Function('fetch', 'localStorage', 'URL', 'document', 'viteEnv', `${helper};return downloadAuthenticatedBlob`)(
-    async (...args) => { events.calls.push(args); return fetch(...args) }, storage,
+  const accountToken = () => events.token
+  const download = new Function('fetch', 'accountToken', 'URL', 'document', 'viteEnv', `${helper};return downloadAuthenticatedBlob`)(
+    async (...args) => { events.calls.push(args); return fetch(...args) }, accountToken,
     { createObjectURL: () => 'blob:xlsx', revokeObjectURL() {} },
     { createElement: () => ({ set href(v) {}, set download(v) { events.filename = v }, click() { events.clicks++ } }) }, {},
   )
-  const run = new Function('request', 'downloadAuthenticatedBlob', 'localStorage', 'viteEnv', `${api};return exportQuoteSupplierRatios`)(
-    () => { throw new Error('Export must not send a business write') }, download, storage, {})
+  const run = new Function('request', 'downloadAuthenticatedBlob', 'accountToken', 'viteEnv', `${api};return exportQuoteSupplierRatios`)(
+    () => { throw new Error('Export must not send a business write') }, download, accountToken, {})
   return { events, run }
 }
 const response = () => ({ ok: true, headers: { get: () => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }, blob: async () => new Blob(['xlsx']) })

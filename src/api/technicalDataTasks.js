@@ -41,6 +41,10 @@ export const fetchRecipeUsageHistory = (productId, params) =>
     { params, suppressErrorToast: true })
 export const fetchTechnicalBomScrapOptions = (productId, hierarchy, expectedVersion) =>
   request(`/api/v2/technical-data/products/${id(productId)}/bom/material-scrap-options`, { params: { hierarchy, expectedVersion }, suppressErrorToast: true })
+export const searchTechnicalBomRecovery = (productId, hierarchy, expectedVersion, keyword) =>
+  request(`/api/v2/technical-data/products/${id(productId)}/bom/recovery-options`, { params: { hierarchy, expectedVersion, keyword }, suppressErrorToast: true })
+export const saveTechnicalBomRecovery = (productId, body) =>
+  request(`/api/v2/technical-data/products/${id(productId)}/bom/recovery`, { method: 'PUT', body, suppressErrorToast: true })
 export const searchTechnicalBomReferences = (productId, keyword) =>
   request(`/api/v2/technical-data/products/${id(productId)}/bom/references`, { params: { keyword }, suppressErrorToast: true })
 export const fetchTechnicalBomReference = (productId, code) =>
@@ -70,10 +74,10 @@ export const saveAdminTechnicalDataForQuote = (taskId, expectedVersion) =>
     method: 'POST', body: { expectedVersion }, suppressErrorToast: true,
   })
 
-export const publishTechnicalDataTasks = ({ requestId, oaFormItemIds, accountingMonth, assigneeUserId, moduleAssignees, assigneeUserIds, productAssignees, checkFingerprints, dueAt }) =>
+export const publishTechnicalDataTasks = ({ requestId, oaFormItemIds, accountingMonth, productAccountingMonths, assigneeUserId, moduleAssignees, assigneeUserIds, productAssignees, redispatchRecipients, checkFingerprints, dueAt }) =>
   request('/api/v2/technical-data/tasks/publish-from-quote', {
     method: 'POST',
-    body: { requestId, oaFormItemIds, accountingMonth, assigneeUserId, moduleAssignees, assigneeUserIds, productAssignees, checkFingerprints, dueAt },
+    body: { requestId, oaFormItemIds, accountingMonth, productAccountingMonths, assigneeUserId, moduleAssignees, assigneeUserIds, productAssignees, redispatchRecipients, checkFingerprints, dueAt },
     suppressErrorToast: true,
   })
 
@@ -121,6 +125,14 @@ export const recheckTechnicalDataDrawing = (productId, { expectedVersion, mainta
     method: 'POST', body: { expectedVersion, maintained, drawingNo }, suppressErrorToast: true,
   })
 
+export const fetchTechnicalMakeParts = productId =>
+  request(`/api/v2/technical-data/products/${id(productId)}/manufacturing/make-parts`, { suppressErrorToast: true })
+
+export const saveTechnicalMakePart = (productId, body) =>
+  request(`/api/v2/technical-data/products/${id(productId)}/manufacturing/make-parts`, {
+    method: 'PUT', body, suppressErrorToast: true,
+  })
+
 export const fetchTechnicalDataManufacturing = (productId, versionId) =>
   request(`/api/v2/technical-data/products/${id(productId)}/manufacturing`, {
     params: { versionId }, suppressErrorToast: true,
@@ -136,6 +148,8 @@ export const fetchTechnicalDataRawMaterial = (productId, materialNo) =>
     params: { materialNo }, suppressErrorToast: true,
   })
 
+export const searchManufacturingRecovery = (productId, keyword) =>
+  request(`/api/v2/technical-data/products/${id(productId)}/manufacturing/recovery-options`, { params: { keyword }, suppressErrorToast: true })
 export const fetchManufacturingMaterialOptions = (productId, keyword) =>
   request(`/api/v2/technical-data/products/${id(productId)}/manufacturing/material-options`, {
     params: { keyword, includeManual: true }, suppressErrorToast: true,

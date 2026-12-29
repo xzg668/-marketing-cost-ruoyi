@@ -59,6 +59,7 @@
 <script setup>
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { accountToken } from '../utils/accountSession.js'
 import { exportJjbTrial, fetchQuoteProductFees, previewJjbTrial } from '../api/quoteRequests'
 import { trialRateField, useJjbTrial } from '../composables/useJjbTrial'
 import JjbTrialBar from './JjbTrialBar.vue'
@@ -72,7 +73,7 @@ const viewport = ref(null), table = ref(null)
 const emit = defineEmits(['trace', 'edit-shape', 'trial-mode'])
 const attributes = ['标准品', '非标品', '定制品']
 const trial = reactive(useJjbTrial(() => props.sheet, {
-  preview: previewJjbTrial, download: exportJjbTrial, account: () => localStorage.getItem('token'),
+  preview: previewJjbTrial, download: exportJjbTrial, account: accountToken,
 }))
 const inTrial = computed(() => trial.active)
 watch(inTrial, enabled => emit('trial-mode', enabled), { flush: 'sync' })

@@ -4,12 +4,12 @@ import { browserKey, requestToken, safeEntryPath, OA_SESSION_KEY } from '../src/
 
 const storage = values => ({ getItem: key => values[key] || null })
 test('OA entry never uses existing admin login, including when OA session is missing', () => {
-  const local = storage({ token: 'admin-token' })
-  const session = storage({ [OA_SESSION_KEY]: JSON.stringify({ accessToken: 'oa-token' }) })
-  assert.equal(requestToken('/collaboration/technical-data/forms/1', local, session), 'oa-token')
-  assert.equal(requestToken('/collaboration/technical-data/forms/1', local, storage({})), '')
-  assert.equal(requestToken('/system/users', local, session), 'admin-token')
-  assert.equal(requestToken('/oa-login', local, storage({ [OA_SESSION_KEY]: 'broken' })), '')
+  const admin = storage({ token: 'admin-token' })
+  const session = storage({ token: 'admin-token', [OA_SESSION_KEY]: JSON.stringify({ accessToken: 'oa-token' }) })
+  assert.equal(requestToken('/collaboration/technical-data/forms/1', session), 'oa-token')
+  assert.equal(requestToken('/collaboration/technical-data/forms/1', admin), '')
+  assert.equal(requestToken('/system/users', session), 'admin-token')
+  assert.equal(requestToken('/oa-login', storage({ token: 'admin-token', [OA_SESSION_KEY]: 'broken' })), '')
 })
 test('handoff accepts only a local document workbench path', () => {
   assert.ok(safeEntryPath('/collaboration/technical-data/forms/12?submission=abc-123'))

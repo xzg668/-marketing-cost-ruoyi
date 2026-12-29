@@ -112,7 +112,7 @@
       <el-table-column prop="scrapSpec" label="回收废料规格" min-width="150" show-overflow-tooltip />
       <el-table-column prop="scrapUnit" label="回收废料单位" width="110" />
       <el-table-column prop="effectiveMonth" label="生效月" width="104" />
-      <el-table-column label="映射来源" width="110"><template #default="{ row }">{{ row.origin === 'FINANCE' ? '财务补录' : row.origin === 'CONFIRMED' ? '一键确认' : 'CMS' }}</template></el-table-column>
+      <el-table-column label="映射来源" width="110"><template #default="{ row }">{{ row.origin === 'FINANCE' ? '财务补录' : row.origin === 'CONFIRMED' ? (row.sourceType === 'TECHNICAL' ? '技术补录' : '一键确认') : 'CMS' }}</template></el-table-column>
       <el-table-column prop="cmsPostingPeriod" label="CMS期间" width="105" />
       <el-table-column prop="cmsEffectiveDate" label="生效日期" width="120" />
       <el-table-column prop="sourceDocNo" label="CMS单据" width="150" show-overflow-tooltip />

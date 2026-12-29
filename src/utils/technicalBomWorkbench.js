@@ -135,7 +135,7 @@ export function pendingDrawingNodes(state) {
 
 // 只展示当前制造件实际采用的下级。相同料号可能分属不同母件，不能按料号合并。
 export function drawingRelationRows(nodes = []) {
-  return nodes.filter(node => node.state === 'U9_READY').flatMap(node => {
+  const rows = nodes.filter(node => node.state === 'U9_READY').flatMap(node => {
     const children = node.existingChildren || []
     const byKey = new Map(children.map(child => [child.nodeKey, child]))
     return children.map(child => {
@@ -143,6 +143,14 @@ export function drawingRelationRows(nodes = []) {
       return { node, child, parentName: parent?.materialName || node.name, parentCode: parent?.materialCode || node.parentMaterialNo }
     })
   })
+  // 已确认树的同一路径可能同时出现在多个祖先下。保留直接母件，不按料号去重。
+  const unique = new Map()
+  for (const row of rows) {
+    const path = row.child.nodeKey
+    const key = path?.startsWith('/') ? path : row.node.sourceNodeId + ':' + path
+    if (!unique.has(key) || !row.child.parentNodeKey) unique.set(key, row)
+  }
+  return [...unique.values()]
 }
 
 export function previousDrawingInputs(state) {

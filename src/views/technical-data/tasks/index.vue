@@ -54,7 +54,12 @@
     <div v-if="canManage" class="batch-assignment-bar" aria-label="已选产品办理">
       <span v-if="scopedDispatchRow" class="assignment-count">当前产品 <b>{{ scopedDispatchRow.product.materialNo || scopedDispatchRow.product.sourceModel }}</b></span>
       <span v-else class="assignment-count">已选 <b>{{ selected.length }}</b> 个产品</span>
-      <template v-if="batch.mode === 'mixed'">
+      <template v-if="batch.mode === 'mixed' && batch.additions.some(row => row.redispatchRecipientId)">
+        <span class="selection-note" role="alert">已提交的资料要退回修改，请与在办产品分开办理。</span>
+        <el-button link type="primary" :disabled="loading" @click="keepSelected(canDispatchWorkbenchRow)">只选可分派产品</el-button>
+        <el-button link type="primary" :disabled="loading" @click="keepSelected(canReturnRow)">只选可退回资料</el-button>
+      </template>
+      <template v-else-if="batch.mode === 'mixed'">
         <div class="selection-groups" role="status">
           <div><strong>退回修改 {{ batch.returns.length }} 个</strong>{{ batch.returns.map(productLabel).join('、') }}</div>
           <div><strong>追加补录 {{ batch.additions.length }} 个</strong>{{ batch.additions.map(productLabel).join('、') }}</div>
@@ -69,12 +74,20 @@
           <span v-if="!dispatchSelection.length" class="selection-note">勾选产品后选择技术员</span>
           <span v-else-if="dispatchIssue" class="selection-note" role="alert">{{ dispatchIssue }}</span>
           <template v-else>
+            <span v-if="dispatchPeriods.length > 1" class="selection-note">
+              {{ dispatchPeriods.join('、') }}，按各行原月份一次分派
+            </span>
+            <span v-if="redispatchCount" class="selection-note">其中 {{ redispatchCount }} 款已分派，保留已保存资料</span>
+            <el-button v-if="redispatchCount && redispatchCount < dispatchSelection.length" link type="primary"
+              :disabled="loading" @click="keepUnassigned">只选待分派产品</el-button>
             <div v-if="groups.length" class="planned-groups" role="status">
               <span v-for="group in groups" :key="group.key" :title="technicalDataPersonLabel(group.person)">
                 {{ nameOf(group.person) }} <b>{{ group.count }} 款</b>
               </span>
             </div>
+            <el-button v-if="groups.length" link type="primary" :disabled="loading" @click="clearPlan">全部重选技术员</el-button>
             <template v-if="pending.length">
+              <el-button v-if="existingPending.length" :disabled="loading" @click="keepOwners">沿用原负责人（{{ existingPending.length }} 款）</el-button>
               <label>{{ groups.length ? `另 ${pending.length} 款分给` : '分派给' }}</label>
               <TechnicalDataPersonSelect :disabled="loading" aria-label="批量分派技术员"
                 @picked="pickOwner" @visible-change="directoryOpen = $event" />
@@ -104,7 +117,7 @@
             <span>{{ row.product.productName || '来源未提供名称' }}</span>
             <small v-if="row.product.sourceModel">{{ row.product.sourceModel }}</small>
             <small>{{ row.oaNo }} · {{ row.accountingMonth }}</small>
-            <small v-if="canManage && productOwners(row)" class="product-owner">负责人 {{ productOwners(row) }}</small>
+            <small v-if="canManage && productOwners(row)" class="product-owner">负责人 {{ productOwners(row) }}<template v-if="row.redispatchRecipientId"> · 可再次分派</template></small>
             <el-button v-if="row.taskNo && !isUnassigned(row)" link type="primary" @click="open(row)">{{ row.taskNo }}</el-button>
             <small v-else-if="row.taskNo">{{ row.taskNo }}</small>
             <small v-if="returnReasons[row.taskId]" class="source-warning">退回意见：{{ returnReasons[row.taskId] }}</small>
@@ -388,13 +401,20 @@ const scopedDispatchRow = computed(() => {
 })
 const batch = computed(() => workbenchBatch(selected.value))
 const dispatchSelection = computed(() => scopedDispatchRow.value ? [scopedDispatchRow.value] : batch.value.dispatch)
-const { pending, groups, nameOf, ownerOf, assignPending, removeOwner, clear: clearPlan } = useTechnicalDispatchPlan(
+const dispatchPeriods = computed(() => [...new Set(dispatchSelection.value.map(row => row.accountingMonth))].sort())
+const redispatchCount = computed(() => dispatchSelection.value.filter(row => row.redispatchRecipientId).length)
+const { pending, existingPending, groups, nameOf, ownerOf, assignPending, keepOwners, removeOwner, clear: clearPlan } = useTechnicalDispatchPlan(
   computed(() => scopedDispatchRow.value ? [scopedDispatchRow.value] : selected.value)
 )
 const dispatchIssue = computed(() => {
   const rows = dispatchSelection.value
   if (rows.some(row => row.oaNo !== rows[0].oaNo)) return '请勾选同一张 OA 单据的产品进行分派'
-  if (rows.some(row => row.accountingMonth !== rows[0].accountingMonth)) return '请勾选同一核算月份的产品进行分派'
+  const seen = new Set()
+  for (const row of rows) {
+    const id = row.product.oaFormItemId
+    if (seen.has(id)) return `同一产品明细「${productLabel(row)}」勾选了多个月份，请为这款保留一个月份。`
+    seen.add(id)
+  }
   return ''
 })
 const completeDispatchList = ref(false)
@@ -564,11 +584,12 @@ function productLabel({ product }) {
   if (product.materialNo && model && model !== product.materialNo) return `${product.materialNo}（${model}）`
   return product.materialNo || model || product.productName || `明细 ${product.oaFormItemId}`
 }
-function keepUnassigned() {
+function keepSelected(include) {
   for (const row of [...selected.value]) {
-    if (row.taskStatus !== 'UNASSIGNED' || !canDispatchWorkbenchRow(row)) workbenchTable.value.toggleRowSelection(row, false)
+    if (!include(row)) workbenchTable.value.toggleRowSelection(row, false)
   }
 }
+function keepUnassigned() { keepSelected(row => row.taskStatus === 'UNASSIGNED' && canDispatchWorkbenchRow(row)) }
 function startReturn(rows, additions = []) {
   if (!rows.length || rows.length + additions.length > 100) return ElMessage.warning('请一次选择 1 至 100 个产品')
   if (new Set(rows.map(row => row.oaNo)).size !== 1) return ElMessage.warning('请勾选同一张 OA 单据的产品进行退回')

@@ -1,4 +1,5 @@
 import { ElMessage } from 'element-plus'
+import { clearAccountToken } from './accountSession.js'
 
 // T35：前端统一错误处理 —— 将 401/403/5xx/业务错误的提示逻辑从 http.js 拆出，
 // 保证 axios 拦截器关注点单一，也便于未来按错误类型扩展埋点 / sentry 上报。
@@ -20,7 +21,7 @@ export const getTraceId = () => sessionStorage.getItem(TRACE_ID_KEY) || ''
 
 /** 登出：清 token 并带 redirect 返回登录页 */
 const redirectToLogin = () => {
-  localStorage.removeItem('token')
+  clearAccountToken()
   const currentPath = window.location.pathname
   if (currentPath !== '/login') {
     window.location.href = `/login?redirect=${encodeURIComponent(currentPath)}`

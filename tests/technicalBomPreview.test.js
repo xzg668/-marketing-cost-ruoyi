@@ -5,6 +5,7 @@ import { parse, babelParse, compileScript } from '@vue/compiler-sfc'
 import * as Vue from 'vue'
 import { findModule, isTechnicalModuleStatusOnly } from '../src/utils/technicalDataWorkbench.js'
 import { bomEntryModule } from '../src/utils/technicalBomWorkbench.js'
+import { recoveryRows } from '../src/utils/technicalBomRecovery.js'
 import * as tree from '../src/utils/technicalBomTree.js'
 import { technicalBomQuantity } from '../src/utils/technicalBomQuantity.js'
 
@@ -83,8 +84,8 @@ const script = compileScript(descriptor, { id: 'complete-bom-preview' }).content
 const renderer = Vue.createRenderer({ createComment: () => ({}), insert() {}, remove() {}, parentNode: () => null, nextSibling: () => null })
 function mount(props, responses = {}) {
   const calls = []
-  const deps = { ...Vue, ...tree, TechnicalBomPartDialog: {}, TechnicalBomDecisionDialog: {}, TechnicalBomTreeTable: {}, technicalBomQuantity, TechnicalWorkbookActions: {}, ElMessage: { success() {} }, ElMessageBox: { confirm: async () => {} } }
-  for (const name of ['discardTemporaryTechnicalAttachment', 'searchTechnicalBomReferences', 'fetchTechnicalBomReference', 'checkTechnicalBomReference', 'searchTechnicalBomReplacements', 'searchQuoteBomPreviewReplacements', 'searchQuoteBomPreviewReferences', 'fetchQuoteBomPreviewReference', 'checkQuoteBomPreviewReference', 'uploadQuoteBomPreview', 'downloadQuoteBomPreviewTemplate', 'previewTechnicalBomUpload', 'saveTechnicalBom', 'downloadTechnicalBom']) {
+  const deps = { ...Vue, ...tree, recoveryRows, TechnicalBomRecovery: {}, TechnicalBomPartDialog: {}, TechnicalBomDecisionDialog: {}, TechnicalBomTreeTable: {}, technicalBomQuantity, TechnicalWorkbookActions: {}, ElMessage: { success() {} }, ElMessageBox: { confirm: async () => {} } }
+  for (const name of ['discardTemporaryTechnicalAttachment', 'searchTechnicalBomReferences', 'fetchTechnicalBomReference', 'checkTechnicalBomReference', 'searchTechnicalBomReplacements', 'searchQuoteBomPreviewReplacements', 'searchQuoteBomPreviewReferences', 'fetchQuoteBomPreviewReference', 'checkQuoteBomPreviewReference', 'uploadQuoteBomPreview', 'downloadQuoteBomPreviewTemplate', 'previewTechnicalBomUpload', 'saveTechnicalBom', 'saveTechnicalBomRecovery', 'downloadTechnicalBom']) {
     deps[name] = async (...args) => { calls.push({ name, args }); return typeof responses[name] === 'function' ? responses[name](...args) : responses[name] ?? { ...props.state, rowVersion: 2 } }
   }
   const component = new Function(...Object.keys(deps), script)(...Object.values(deps))
@@ -93,6 +94,28 @@ function mount(props, responses = {}) {
   return { app, state: app.mount({}).$.setupState, calls }
 }
 const target = { code: '001', name: '待补产品', model: 'MODEL-1', specification: 'SPEC-1' }
+test('只保存本层技术选中的回收料，原料用量、父件及参考来源不随请求重传', async () => {
+  const nodes = [
+    { resolvedMaterialCode: 'P', input: { hierarchy: '1', name: '毛细管', quantity: 1 } },
+    { resolvedMaterialCode: 'R', input: { hierarchy: '1.1', specification: 'SUS316L Φ1.4', quantity: 0.0078 } }
+  ]
+  const state = { editable: true, rowVersion: 7, bom: { entryMode: 'REFERENCE', reference: { productCode: 'A' }, nodes } }
+  const choice = { hierarchy: '1', rawMaterialNo: 'R', scrapMaterialNo: 'S' }
+  const h = mount({ state, allowed: true, productId: 28, scrapGaps: [{ hierarchy: '1', parentCode: 'P', materialCode: 'R' }] }, {
+    saveTechnicalBomRecovery: { ...state, rowVersion: 8, bom: { ...state.bom, nodes: [
+      { ...nodes[0], scrapChoice: { rawMaterialNo: 'R', scrap: { materialNo: 'S' } } }, nodes[1]
+    ] } }
+  })
+  try {
+    assert.equal(h.state.pendingRecoveries, 1)
+    await h.state.chooseRecovery(choice)
+    assert.deepEqual(h.calls, [{ name: 'saveTechnicalBomRecovery', args: [28, { expectedVersion: 7, ...choice }] }])
+    assert.equal(h.state.pendingRecoveries, 0)
+    assert.equal(h.state.recoveryItems[0].scrap.materialNo, 'S')
+    assert.equal(h.state.rows[1].quantity, '0.0078')
+  } finally { h.app.unmount() }
+})
+
 test('read-only BOM preview switches both modes, shows the actual target and cannot save', async () => {
   const h = mount({ state: { editable: true, target }, allowed: true, preview: true })
   try {

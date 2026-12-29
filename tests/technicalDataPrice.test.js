@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { priceDraft, pricePayload, priceEntryPreview } from '../src/utils/technicalDataPrice.js'
+import { priceDraft, pricePayload, priceEntryPreview, otherPriceIssues, pricedRecoveries } from '../src/utils/technicalDataPrice.js'
 
 test('unassigned form view uses actual gap units, excludes supplier review and contains no editable draft', () => {
   const gap = { gapType: 'MISSING_PRICE', gapMaterialCode: '332030278', materialName: '绝缘套', message: '未取得可用价格' }
@@ -110,4 +110,28 @@ test('计价树的配方母行显示组分计价，保留真实图号和两个�
   assert.equal(materialIdentityLabel({ materialCode: '301300203', materialSpec: 'UF-110-1AC' }), '301300203')
   assert.equal(materialIdentityLabel({ materialCode: '741300023' }), '741300023')
   assert.equal(materialIdentityLabel({ materialCode: 'DRAW-P:HJ9003' }), 'HJ9003')
+})
+
+test('回收废料缺价直接填固定单价，仍可切换公式并保留原草稿', () => {
+  const row = { materialNo: '废不锈钢316L', unit: 'KG', roles: ['SCRAP'] }
+  assert.equal(priceDraft(undefined, row).entryMode, 'FIXED')
+  assert.equal(priceDraft({ entryMode: 'REFERENCE' }, row).entryMode, 'REFERENCE')
+  assert.equal(priceDraft({ entryMode: 'MANUAL', formula: 'test' }, row).formula, 'test')
+  assert.equal(priceDraft(undefined, { ...row, roles: ['RAW'] }).entryMode, 'REFERENCE')
+})
+
+test('明细和来源提示分别去重，其他任务的缺价必须保留，查看时不隐藏缺项', () => {
+  const detail = '废不锈钢316L：尚未填写价格'
+  const workspace = { requirements: { issues: ['请重新核对'] }, issuesByItemKey: { one: ['尚未填写价格'] },
+    issues: ['请重新核对', detail, '零件B 的原资料尚未补齐，请在原任务完成'] }
+  assert.deepEqual(otherPriceIssues(workspace, [{ itemKey: 'one', materialNo: '废不锈钢316L' }]), [workspace.issues[2]])
+  assert.deepEqual(otherPriceIssues(workspace, []), [detail, workspace.issues[2]])
+})
+test('仅列技术确认后实际已取到的回收价，非回收用途、U9其他副产品、缺价或改成无废料都不显示', () => {
+  const choice = { scrapChoice: { scrap: { materialNo: '301991071', name: '废不锈钢316L' } } }
+  const priced = { itemKey: 'one', roles: ['SCRAP'], materialNo: '301991071', status: 'AVAILABLE', unitPrice: 17.522 }
+  const rows = [priced, { ...priced, roles: ['PURCHASE'] }, { ...priced, materialNo: '301990444' }, { ...priced, status: 'MISSING' }]
+  assert.deepEqual(pricedRecoveries(rows, [choice]), [{ ...priced, label: '301991071 · 废不锈钢316L' }])
+  assert.deepEqual(pricedRecoveries(rows, [{ scrapChoice: { noScrap: true } }]), [])
+  assert.deepEqual(pricedRecoveries(rows, [choice], [priced]), [])
 })

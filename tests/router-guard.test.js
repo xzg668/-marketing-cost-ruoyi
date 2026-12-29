@@ -55,7 +55,8 @@ describe('路由配置检查', () => {
   })
 
   it('守卫中检查 token', () => {
-    assert.match(routerContent, /localStorage\.getItem\(['"]token['"]\)/)
+    assert.match(routerContent, /const token = userStore\.token\b/)
+    assert.doesNotMatch(routerContent, /localStorage\.getItem\(['"]token['"]\)/)
   })
 
   it('无 token 时跳转到 /login', () => {
@@ -100,9 +101,9 @@ describe('Navbar 退出登录检查', () => {
   })
 
   it('退出时清除 token', () => {
-    // 允许直接 localStorage.removeItem 或走 userStore.logout() 抽象（内部清 token）
+    // 允许直接 sessionStorage.removeItem 或走 userStore.logout() 抽象（内部清 token）
     assert.ok(
-      /localStorage\.removeItem\(['"]token['"]\)/.test(navbarContent) ||
+      /sessionStorage\.removeItem\(['"]token['"]\)/.test(navbarContent) ||
         /userStore\.logout\(\)/.test(navbarContent),
       'Navbar 退出时应清除 token（直接或通过 userStore.logout）'
     )
@@ -150,10 +151,10 @@ describe('LoginPage 登录页检查', () => {
     )
   })
 
-  it('登录成功后保存 token 到 localStorage', () => {
-    // 允许直接 localStorage.setItem 或通过 userStore.login()（store 内部写 token）
+  it('登录成功后保存 token 到 sessionStorage', () => {
+    // 允许直接 sessionStorage.setItem 或通过 userStore.login()（store 内部写 token）
     assert.ok(
-      /localStorage\.setItem\(['"]token['"]/.test(loginContent) ||
+      /sessionStorage\.setItem\(['"]token['"]/.test(loginContent) ||
         /userStore\.login\(/.test(loginContent),
       'LoginPage 登录成功应写入 token（直接或通过 userStore.login）'
     )

@@ -36,12 +36,26 @@
     </el-alert>
     <template v-if="rows.length || preview">
       <div v-if="rows.length" class="bom-source"><b>{{ mode === 'REFERENCE' ? '参考来源' : '上传文件' }}：</b>
-        <template v-if="mode === 'REFERENCE'">{{ [reference?.productCode, reference?.model, reference?.versions?.join(' / ')].filter(Boolean).join(' · ') }}</template>
+        <template v-if="mode === 'REFERENCE'">
+          <span>{{ [reference?.productCode, reference?.model].filter(Boolean).join(' · ') }}</span>
+          <details v-if="reference?.versions?.length" class="source-versions">
+            <summary>U9 来源版本（{{ reference.versions.length }}）</summary>
+            <span>{{ reference.versions.join(' / ') }}。各层用料沿用各自的 U9 版本。</span>
+          </details>
+        </template>
         <template v-else>{{ file?.fileName }} <el-button v-if="saved && snapshot.bom?.upload" link type="primary" :disabled="busy" @click="downloadOriginal">下载原表</el-button>
           <el-button v-if="saved && editable && snapshot.bom?.upload" link type="primary" :disabled="busy" @click="retryCheck">重新检查并保存</el-button>
         </template>
+        <el-button v-if="recoveryItems.length && !pendingRecoveries" class="recovery-link" link type="primary" :disabled="busy"
+          @click="recoverySection?.$el.scrollIntoView({ block: 'start' })">查看回收废料 ↓</el-button>
         <span v-if="saved && state.historical"> · 已提交版本</span>
       </div>
+      <button v-if="pendingRecovery" type="button" class="recovery-jump" :disabled="busy"
+        @click="recoverySection?.focusPending()">
+        <b>待确认回收废料（{{ pendingRecoveries }} 项）</b>
+        <span>{{ pendingRecovery.hierarchy }} {{ pendingRecovery.name }} · 原料 {{ pendingRecovery.code }} {{ pendingRecovery.specification }}</span>
+        <strong>{{ editable ? '去确认' : '查看' }} ↓</strong>
+      </button>
       <div v-if="file?.excluded?.length" class="excluded-parts">
         <strong>以下明细按核算规则排除，不单独计价</strong>
         <div v-for="line in file.excluded" :key="line.hierarchy">
@@ -57,6 +71,9 @@
       <TechnicalBomTreeTable :rows="rows" :nodes="nodes" :can-fill="canFillInputs" :preview="preview" :busy="busy" :mode="mode"
         v-model:replacement-path="replacementPath"
         @quantity="editQuantity" @save-quantity="saveQuantity" @replace="openReplacement" @add="openReplacement($event, 'ADD')" @remove="removePart" @decide="openDecision" @retry="retryCheck" />
+      <TechnicalBomRecovery v-if="recoveryItems.length" ref="recoverySection" :key="snapshot.rowVersion"
+        :product-id="productId" :version="snapshot.rowVersion" :rows="recoveryItems" :pending="pendingRecoveries" :editable="editable"
+        :busy="busy" @choose="chooseRecovery" />
       <p v-if="preview && rows.length" class="hint">填写预览，未保存到本产品。</p>
       <el-button v-if="canPreviewInputs && mode === 'REFERENCE' && reference" type="primary" :loading="busy" @click="checkInputs">检查填写</el-button>
       <el-alert v-if="previewChecked && !issues.length" title="填写检查通过，未保存或提交资料" type="success" :closable="false" />
@@ -79,6 +96,9 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessageBox } from 'element-plus'
+import TechnicalBomRecovery from './TechnicalBomRecovery.vue'
+import { recoveryRows } from '../../utils/technicalBomRecovery.js'
+import { saveTechnicalBomRecovery } from '../../api/technicalDataTasks'
 import TechnicalBomTreeTable from './TechnicalBomTreeTable.vue'
 import TechnicalBomDecisionDialog from './TechnicalBomDecisionDialog.vue'
 import TechnicalBomPartDialog from './TechnicalBomPartDialog.vue'
@@ -86,7 +106,7 @@ import { changeReference, referenceQuantities, uploadSelections } from '../../ut
 import TechnicalWorkbookActions from './TechnicalWorkbookActions.vue'
 import { technicalBomQuantity } from '../../utils/technicalBomQuantity.js'
 import { discardTemporaryTechnicalAttachment, searchTechnicalBomReferences, fetchTechnicalBomReference, checkTechnicalBomReference, searchTechnicalBomReplacements, searchQuoteBomPreviewReplacements, searchQuoteBomPreviewReferences, fetchQuoteBomPreviewReference, checkQuoteBomPreviewReference, uploadQuoteBomPreview, downloadQuoteBomPreviewTemplate, previewTechnicalBomUpload, saveTechnicalBom, downloadTechnicalBom } from '../../api/technicalDataTasks'
-const props = defineProps({ productId: Number, state: { type: Object, required: true }, allowed: Boolean, preview: Boolean, previewContext: Object })
+const props = defineProps({ productId: Number, state: { type: Object, required: true }, allowed: Boolean, preview: Boolean, previewContext: Object, scrapGaps: Array })
 const emit = defineEmits(['dirty', 'busy', 'saved'])
 const mode = ref(''), rows = ref([]), product = ref(null), reference = ref(null), file = ref(null), issues = ref([]), error = ref('')
 const keyword = ref(''), matches = ref([]), searched = ref(false), busy = ref(false), saved = ref(false)
@@ -95,6 +115,10 @@ const fileInput = ref(null)
 const previewChecked = ref(false)
 const snapshot = ref(props.state)
 const nodes = ref([]), decision = ref(null)
+const recoverySection = ref(null)
+const recoveryItems = computed(() => saved.value ? recoveryRows(nodes.value, props.scrapGaps) : [])
+const pendingRecovery = computed(() => recoveryItems.value.find(row => !row.scrap && !row.noScrap))
+const pendingRecoveries = computed(() => recoveryItems.value.filter(row => !row.scrap && !row.noScrap).length)
 const replacements = ref({}), edits = ref(null)
 const partAction = ref('REPLACE')
 const replacementVisible = ref(false), replacementRow = ref(null), replacementKeyword = ref('')
@@ -381,8 +405,14 @@ function saveBody({ path, selection, material, reset, referenceDraft } = {}) {
   if (material) body.materials = { [path]: material }
   return body
 }
+async function chooseRecovery(choice) {
+  if (!editable.value || busy.value || !saved.value) return
+  await run(current => persist(current, { recovery: choice }))
+}
 async function persist(current, change, next = false) {
-  const result = await saveTechnicalBom(props.productId, saveBody(change))
+  const result = change?.recovery
+    ? await saveTechnicalBomRecovery(props.productId, { ...change.recovery, expectedVersion: snapshot.value.rowVersion })
+    : await saveTechnicalBom(props.productId, saveBody(change))
   if (!current()) return false
   if (!result?.bom?.nodes?.length) throw Error('未收到已保存的 BOM，请刷新核对')
   install(result)
@@ -425,7 +455,24 @@ onBeforeUnmount(() => { generation++ })
 .reference-line .el-input { max-width:360px; }
 .reference-table { margin-top:16px; }
 .hint { color:#778396;font-size:13px;line-height:1.7; }
-.bom-source { margin:20px 0 14px;font-size:13px;color:#536780; }
+.bom-source { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 8px; margin:12px 0; font-size:13px; color:#4d6478; line-height:1.65; }
+.populated > .bom-source { margin-block:12px 8px; }
+.source-versions { margin-right:auto; }
+.source-versions summary { color:#12668b; cursor:pointer; }
+.source-versions[open] span { display:block; margin:3px 0; }
+.recovery-jump {
+  display:flex; flex-wrap:wrap; gap:4px 10px; align-items:baseline; width:100%;
+  margin:0 0 12px; padding:9px 14px; text-align:left; cursor:pointer; font:inherit;
+  font-size:13px; line-height:1.6; font-variant-numeric:tabular-nums;
+  border:1px solid #c7dce6; border-left:3px solid #12668b; border-radius:4px;
+  color:#17364e; background:#f2f8fb;
+}
+.recovery-jump b { color:#8f500d; }
+.recovery-jump span { flex:1 1 240px; overflow-wrap:anywhere; }
+.recovery-jump strong { margin-left:auto; color:#12668b; }
+.recovery-jump:disabled { cursor:wait; }
+.recovery-jump:enabled:hover { background:#eaf4f8; border-color:#12668b; }
+.recovery-jump:focus-visible, .source-versions summary:focus-visible { outline:2px solid #12668b; outline-offset:2px; }
 .product-inputs { display:grid;grid-template-columns:repeat(4,1fr);gap:16px; }
 .product-inputs .el-form-item { margin-bottom:8px; }
 .excluded-parts { margin:12px 0;max-height:128px;overflow:auto;color:#536780;line-height:1.7;font-size:13px; }

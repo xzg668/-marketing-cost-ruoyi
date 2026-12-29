@@ -7,19 +7,19 @@ import XLSX from 'xlsx'
 const api = readFileSync(new URL('../src/api/quoteRequests.js', import.meta.url), 'utf8')
   .replace(/^import .*$/gm, '').replaceAll('export ', '').replaceAll('import.meta.env', 'viteEnv')
 const helper = readFileSync(new URL('../src/utils/auxiliaryClassification.js', import.meta.url), 'utf8')
-  .replaceAll('export ', '').replaceAll('import.meta.env', 'viteEnv')
+  .replace(/^import .*$/gm, '').replaceAll('export ', '').replaceAll('import.meta.env', 'viteEnv')
 function fixture(fetch, formatJjbExport = file => file) {
   const events = { urls: [], clicks: 0, revoked: 0, filename: null, token: 'test-token' }
-  const storage = { getItem: () => events.token }
-  const download = new Function('fetch', 'localStorage', 'URL', 'document', 'viteEnv', `${helper};return downloadAuthenticatedBlob`)(
-    async (...args) => { events.urls.push(args); return fetch(...args) }, storage,
+  const accountToken = () => events.token
+  const download = new Function('fetch', 'accountToken', 'URL', 'document', 'viteEnv', `${helper};return downloadAuthenticatedBlob`)(
+    async (...args) => { events.urls.push(args); return fetch(...args) }, accountToken,
     { createObjectURL: blob => { events.blob = blob; return 'blob:test' }, revokeObjectURL: () => { events.revoked++ } },
     { createElement: () => ({ set href(v) {}, set download(v) { events.filename = v }, click() { events.clicks++ } }) }, {},
   )
-  const run = new Function('request', 'downloadAuthenticatedBlob', 'localStorage', 'viteEnv', 'formatJjbExport', `${api};return exportQuoteCostRunVersion`)(
-    () => { throw new Error('JSON API should not run') }, download, storage, {}, formatJjbExport)
-  const trial = (...args) => new Function('request', 'downloadAuthenticatedBlob', 'localStorage', 'viteEnv',
-    'formatJjbExport', `${api};return exportJjbTrial`)(null, download, storage, {}, formatJjbExport)(...args)
+  const run = new Function('request', 'downloadAuthenticatedBlob', 'accountToken', 'viteEnv', 'formatJjbExport', `${api};return exportQuoteCostRunVersion`)(
+    () => { throw new Error('JSON API should not run') }, download, accountToken, {}, formatJjbExport)
+  const trial = (...args) => new Function('request', 'downloadAuthenticatedBlob', 'accountToken', 'viteEnv',
+    'formatJjbExport', `${api};return exportJjbTrial`)(null, download, accountToken, {}, formatJjbExport)(...args)
   return { events, run, trial }
 }
 const response = () => ({ ok: true, headers: { get: () => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }, blob: async () => new Blob(['xlsx']) })

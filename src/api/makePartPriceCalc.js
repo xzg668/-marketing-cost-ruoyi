@@ -1,4 +1,5 @@
 import { request } from './http.js'
+import { accountToken } from '../utils/accountSession.js'
 
 const BASE_URL = '/api/v1/make-part-price-calc'
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || ''
@@ -83,7 +84,7 @@ async function exportFile(endpoint, params) {
     }
   })
   const headers = {}
-  const token = localStorage.getItem('token')
+  const token = accountToken()
   if (token) {
     headers.Authorization = `Bearer ${token}`
   }

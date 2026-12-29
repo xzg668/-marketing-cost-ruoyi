@@ -243,6 +243,7 @@ function remainingModules(modules, sources) {
 export function canDispatchWorkbenchRow(row) {
   if (!row || row.sourceSystem === 'QUOTE_ADMIN_DIRECT') return false
   if (row.taskStatus === 'UNASSIGNED') return remainingModules(row.product.modules, row.sourceCheck?.sharedModules).length > 0
+  if (row.redispatchRecipientId) return true
   // 原产品由一位技术员办理，退回后在原表单补齐，不再发起第二次分派。
   const owners = new Set(row.product.modules.map(module => module.assigneeUserId).filter(Boolean))
   if (owners.size === 1 && row.product.modules.some(module =>
@@ -280,7 +281,14 @@ export function workbenchBatch(rows) {
   return { mode: 'mixed', dispatch: [], returns, additions, issue }
 }
 
-export function dispatchFailureMessage(result) {
+export function dispatchFailureMessage(result, redispatch = false) {
+  if (redispatch) {
+    if (['REJECTED', 'NOT_SENT'].includes(result?.status)) {
+      const code = result.errorCode ? `（${result.errorCode}）` : ''
+      return `${result.message || '分派未成功'}${code}。已分派产品的原负责人和已保存草稿不变，请核对 OA 当前节点和办理人。`
+    }
+    return `${result?.message || '分派结果尚未确认'}。请等待 OA 确认，不要重复分派。`
+  }
   if (result?.status === 'REJECTED' && String(result.errorCode) === '1200504') {
     return `${result.message || 'OA 拒绝分派'}（1200504）。请先核对 OA 当前节点和办理人，勿重复提交。给原技术员补派漏选产品时，可勾选其已提交的产品，点「退回选中资料」后选「只追加产品」。`
   }
@@ -294,6 +302,7 @@ export function dispatchPreviewModules({ check, dispatchModuleTypes }) {
 
 // 首次分派与退回追加都以本次复查为准。来源核验失败、已变更时保留原拦截。
 export function canDispatchCheckedRow(row) {
+  if (row.redispatchRecipientId) return !row.error && !!row.check?.fingerprint
   return !row.error && dispatchPreviewModules(row).length > 0
     && (row.check.sharedModules || []).every(reusableSource)
 }
@@ -303,11 +312,16 @@ export function firstRequiredTechnicalModule(product) {
 }
 
 export function workbenchDispatchRow(row) {
-  return { id: row.product.oaFormItemId, oaNo: row.oaNo, materialNo: row.product.materialNo,
+  const product = { id: row.product.oaFormItemId, oaNo: row.oaNo, materialNo: row.product.materialNo,
     productName: row.product.productName, sunlModel: row.product.sourceModel,
-    dispatchModuleTypes: row.taskStatus === 'UNASSIGNED' ? null
-      : row.product.modules.filter(isAdditionalDispatchModule).map(module => module.moduleType),
     costingWorkspace: { periodMonth: row.accountingMonth } }
+  if (row.redispatchRecipientId) {
+    return { ...product, redispatchRecipientId: row.redispatchRecipientId,
+      assigneeUserId: row.assigneeUserId, assigneeName: row.assigneeName,
+      dispatchModuleTypes: row.product.modules.filter(module => module.required).map(module => module.moduleType) }
+  }
+  return { ...product, dispatchModuleTypes: row.taskStatus === 'UNASSIGNED' ? null
+      : row.product.modules.filter(isAdditionalDispatchModule).map(module => module.moduleType) }
 }
 
 export function onlyVacuumPower(reason) {

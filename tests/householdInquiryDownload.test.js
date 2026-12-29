@@ -2,12 +2,12 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 // Execute the production browser helper; only Vite env and external browser/HTTP boundaries are supplied.
-const source = readFileSync(new URL('../src/utils/auxiliaryClassification.js', import.meta.url), 'utf8').replaceAll('export ', '').replaceAll('import.meta.env', 'viteEnv')
+const source = readFileSync(new URL('../src/utils/auxiliaryClassification.js', import.meta.url), 'utf8').replace(/^import .*$/gm, '').replaceAll('export ', '').replaceAll('import.meta.env', 'viteEnv')
 function fixture(fetch) {
   const activity = { clicks: 0, urls: 0, revoked: 0, headers: null, filename: null }
-  const helper = new Function('fetch', 'localStorage', 'URL', 'document', 'viteEnv', `${source}\nreturn downloadAuthenticatedBlob`)(
+  const helper = new Function('fetch', 'accountToken', 'URL', 'document', 'viteEnv', `${source}\nreturn downloadAuthenticatedBlob`)(
     async (...args) => { activity.headers = args[1].headers; return fetch(...args) },
-    { getItem: () => 'unit-test-token' }, { createObjectURL: () => { activity.urls++; return 'blob:test' }, revokeObjectURL: () => { activity.revoked++ } },
+    () => 'unit-test-token', { createObjectURL: () => { activity.urls++; return 'blob:test' }, revokeObjectURL: () => { activity.revoked++ } },
     { createElement: () => ({ set href(value) {}, set download(value) { activity.filename = value }, click() { activity.clicks++ } }) }, {},
   )
   return { activity, helper }

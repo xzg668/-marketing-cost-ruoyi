@@ -4,7 +4,7 @@
     <el-alert v-else-if="sourceError" :title="sourceError" type="error" :closable="false"><el-button link type="primary" @click="loadSource">重新读取</el-button></el-alert>
     <TechnicalCompleteBomForm v-else-if="technicalPath" ref="completeForm" :product-id="productId" :state="bomState" :allowed="drawingEditable"
       :preview="!drawingEditable && !historical && !bomState?.bom"
-      :preview-context="previewContext"
+      :preview-context="previewContext" :scrap-gaps="scrapGaps"
       @dirty="setDirty('complete', $event)" @busy="setBusy('complete', $event)" @saved="completeSaved" />
     <template v-else-if="historical && !drawingVersionId">
       <el-alert title="本次提交未包含图库明细，以下仅显示本次提交保存的制造件资料。" type="info" :closable="false" />
@@ -14,13 +14,13 @@
     <el-alert v-if="bomState?.source?.state === 'UNCONFIRMED'" :title="bomState.source.message" type="warning" :closable="false" />
     <section v-if="taskView && manufacturing" class="task-list" aria-label="技术待补">
       <h3 v-if="needsRelationCheck">核对制造件用料</h3>
-      <h3 v-else>技术待补 <span>{{ pendingNodes.length }} 项</span></h3>
+      <h3 v-else-if="!showMakeParts || pendingNodes.length || completedInputs.length">技术待补 <span>{{ pendingNodes.length }} 项</span></h3>
       <p v-if="manufacturing.source?.unavailableReason" role="alert">{{ manufacturing.source.unavailableReason }}</p>
       <div v-else-if="needsRelationCheck" class="relation-review">
         <p role="status">{{ previousDrawingDraft ? '图库已更新，当前制造件无需另填原料。核实后将按当前关系保存，替换旧稿中的制造件用料。' : '当前制造件无需另填原料，请核对下级关系后保存。' }}</p>
         <el-button type="primary" :disabled="busy" @click="confirmRelations(false)">重新核实制造件关系</el-button>
       </div>
-      <p v-else-if="!pendingNodes.length && !completedInputs.length && !blockingMessages.length" role="status">
+      <p v-else-if="!showMakeParts && !pendingNodes.length && !completedInputs.length && !blockingMessages.length" role="status">
         {{ relationRows.length ? '当前制造件已有下级用料，无需重复填写。' : '当前没有待技术填写的节点。' }}
       </p>
       <div v-if="pendingNodes.length" class="task-head" aria-hidden="true">
@@ -69,8 +69,12 @@
           </table>
         </div>
       </details>
-      <details v-if="relationRows.length" class="completed-inputs" :open="!pendingNodes.length && !completedInputs.length">
-        <summary>当前制造件下级用料（{{ relationRows.length }} 行）</summary>
+      <TechnicalMakePartDetails v-if="showMakeParts && !needsRelationCheck"
+        :key="productId + ':' + manufacturing.expectedVersion" :product-id="productId"
+        :disabled="busy || dirtyParts.drawing || dirtyParts.manufacturing" :version="manufacturing.expectedVersion"
+        @busy="setBusy('usage', $event)" @dirty="setDirty('usage', $event)" @saved="saved" />
+      <details v-if="relationRows.length" class="completed-inputs" :open="!showMakeParts && !pendingNodes.length && !completedInputs.length">
+        <summary>{{ showMakeParts ? '原始 BOM 下级用料' : '当前制造件下级用料' }}（{{ relationRows.length }} 行）</summary>
         <div class="completed-table relation-table" tabindex="0" role="region" aria-label="当前制造件下级用料">
           <table>
             <thead><tr><th scope="col">直接母件 / 料号</th><th scope="col">下级物料 / 料号</th><th scope="col">用量</th><th scope="col">母件底数</th><th scope="col">图库位置</th></tr></thead>
@@ -102,8 +106,8 @@
     <p v-if="focusUnavailable" role="status">所选节点的图库版本或待补状态已变化，请核对当前明细。</p>
     <TechnicalDataDrawingForm ref="drawingForm" :product-id="productId" :oa-no="oaNo"
       :manufacturing-nodes="manufacturing?.source?.nodes" :recipe-prices="manufacturing?.priceRequirements"
-      :source-revision="!historical && !dirtyParts.manufacturing && !dirtyParts.complete ? sourceRevision : undefined"
-      :hold-source-updates="dirtyParts.manufacturing" :editable="drawingEditable && !activeNodeId" :version-id="drawingVersionId" integrated
+      :source-revision="!historical && !editingMaterial && !dirtyParts.complete ? sourceRevision : undefined"
+      :hold-source-updates="editingMaterial" :editable="drawingEditable && !activeNodeId" :version-id="drawingVersionId" integrated
       :compact="taskView" :expanded-node-id="taskView ? null : activeNodeId" @loaded="drawingLoaded" @dirty="setDirty('drawing', $event)"
       @busy="setBusy('drawing', $event)" @saved="saved">
       <template #node-status="{ row }">
@@ -132,13 +136,14 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { fetchTechnicalDataManufacturing, fetchTechnicalBom, saveTechnicalDataManufacturing } from '../../api/technicalDataTasks'
 import TechnicalDataDrawingForm from './TechnicalDataDrawingForm.vue'
 import TechnicalDataManufacturingForm from './TechnicalDataManufacturingForm.vue'
+import TechnicalMakePartDetails from './TechnicalMakePartDetails.vue'
 import TechnicalCompleteBomForm from './TechnicalCompleteBomForm.vue'
 
 import { technicalBomQuantity } from '../../utils/technicalBomQuantity'
 import { canConfirmDrawingRelations, drawingRelationRows, previousDrawingInputs, drawingRecipeChildIds, drawingRecipePrice, drawingLocations, pendingDrawingNodes, supplyLabels } from '../../utils/technicalBomWorkbench'
 
 const props = defineProps({ productId: Number, oaNo: String, drawingEditable: Boolean, manufacturingEditable: Boolean, manufacturingTrial: Boolean,
-  drawingVersionId: Number, manufacturingVersionId: Number, focusNodeId: String, focusVersion: String, historical: Boolean, priceEditable: Boolean, previewContext: Object, bomIssues: Array, sourceRevision: String })
+  drawingVersionId: Number, manufacturingVersionId: Number, focusNodeId: String, focusVersion: String, historical: Boolean, priceEditable: Boolean, previewContext: Object, scrapGaps: Array, bomIssues: Array, sourceRevision: String })
 const emit = defineEmits(['dirty', 'busy', 'saved', 'open-price'])
 const drawingForm = ref(null), manufacturingForm = ref(null), activeNodeId = ref(null)
 const completeForm = ref(null), bomState = ref(null), loading = ref(false), sourceError = ref('')
@@ -150,10 +155,14 @@ const drawingRows = ref([])
 const savedComponents = computed(() => (manufacturing.value?.saved?.supplies || []).filter(part => part.quantityPerParent != null))
 const previousDrawingDraft = computed(() => previousDrawingInputs(manufacturing.value))
 const relationRows = computed(() => drawingRelationRows(manufacturing.value?.source?.nodes))
+const showMakeParts = computed(() => props.manufacturingEditable && !props.manufacturingTrial
+  && manufacturing.value?.editable && !manufacturing.value.historical && manufacturing.value.bomComposed
+  && manufacturing.value.saved?.evidence && !previousDrawingDraft.value && relationRows.value.length > 0)
 const needsRelationCheck = computed(() => props.manufacturingEditable && activeNodeId.value == null
   && !dirtyParts.drawing && !dirtyParts.manufacturing && canConfirmDrawingRelations(manufacturing.value))
-const dirtyParts = reactive({ drawing: false, manufacturing: false, complete: false })
-const busyParts = reactive({ drawing: false, manufacturing: false, source: false, complete: false, entry: false })
+const dirtyParts = reactive({ drawing: false, manufacturing: false, complete: false, usage: false })
+const editingMaterial = computed(() => dirtyParts.manufacturing || dirtyParts.usage)
+const busyParts = reactive({ drawing: false, manufacturing: false, source: false, complete: false, entry: false, usage: false })
 const busy = computed(() => Object.values(busyParts).some(Boolean))
 const activeMaterial = ref(null)
 const taskView = computed(() => !props.historical)
@@ -335,7 +344,7 @@ defineExpose({
   autoSaveBom: technicalPath, needsRelationCheck,
   getPreviewInputs: () => activeForm.value?.getPreviewInputs?.() || {},
   save: next => needsRelationCheck.value ? confirmRelations(next) : activeForm.value?.save(next),
-  canSave: computed(() => !busy.value && (needsRelationCheck.value || activeForm.value?.canSave)),
+  canSave: computed(() => !busy.value && !dirtyParts.usage && (needsRelationCheck.value || activeForm.value?.canSave)),
 })
 onBeforeUnmount(() => { generation++; entryGeneration++ })
 </script>

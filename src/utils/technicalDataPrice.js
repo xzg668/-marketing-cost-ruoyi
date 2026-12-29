@@ -52,7 +52,7 @@ export const fixedPriceOnly = row => row?.roles?.includes('OEM_COMPRESSOR') === 
 
 export function priceDraft(item = {}, row) {
   if (fixedPriceOnly(row) && item.entryMode !== 'FIXED') item = { entryMode: 'FIXED' }
-  const initial = /^DRAW-P[:#]/.test(row?.materialNo || '') ? 'FIXED' : 'REFERENCE'
+  const initial = row?.roles?.includes('SCRAP') || /^DRAW-P[:#]/.test(row?.materialNo || '') ? 'FIXED' : 'REFERENCE'
   return { entryMode: item.entryMode || initial, unitPrice: item.unitPrice ?? '', formula: item.formula || '',
     parameters: { blankWeight: '', netWeight: '', weightUnit: '', processFee: '', agentFee: '', feeUnit: '', ...item.parameters },
     reference: item.reference || null, notes: item.notes || '' }
@@ -106,4 +106,27 @@ export function incompletePriceRows(rows, savedIssues, inspection) {
   }
   return rows.filter(row => problems.get(row.itemKey)?.length)
     .map(row => ({ row, problems: problems.get(row.itemKey) }))
+}
+
+// 明细已提示的缺项、来源检查的报错各显示一次。其他任务办理中的阻断仍需保留。
+export function otherPriceIssues(workspace, editableRows) {
+  const shown = new Set(workspace.requirements?.issues)
+  for (const row of editableRows) {
+    const label = drawingPriceLabel(row.materialNo, row.specification, row.model)
+    for (const problem of workspace.issuesByItemKey?.[row.itemKey] || []) shown.add(label + '：' + problem)
+  }
+  return [...new Set(workspace.issues)].filter(issue => !shown.has(issue))
+}
+
+// 仅回显技术刚确认、且本次实际取到价格的回收料，普通 U9 副产品不展开。
+export function pricedRecoveries(rows, confirmed = [], resolved = []) {
+  const chosen = new Map()
+  for (const node of confirmed || []) {
+    const scrap = node.scrapChoice?.scrap
+    if (scrap) chosen.set(scrap.materialNo, scrap.name)
+  }
+  const displayed = new Set(resolved.map(row => row.itemKey))
+  return rows.filter(row => row.status === 'AVAILABLE' && row.roles?.includes('SCRAP')
+    && chosen.has(row.materialNo) && !displayed.has(row.itemKey))
+    .map(row => ({ ...row, label: [...new Set([row.materialNo, chosen.get(row.materialNo)].filter(Boolean))].join(' · ') }))
 }

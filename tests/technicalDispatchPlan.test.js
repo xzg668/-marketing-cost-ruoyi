@@ -15,6 +15,27 @@ const pendingItem = id => {
   return row
 }
 
+test('已分派产品可沿用原人或单独换人，未分派产品仍按原来方式选人并提示漏选', async () => {
+  const original = id => ({ ...pendingItem(id), taskStatus: 'PENDING', redispatchRecipientId: 900 + id,
+    assigneeUserId: a.userId, assigneeName: a.name })
+  const rows = ref([original(1), original(2), pendingItem(3)])
+  const notice = useTechnicalDispatchReminder(rows, ref([...rows.value, pendingItem(4)]), ref(true))
+  const plan = useTechnicalDispatchPlan(rows)
+  await nextTick()
+  assert.match(notice.value, /2 款待分派，已选 1 款，还有 1 款未选/)
+  assert.doesNotMatch(notice.value, /只能分派一次/)
+  assert.equal(plan.existingPending.value.length, 2)
+  plan.keepOwners()
+  assert.deepEqual(plan.pending.value.map(row => row.product.oaFormItemId), [3])
+  plan.removeOwner(rows.value[1])
+  plan.assignPending(b)
+  assert.deepEqual(rows.value.map(row => plan.ownerOf(row).userId), [51, 52, 52])
+  assert.equal(plan.existingPending.value.length, 0)
+  assert.equal(plan.pending.value.length, 0)
+  rows.value = [original(1)]
+  assert.equal(notice.value, '')
+})
+
 test('财务刚勾一款就提醒本轮只能分派一次，只计算本单本月可分派的产品', async () => {
   const products = [1, 2, 3].map(pendingItem)
   const records = ref([...products, pendingItem(1),
