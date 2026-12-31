@@ -267,11 +267,13 @@ async function publish() {
     const signature = JSON.stringify(command)
     let pending
     try { pending = JSON.parse(sessionStorage.getItem(key) || 'null') } catch { pending = null }
-    const stored = pending?.signature === signature
-    if (!stored) pending = { signature, requestId: createUuid() }
-    const context = { key, pending, redispatch: redispatchRows.value.length > 0 }
-    // 兼容升级前断线保留的请求号。已请求过的相同分派先查回执。
-    if (stored && !pending.retryAllowed) return await readReceipt(context)
+    const redispatch = redispatchRows.value.length > 0
+    // 同一批产品还有未确认的请求时，换人或重新核对也不能覆盖原请求号。
+    if (pending?.requestId && !pending.retryAllowed) {
+      return await readReceipt({ key, pending, redispatch, previousPlan: pending.signature !== signature })
+    }
+    if (pending?.signature !== signature) pending = { signature, requestId: createUuid() }
+    const context = { key, pending, redispatch }
     delete pending.retryAllowed
     sessionStorage.setItem(key, JSON.stringify(pending))
     let result
@@ -291,26 +293,28 @@ async function publish() {
 }
 
 function applyReceipt(context, receipt) {
-  const { key, pending, redispatch } = context
+  const { key, pending, redispatch, previousPlan } = context
+  const prefix = previousPlan ? '本次修改未发送。' : ''
   if (receipt?.status === 'NOT_FOUND') {
     // 未找到回执不能证明未送达。只允许人工核对后用原编号再次确认。
     sessionStorage.setItem(key, JSON.stringify({ ...pending, retryAllowed: true }))
     pendingReceipt.value = null
-    error.value = '尚未查到这次分派记录。请先核对 OA 待办，确认未办理后再重新检查资料。'
+    error.value = prefix + '尚未查到原分派记录。请先核对 OA 待办，确认未办理后再重新检查资料。'
     return
   }
   if (!['SUCCESS', 'REJECTED', 'NOT_SENT'].includes(receipt?.status)) {
     pendingReceipt.value = context
-    error.value = dispatchFailureMessage(receipt, true)
+    error.value = prefix + dispatchFailureMessage(receipt, true)
     return
   }
   pendingReceipt.value = null
   sessionStorage.removeItem(key)
   if (receipt.status === 'SUCCESS') {
-    ElMessage.success('OA 分派已确认，技术员可进入补录工作台办理')
+    ElMessage.success(previousPlan ? '上次分派已确认，本次修改未发送，请核对当前负责人。'
+      : 'OA 分派已确认，技术员可进入补录工作台办理')
     emit('update:modelValue', false)
   } else {
-    error.value = dispatchFailureMessage(receipt, redispatch)
+    error.value = prefix + dispatchFailureMessage(receipt, redispatch)
   }
   emit('dispatched')
 }
@@ -322,7 +326,7 @@ async function readReceipt(context, automatic = false) {
     const result = await queryDispatchReceipt(context.pending.requestId, automatic)
     applyReceipt(context, result)
   } catch (cause) {
-    error.value = (cause.message || '查询未成功') + '。原分派结果未确认，请勿重复提交。'
+    error.value = (context.previousPlan ? '本次修改未发送。' : '') + (cause.message || '查询未成功') + '。原分派结果未确认，请勿重复提交。'
   } finally { readingReceipt.value = false }
 }
 
@@ -333,6 +337,7 @@ async function lookup() {
   finally { busy.value = false }
 }
 
+defineExpose({ busy })
 </script>
 
 <style scoped>

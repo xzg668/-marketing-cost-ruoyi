@@ -1,6 +1,11 @@
 <template>
   <el-dialog :model-value="modelValue" title="导入型号—板片材质对照表" width="900px" destroy-on-close :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy" @update:model-value="$emit('update:modelValue', $event)">
-    <p class="hint">只读取“提供财务”工作表，第 2 行表头为“产品型号”“产品应用材质”。同型号有变化时更新，未变记录及文件外的已有型号保留。</p>
+    <p class="hint">
+      请用“下载填写模板”，保留“提供财务”第 2 行表头，从第 3 行起连续填写。<br>
+      <strong>B 列产品型号、C 列产品应用材质均必填。</strong>请填写完整型号和材质名称。<br>
+      材质可填 {{ PLATE_MATERIAL_OPTIONS.join('、') }}。<br>
+      同型号有变化时更新，未变记录及文件外的已有型号保留。
+    </p>
     <div class="file-row">
       <el-upload :auto-upload="false" :show-file-list="false" accept=".xlsx" :disabled="busy" :on-change="chooseFile"><el-button :disabled="busy">选择文件</el-button></el-upload>
       <span>{{ file?.name || '未选择文件（xlsx，不超过 10 MB）' }}</span>
@@ -31,6 +36,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
+import { PLATE_MATERIAL_OPTIONS } from '../../utils/technicalDataPlateMaterial.js'
 import BasePagination from '../BasePagination.vue'
 import { previewPlateMaterialImport, confirmPlateMaterialImport } from '../../api/plateMaterialMappings'
 import { canConfirmMappingImport, mappingActionLabel } from '../../pages/plateMaterialMappingUtils.js'

@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
 import { parse, babelParse } from '@vue/compiler-sfc'
 import { isBomModule } from '../src/utils/technicalBomWorkbench.js'
-import { isTechnicalDataAdmin, canDispatchWorkbenchRow, canReturnRow } from '../src/utils/technicalDataWorkbench.js'
+import { hasConfirmedTechnicalInput, isCompleteBomCovered, isTechnicalDataAdmin, canDispatchWorkbenchRow, canReturnRow } from '../src/utils/technicalDataWorkbench.js'
 const ref = value => ({ value })
 function functions(path, names) {
   const source = parse(readFileSync(new URL(path, import.meta.url), 'utf8')).descriptor.scriptSetup.content
@@ -124,7 +124,7 @@ test('继续办理已保存的板块时复用草稿检查，只有新输入才�
 })
 function saveHarness(direct, result, overrides = {}) {
   const calls = [], validation = ref(null)
-  const deps = { readOnly: ref(false), editableScope: ref([]), needsBomPriceCheck: () => false, findModule: () => null, generation: 1, lastInputKey: '', sourceRefresh: { check: async () => {} }, dirty: ref(true), load: async () => {}, emit: (...args) => calls.push(args),
+  const deps = { isBomModule, hasConfirmedTechnicalInput, isCompleteBomCovered, currentCheck: ref(null), readOnly: ref(false), editableScope: ref([]), needsBomPriceCheck: () => false, findModule: () => null, generation: 1, lastInputKey: '', sourceRefresh: { check: async () => {} }, dirty: ref(true), load: async () => {}, emit: (...args) => calls.push(args),
     task: ref({ id: 25 }), product: ref({ rowVersion: 3 }), nextModule: ref(null), activeModule: ref('MANUFACTURING'),
     props: { adminDirect: direct }, directEntry: ref(direct), adminDraftEntry: ref(false), validation, confirmationReady: ref(false),
     saveAdminTechnicalDataForQuote: async (...args) => { calls.push(['direct', ...args]); return result },
@@ -217,6 +217,22 @@ test('viewing shared data stays in the current signed-in workbench', async () =>
   const open = new Function(...Object.keys(deps), `${body}; return open`)(...Object.values(deps))
   await open({ product: {} }, 'PROFILE')
   assert.deepEqual(calls, [{ query: { oaNo: 'QUOTE-1', supplement: '42', module: 'PROFILE' } }])
+})
+
+test('跳到最后一项时定位本人尚未确认的草稿，不关闭窗口，也不要求重存已退回资料', async () => {
+  for (const code of ['AUXILIARY', 'PACKAGE', 'SOLDER', 'MANUFACTURING', 'PROFILE', 'SALARY', 'PRICE']) {
+    const activeModule = ref('NET_LOSS'), warnings = []
+    const h = saveHarness(false, null, {
+      activeModule, adminDraftEntry: ref(true), editableScope: ref(['DRAWING_BOM', code, 'NET_LOSS']),
+      findModule: (_, type) => ({ required: true, moduleStatus: type === code ? 'EDITING' : 'RETURNED', currentVersionId: 399 }),
+      moduleName: type => type, queueInputCheck() {},
+      ElMessage: { warning: text => warnings.push(text), success: () => assert.fail('仍有必填项') }
+    })
+    await h.save({ next: true })
+    assert.equal(activeModule.value, isBomModule(code) ? 'BOM' : code)
+    assert.equal(warnings.length, 1)
+    assert.deepEqual(h.calls, [])
+  }
 })
 
 test('退回后检查资料先核对价格，缺价或失败不能提示补齐', async () => {

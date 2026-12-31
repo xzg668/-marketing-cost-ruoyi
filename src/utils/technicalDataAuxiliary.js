@@ -12,7 +12,7 @@ export function manualAuxiliary(amount) {
 export function auxiliaryFromCms(source) {
   return { reference: source, upload: null, items: source.items.map(item => ({
     itemKey: `CMS:${item.sourceId}`, name: item.subjectName, sourceAmount: item.sourceAmount,
-    amount: auxiliaryAmountText(item.sourceAmount), source: { cms: { materialNo: source.materialNo, name: source.name, model: source.model, fingerprint: source.fingerprint, item } },
+    amount: auxiliaryAmountText(item.surface?.remainingAmount ?? item.sourceAmount), source: { cms: { materialNo: source.materialNo, name: source.name, model: source.model, fingerprint: source.fingerprint, item } },
   })) }
 }
 

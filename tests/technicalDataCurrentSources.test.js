@@ -76,6 +76,7 @@ function editorHarness(read) {
     activePreview: null, lastInputKey: '', inputCheckTimer: null, setTimeout: fn => { timer = fn; return 1 }, clearTimeout: () => { timer = null },
     sourceGeneration: 0, previewTechnicalData: read, currentCheck: ref({ sourceRevision: 'A' }), sourceError: ref(''),
     confirmationReady: ref(true), dirty: ref(true), readOnly: ref(false), revision: ref(0), load: async () => { loads++ } }
+  deps.formPending = deps.busy
   const names = ['currentPreviewRequest', 'invalidateInputs', 'formDirty', 'formBusy', 'queueInputCheck', 'refreshSources']
   const actions = new Function(...Object.keys(deps), `${names.map(editorFunction).join('\n')}; return { refresh: refreshSources, invalidateInputs, formBusy, queueInputCheck }`)(...Object.values(deps))
   return { deps, ...actions, completeGroup: () => timer?.(), loads: () => loads }

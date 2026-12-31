@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { nextTick, ref } from 'vue'
-import { useTechnicalDispatchPlan, useTechnicalDispatchReminder } from '../src/composables/useTechnicalDispatchPlan.js'
+import { outdatedSelections, useTechnicalDispatchPlan, useTechnicalDispatchReminder } from '../src/composables/useTechnicalDispatchPlan.js'
 
 const a = { name: '甲', userId: 51, employeeNo: '1051' }
 const b = { name: '乙', userId: 52, employeeNo: '1052' }
@@ -144,4 +144,23 @@ test('同名按工号区分，同一技术员分次选择后合并计数', () =>
   assert.deepEqual(plan.groups.value.map(group => group.count), [2, 1])
   assert.match(plan.nameOf(a), /1051/)
   assert.match(plan.nameOf(plan.ownerOf(item(3))), /1052/)
+})
+
+test('重读同一页只取消失效勾选，保留其他页及同一明细另一月的合法分工', () => {
+  const old = pendingItem(322)
+  const prior = { ...old, accountingMonth: '2026-11' }
+  const submitted = { ...old, taskId: 138, taskStatus: 'SUBMITTED',
+    product: { ...old.product, modules: [{ ...old.product.modules[0], moduleStatus: 'SUBMITTED' }] } }
+  const another = pendingItem(318)
+  assert.deepEqual(outdatedSelections([prior, old, another], [submitted, { ...prior }], 25), [old])
+  assert.deepEqual(outdatedSelections([prior, submitted], [{ ...prior }, { ...submitted }], 2), [])
+  assert.deepEqual(outdatedSelections([another, prior], [{ ...prior }], 1), [another])
+})
+
+test('在办任务仍可沿用原人，只有接收号、负责人或可办操作变化时移除旧勾选', () => {
+  const pending = { ...pendingItem(321), taskId: 298, taskStatus: 'PENDING', redispatchRecipientId: 710, assigneeUserId: 51 }
+  assert.deepEqual(outdatedSelections([pending], [{ ...pending, taskStatus: 'IN_PROGRESS' }], 1), [])
+  for (const change of [{ redispatchRecipientId: 711 }, { assigneeUserId: 52 }, { sourceSystem: 'QUOTE_ADMIN_DIRECT' }]) {
+    assert.deepEqual(outdatedSelections([pending], [{ ...pending, ...change }], 1), [pending])
+  }
 })

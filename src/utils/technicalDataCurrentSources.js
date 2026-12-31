@@ -14,6 +14,7 @@ export function currentTechnicalModule(product, type) {
 }
 export function currentTechnicalPresentation(module) {
   if (!module) return null
+  if (module.reasonCode === 'SAVED_INPUT_NEEDS_SAVE') return { label: '待保存', type: 'warning' }
   return { label: technicalCurrentLabels[module.state] || '待检查',
     type: module.state === 'ERROR' ? 'danger' : ['AVAILABLE', 'INPUT_COMPLETE', 'NOT_APPLICABLE'].includes(module.state) ? 'success' : 'warning' }
 }

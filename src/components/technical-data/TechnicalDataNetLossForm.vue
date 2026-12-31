@@ -4,12 +4,14 @@
       <div v-if="workspace.applicableRate?.sourceType === 'PUBLIC' && workspace.applicableRate.status === 'AVAILABLE'">
         <el-alert title="重新核算优先使用公共净损失率。" type="success" :closable="false" />
         <p class="public-rate">当前公共净损失率：{{ netLossPercent(workspace.applicableRate.rate) }}%</p>
-        <p v-if="workspace.content" class="hint">以下保留本次补录记录；已冻结核算结果不变。</p>
+        <p v-if="confirmPublic && !needsPublicConfirmation && !isPublicRecord(workspace.content)" class="hint">退回后未改动，可沿用原提交资料。重新保存将确认当前公共费率。</p>
+        <p v-else-if="confirmPublic" class="hint">{{ needsPublicConfirmation ? '本产品已有公共费率，请核对后保存，无需重复手填。' : '已按当前公共费率确认。' }}</p>
+        <p v-else-if="workspace.content" class="hint">下方为原补录记录，历史成本不变。</p>
       </div>
       <el-alert v-else-if="workspace.publicSource && !['AVAILABLE', 'MISSING'].includes(workspace.publicSource.status)" :title="workspace.publicSource.message" type="error" :closable="false" />
       <p v-else-if="workspace.applicableRate?.sourceType === 'TECH_SUPPLEMENTAL'" class="hint">本产品无公共净损失率，采用已审批补录费率 {{ netLossPercent(workspace.applicableRate.rate) }}%。</p>
       <el-alert v-else-if="workspace.moduleStatus === 'NOT_REQUIRED' && workspace.publicSource?.status === 'MISSING'" title="当前已无可用公共净损失率，请重新复查资料。" type="warning" :closable="false" />
-      <template v-if="workspace.content || workspace.moduleStatus !== 'NOT_REQUIRED'">
+      <template v-if="!confirmPublic && (workspace.content || workspace.moduleStatus !== 'NOT_REQUIRED')">
       <el-radio-group v-if="canEdit || previewData" v-model="mode" :disabled="busy" class="modes">
         <el-radio-button value="REFERENCE">参考</el-radio-button>
         <el-radio-button value="MANUAL">直接填写</el-radio-button>
@@ -61,6 +63,14 @@ const workspace = ref(null), mode = ref('REFERENCE'), percent = ref(''), referen
 const searchBy = ref('CODE'), keyword = ref(''), references = ref([]), searched = ref(false), referenceIssue = ref('')
 const loading = ref(false), searching = ref(false), saving = ref(false), original = ref('')
 const canEdit = computed(() => !props.previewData && (props.trial && workspace.value && !workspace.value.historical || props.editable && workspace.value?.editable))
+const confirmPublic = computed(() => !props.trial && canEdit.value && !!workspace.value?.publicFingerprint)
+const isPublicRecord = content => !!content?.sourceReference?.startsWith('PUBLIC_QUALITY_LOSS_RATE:')
+const needsPublicConfirmation = computed(() => {
+  if (!confirmPublic.value) return false
+  const { content, moduleStatus, publicFingerprint } = workspace.value
+  if (!isPublicRecord(content)) return moduleStatus !== 'RETURNED' || !content
+  return content.reference?.fingerprint !== publicFingerprint
+})
 const busy = computed(() => loading.value || searching.value || saving.value)
 const signature = computed(() => JSON.stringify({ mode: mode.value, value: mode.value === 'REFERENCE' ? reference.value?.fingerprint ?? null : percent.value }))
 let disposed = false, generation = 0, searchGeneration = 0
@@ -73,10 +83,11 @@ watch([searchBy, keyword], () => {
 
 function restore(data) {
   workspace.value = data
-  mode.value = data.content?.entryMode === 'MANUAL' ? 'MANUAL' : 'REFERENCE'
-  percent.value = mode.value === 'MANUAL' ? netLossPercent(data.content?.rate) : ''
-  keyword.value = data.content?.reference?.source?.materialNo || ''
-  reference.value = data.content?.reference || null
+  const expired = data.editable && !data.publicFingerprint && isPublicRecord(data.content)
+  mode.value = data.content?.entryMode === 'MANUAL' || expired ? 'MANUAL' : 'REFERENCE'
+  percent.value = mode.value === 'MANUAL' && !expired ? netLossPercent(data.content?.rate) : ''
+  reference.value = expired ? null : data.content?.reference || null
+  keyword.value = reference.value?.source?.materialNo || ''
   original.value = signature.value
   emit('dirty', false)
 }
@@ -103,12 +114,18 @@ function choose(value) {
   referenceIssue.value = value.source.status === 'AVAILABLE' ? '' : `${value.source.message}，请更换成品或直接填写`
   if (!referenceIssue.value) reference.value = value
 }
+function payload() {
+  const { expectedVersion, publicFingerprint } = workspace.value
+  return confirmPublic.value
+    ? { expectedVersion, entryMode: 'PUBLIC', referenceFingerprint: publicFingerprint }
+    : netLossPayload(mode.value, reference.value, percent.value, expectedVersion)
+}
 async function save(next) {
   if (props.trial) return
   if (!canEdit.value || busy.value) return
   saving.value = true
   try {
-    const data = await saveTechnicalDataNetLoss(props.productId, netLossPayload(mode.value, reference.value, percent.value, workspace.value.expectedVersion))
+    const data = await saveTechnicalDataNetLoss(props.productId, payload())
     restore(data)
     ElMessage.success(data.issues.length ? '草稿已保存，请补齐净损失率后提交' : '净损失率已保存')
     emit('saved', { next: next && !data.issues.length })
@@ -118,7 +135,8 @@ async function save(next) {
 onBeforeUnmount(() => { disposed = true; generation++; searchGeneration++ })
 
 // The workbench owns the shared footer; validation and saving stay in this form.
-defineExpose({ getPreviewInputs: () => ({ netLoss: netLossPayload(mode.value, reference.value, percent.value, workspace.value.expectedVersion) }), save, canSave: computed(() => !props.trial && canEdit.value && !busy.value) })
+defineExpose({ getPreviewInputs: () => ({ netLoss: payload() }), save, confirmPublic, needsPublicConfirmation,
+  canSave: computed(() => !props.trial && canEdit.value && !busy.value) })
 </script>
 
 <style scoped>

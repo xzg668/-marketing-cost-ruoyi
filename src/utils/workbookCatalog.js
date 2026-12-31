@@ -1,5 +1,6 @@
 import { inquiryMaterialNote, markInquiryMaterial } from './inquiryMaterial.js'
 import { inquiryTemplateRows, writeInquiryWorkbook } from './inquiryWorkbook.js'
+import { PLATE_MATERIAL_OPTIONS } from './technicalDataPlateMaterial.js'
 import { sourceColumns } from './workbookSourceColumns.js'
 import { scrapExample, scrapLinkedPrice, settlementBasePrice, settlementExample, settlementLinkedPrice, workbookExamples } from './workbookExamples.js'
 const c = (field, label, type = 'text', help = '', example = '') => ({ field, label, type, help, example })
@@ -50,8 +51,15 @@ export const workbookDefinitions = {
     '没有供货比率时，可在“供货比例”或“取价规则”列填写“无供货比率，取最高价”。',
     '规格与型号分别填写，型号未维护时留空；说明列仅供核对，不参与导入。',
   ], '在第一个工作表填写实际数据后保存，再通过供货比率页面导入。'),
-  plate: define('板片材质映射', '提供财务', [['_sequence','序号'],['normalizedModel','产品型号'],['plateMaterial','产品应用材质','text','按原导入器支持的材质填写']],
-    ['保留“提供财务”工作表及第2行B/C列表头。']),
+  plate: define('板片材质映射', '提供财务', [
+    ['_sequence','序号','text','A 列选填'],
+    ['normalizedModel','产品型号','text','B 列必填，按文本填写完整型号，保留大小写、内部空格和后缀。'],
+    ['plateMaterial','产品应用材质','text','C 列必填，填写上方六种材质之一的完整名称。'],
+  ], [
+    '请用“下载填写模板”，保留“提供财务”第 2 行表头，从第 3 行起连续填写。',
+    '如需导入已导出的数据，请只复制 B、C 列数据到填写模板，不复制表头。',
+    `产品应用材质可填 ${PLATE_MATERIAL_OPTIONS.join('、')}。`,
+  ]),
   invoice: define('发票价格', '发票价格', [
     ['document_no','单据编号'],['supplier_code','立账供应商.供应商编码'],['supplier_name','立账供应商'],
     ['material_code','应付单表行.料品.料号'],['material_name','应付单表行.料品.料品名称'],['specification','应付单表行.料品.料品规格'],
@@ -295,7 +303,6 @@ export const scrapMappingWorkbook = {
 }
 
 workbookDefinitions.u9material.columns = workbookDefinitions.u9material.columns.map(column => ({ ...column, field: column.field.replace(/_(?=\d)/g, '') }))
-workbookDefinitions.plate.notes.push('产品应用材质只允许：水氟SUS304、水氟316L、氟氟SUS304、氟氟316L、水水SUS304、水水316L。')
 
 workbookDefinitions.linked.templateColumns = columns([
   ['priceOrgCode','组织','text','210商用；220板换','210'],['sourceName','来源'],['supplierName','供应商名称'],

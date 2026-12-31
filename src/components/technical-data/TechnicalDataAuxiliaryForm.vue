@@ -27,7 +27,12 @@
                 <el-table-column prop="name" label="名称" min-width="150" />
                 <el-table-column prop="model" label="型号／图号" min-width="150" />
                 <el-table-column label="辅料科目" width="100"><template #default="{ row }">{{ row.items.length }}</template></el-table-column>
-                <el-table-column label="操作" width="80"><template #default="{ row }"><el-button link type="primary" :disabled="!canEdit || busy" @click="choose(row)">选择</el-button></template></el-table-column>
+                <el-table-column label="操作" min-width="120">
+                  <template #default="{ row }">
+                    <span v-if="referenceIssue(row)" class="hint">{{ referenceIssue(row) }}</span>
+                    <el-button v-else link type="primary" :disabled="!canEdit || busy" @click="choose(row)">选择</el-button>
+                  </template>
+                </el-table-column>
                 <template #empty><el-empty description="没有找到可用辅料，请更换成品或上传辅料表" /></template>
               </el-table>
             </TechnicalReferenceSearch>
@@ -38,7 +43,7 @@
             <TechnicalWorkbookActions :show-upload="canEdit || !!previewData" :download-disabled="!!previewData || busy"
               :upload-disabled="!canEdit || busy" :uploading="uploading" @download="download('template')" @choose="fileInput.click()">
               <el-button v-if="savedFile" :disabled="!!previewData || busy" @click="download('file')">导出已保存数据（原表）</el-button>
-              <template #instructions>支持公式。原归类会保留。二级科目名称可留空，由财务归类。</template>
+              <template #instructions>请替换或清除示例行。序号、辅料名称、分摊费用必填，支持公式。保留原归类，二级科目名称可留给财务填写。</template>
             </TechnicalWorkbookActions>
             <input ref="fileInput" type="file" accept=".xlsx" hidden @change="upload" />
             <p v-if="form.upload" class="source-note">文件：{{ form.upload.fileName }} · 工作表：{{ form.upload.sheetName }}</p>
@@ -64,7 +69,14 @@
                     <td>{{ row.source?.upload?.item.volumeOrArea ?? '—' }}</td><td>{{ row.source?.upload?.item.processableQuantity ?? '—' }}</td><td>{{ row.source?.upload?.item.category || '—' }}</td>
                     <td>{{ row.source?.upload?.item.secondarySubjectName || '待财务归类' }}</td><td>{{ row.source?.upload?.item.remark || '—' }}</td>
                   </template>
-                  <td class="source-amount">{{ row.sourceAmount == null ? '未提供' : auxiliaryAmountText(row.sourceAmount) }}</td>
+                  <td class="source-amount">
+                    {{ row.sourceAmount == null ? '未提供' : auxiliaryAmountText(row.sourceAmount) }}
+                    <div v-if="row.source?.cms?.item.surface?.excludedAmount" class="hint">
+                      扣除烧结基座表面处理 {{ auxiliaryAmountText(row.source.cms.item.surface.excludedAmount) }} 元，
+                      参考净额 {{ auxiliaryAmountText(row.source.cms.item.surface.remainingAmount) }} 元
+                    </div>
+                    <div v-else-if="row.source?.cms?.item.surface?.issue" class="hint">{{ row.source.cms.item.surface.issue }}</div>
+                  </td>
                   <td><input v-model="row.amount" :aria-label="`第${index + 1}行本次金额`" type="number" min="0" step="any" :disabled="!canEdit || busy" placeholder="请填写" /></td>
                 </tr>
                 <tr v-if="!form.items.length"><td :colspan="mode === 'UPLOAD' ? 13 : 5" class="empty">{{ mode === 'UPLOAD' ? '上传后在此核对辅料明细' : '查询并选择参考成品' }}</td></tr>
@@ -159,6 +171,7 @@ watch(() => [props.productId, props.versionId, props.previewData], async () => {
   }
 }, { immediate: true })
 
+const referenceIssue = source => source.items.find(item => item.surface?.issue)?.surface.issue
 function selectReference(source) { buffers.REFERENCE = auxiliaryFromCms(source) }
 async function upload(event) {
   if (!canEdit.value) return

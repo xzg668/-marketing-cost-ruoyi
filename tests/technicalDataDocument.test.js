@@ -121,3 +121,20 @@ test('九个模块分别可定位，退回意见和只读校验不产生额外�
   assert.deepEqual(guide.messages, ['引用已变化', '退回意见：核对接管重量', '请确认板片材质'])
   assert.deepEqual(personalInputGuide(row, undefined, '旧版校验提示').messages, ['旧版校验提示'])
 })
+test('改派待确认时原办理人看到后端整款提示，保留提交和退回回执的优先级', () => {
+  const notice = '分派结果待确认，已保存的资料会保留。请核实 OA 结果后刷新。'
+  const pending = [{ moduleType: null, message: notice }]
+  const doc = { tasks: [task(1, [module(7, 'READY')])], canSubmit: false, progress: { pendingInputs: { 1: pending } } }
+  assert.equal(technicalSubmissionMessage(doc, 7), notice)
+  assert.deepEqual(personalInputGuide({ assignedModules: ['PROFILE'], editableModules: [] }, pending),
+    { links: [], messages: [notice] })
+  doc.lastSubmission = { status: 'UNKNOWN' }
+  assert.match(technicalSubmissionMessage(doc, 7), /OA 结果尚未确认/)
+  doc.tasks[0].taskStatus = 'RETURN_PENDING'
+  assert.match(technicalSubmissionMessage(doc, 7), /退回待确认/)
+  doc.tasks[0].taskStatus = 'IN_PROGRESS'
+  doc.progress.pendingInputs = {}
+  doc.lastSubmission = null
+  doc.canSubmit = true
+  assert.match(technicalSubmissionMessage(doc, 7), /可以确认提交/)
+})

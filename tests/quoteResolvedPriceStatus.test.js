@@ -50,6 +50,8 @@ function harness() {
   deps.previousIssueResolved = pageComputed('previousIssueResolved', deps, false)
   deps.compressorPending = pageComputed('compressorPending', deps)
   deps.compressorGap = pageComputed('compressorGap', deps)
+  deps.classificationPanel = ref(null)
+  deps.auxiliaryClassificationNotice = pageComputed('auxiliaryClassificationNotice', deps, null)
   deps.currentCostingBlockText = pageComputed('currentCostingBlockText', deps)
   deps.costRunWorkbenchStatusText = pageComputed('costRunWorkbenchStatusText', deps)
   deps.costingPreviousIssueDetail = pageComputed('costingPreviousIssueDetail', deps, '')
@@ -347,4 +349,56 @@ test('工作台区分自动带出的标准料、预览和已保存的标准料',
   h.effectiveBomPreviewActive.value = false
   h.pendingMaterialChoice.value = null
   assert.equal(summary.value, '1 组，均使用标准料')
+})
+
+
+test('已提交上传辅料仍待财务归类，刷新、核算页和步骤提示保持一致', () => {
+  const h = harness()
+  h.currentSuccessVersion.value = null
+  h.supplement.value = { status: 'SUBMITTED' }
+  h.workbench.value.costingWorkspace = { workspaceStatus: 'WAIT_TECH_DATA', lastErrorCode: 'TECH_DATA_AUXILIARY_CLASSIFICATION_MISSING' }
+  h.costingWorkspace.value = { workspaceStatus: 'READY' }
+  h.submittedGapResolved.value = true
+  h.classificationPanel.value = { status: 'PENDING' }
+  const steps = pageComputed('technicalBomSteps', h)
+  const text = pageComputed('costRunBlockingText', { ...h, technicalBlockMessage: ref(''), costRun: ref({}) })
+  assert.equal(h.costingStatusSummary.value, '辅料待财务归类')
+  assert.equal(steps.value.COST_RUN.label, '待财务归类')
+  assert.match(text.value, /财务.*辅料归类.*二级科目/)
+  const tags = pageComputed('costRunConditionReasons', {
+    ...h, costRun: ref({ blockingReasons: ['请先完成技术补录，再生成最终价格', '独立缺口'] }),
+  })
+  assert.deepEqual(tags.value, ['独立缺口'])
+  h.classificationPanel.value = { status: 'CLASSIFIED' }
+  assert.equal(h.costingStatusSummary.value, '辅料已归类，待核算')
+  assert.equal(steps.value.COST_RUN.label, '待核算')
+  assert.match(text.value, /点击.*核算本产品/)
+  assert.deepEqual(tags.value, ['独立缺口'])
+  h.classificationPanel.value = { status: 'NOT_REQUIRED' }
+  assert.equal(tags.value.length, 2)
+  assert.equal(h.costingStatusSummary.value, '补录已提交，待核算')
+  assert.equal(steps.value.COST_RUN, undefined)
+  assert.doesNotMatch(text.value, /归类/)
+})
+
+test('未核算前归类提示优先于已试算，保留待审批、其他缺口、已有成功和历史状态', () => {
+  const h = harness()
+  h.classificationPanel.value = { status: 'PENDING' }
+  h.currentSuccessVersion.value = null
+  h.supplement.value = { status: 'SUBMITTED' }
+  h.costingWorkspace.value = { workspaceStatus: 'BOM_READY' }
+  h.workbench.value.costingWorkspace = h.costingWorkspace.value
+  h.technicalPricePreview.value = true
+  assert.equal(h.costingStatusSummary.value, '辅料待财务归类')
+  h.workbench.value.costingWorkspace.lastErrorCode = 'TECH_DATA_OTHER'
+  assert.equal(h.auxiliaryClassificationNotice.value, null)
+  delete h.workbench.value.costingWorkspace.lastErrorCode
+  h.supplement.value.status = 'WAIT_APPROVAL'
+  assert.equal(h.auxiliaryClassificationNotice.value, null)
+  h.supplement.value.status = 'SUBMITTED'
+  h.historyViewMode.value = true
+  assert.equal(h.auxiliaryClassificationNotice.value, null)
+  h.historyViewMode.value = false
+  h.currentSuccessVersion.value = { id: 44 }
+  assert.equal(h.auxiliaryClassificationNotice.value, null)
 })

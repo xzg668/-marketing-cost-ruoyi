@@ -223,8 +223,8 @@
       :show-close="false" :close-on-click-modal="false" :before-close="closePanel" destroy-on-close>
       <TechnicalDataProductEditor v-if="editorTaskId" :task-id="editorTaskId" :submission-id="fixedSubmission || undefined" :admin-direct="canAdminDirect" :initial-drawing-revision="editorDrawingRevision" @close="closePanel" />
     </el-dialog>
-    <TechnicalDataReturnDialog v-model="returnVisible" :task-ids="returnTaskIds" :initial-additions="returnAdditions" @changed="load" />
-    <TechnicalDataDispatchDialog v-model="dispatchVisible" :rows="dispatchRows" :default-people="dispatchPeople"
+    <TechnicalDataReturnDialog ref="returnDialog" v-model="returnVisible" :task-ids="returnTaskIds" :initial-additions="returnAdditions" @changed="load" />
+    <TechnicalDataDispatchDialog ref="dispatchDialog" v-model="dispatchVisible" :rows="dispatchRows" :default-people="dispatchPeople"
       :reminder="dispatchReminder" @dispatched="load" />
     <TechnicalDataPriceGapDialog v-if="priceGapRow" :row="priceGapRow" @close="priceGapRow = null" @open-costing="openPriceCheck" @open-price-form="openPricePreview(priceGapRow)" />
     <TechnicalDataEntryPreviewDialog v-if="entryPreview" :row="entryPreview.row" :module-type="entryPreview.module"
@@ -251,9 +251,9 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { useTechnicalDataIdentity } from '../../../composables/useTechnicalDataIdentity'
-import { useTechnicalDispatchPlan, useTechnicalDispatchReminder } from '../../../composables/useTechnicalDispatchPlan'
+import { outdatedSelections, useTechnicalDispatchPlan, useTechnicalDispatchReminder } from '../../../composables/useTechnicalDispatchPlan'
 import { technicalDataPersonLabel, technicalPersonKey } from '../../../utils/technicalDataPeople'
 import { useQuoteBatchCosting } from '../../../composables/useQuoteBatchCosting'
 import { fetchCurrentQuoteBatchCostRun } from '../../../api/quoteRequests'
@@ -295,6 +295,7 @@ const entryDocument = computed(() => isEntry.value && !fixedSubmission.value ? p
 const returnReasons = computed(() => Object.assign({}, ...personalDocuments.value.map(doc => doc.progress?.returnReasons)))
 const readyTasks = computed(() => new Set(personalDocuments.value.flatMap(doc => doc.progress?.readyTaskIds || [])))
 const storageKey = computed(() => `technical-data-product-workbench-state:${user.userId}:${user.businessUnitType}${scopedOaNo.value ? `:${scopedOaNo.value}:${scopedItemId.value || 'order'}:${scopedMonth.value}` : ''}`)
+const appliedKeyword = ref('')
 const filters = reactive({ taskStatus: '', accountingMonth: '', keyword: '', current: 1 })
 const statuses = computed(() => [...(canViewSupplementOverview.value ? ['UNASSIGNED'] : []), 'PENDING', 'IN_PROGRESS', 'PREPARED', 'SUBMITTED', 'RETURN_PENDING', 'PARTIALLY_RETURNED'])
 const records = ref([]), selected = ref([]), total = ref(0), loading = ref(false), accessDenied = ref(false), canViewSupplementOverview = ref(false)
@@ -384,6 +385,16 @@ const emptySummary = () => ({ total: 0, pending: 0, submitting: 0, submitted: 0,
 const summary = ref(emptySummary())
 const dispatchVisible = ref(false), dispatchRows = ref([]), dispatchPeople = ref([])
 const directoryOpen = ref(false)
+const dispatchDialog = ref(null), returnDialog = ref(null)
+const assignmentBusy = computed(() => (dispatchVisible.value && dispatchDialog.value?.busy)
+  || (returnVisible.value && returnDialog.value?.busy))
+function mayLeaveAssignment() {
+  if (!assignmentBusy.value) return true
+  ElMessage.warning('正在确认分派或退回结果，请稍候')
+  return false
+}
+onBeforeRouteUpdate(mayLeaveAssignment)
+onBeforeRouteLeave(mayLeaveAssignment)
 function productOwners(row) {
   const names = row.product.modules.filter(module => module.required).map(module => module.assigneeName).filter(Boolean)
   return [...new Set(names)].join('、') || row.assigneeName
@@ -433,7 +444,7 @@ const originalOwners = computed(() => {
 })
 let generation = 0
 
-function persistState() { sessionStorage.setItem(storageKey.value, JSON.stringify(filters)) }
+function persistState() { sessionStorage.setItem(storageKey.value, JSON.stringify({ ...filters, keyword: appliedKeyword.value })) }
 function clearSelection() {
   clearPlan()
   workbenchTable.value?.clearSelection()
@@ -441,7 +452,10 @@ function clearSelection() {
 }
 async function load(autoCheck = true, keepSelection = false) {
   const request = ++generation
-  if (!keepSelection) clearSelection()
+  if (!keepSelection) {
+    clearSelection()
+    appliedKeyword.value = filters.keyword.trim()
+  }
   loading.value = true; accessDenied.value = false; documentError.value = ''; persistState()
   try {
     let document = null
@@ -504,14 +518,14 @@ async function load(autoCheck = true, keepSelection = false) {
         submitted: rows.filter(r => ['SUBMITTED', 'APPROVED'].includes(r.taskStatus)).length, unassigned: 0 }
       const filtered = rows.filter(row => (!filters.taskStatus || row.taskStatus === filters.taskStatus)
         && (!filters.accountingMonth || row.accountingMonth === filters.accountingMonth)
-        && (!filters.keyword.trim() || [row.taskNo, row.product.materialNo, row.product.productName].some(text => text?.includes(filters.keyword.trim()))))
+        && (!appliedKeyword.value || [row.taskNo, row.product.materialNo, row.product.productName].some(text => text?.includes(appliedKeyword.value))))
       total.value = filtered.length; records.value = filtered.slice((filters.current - 1) * 20, filters.current * 20)
       selected.value = []
       return
     }
     const query = { ...filters, oaNo: scopedOaNo.value || undefined,
       oaFormItemId: scopedItemId.value || undefined, accountingMonth: fixedMonth.value || filters.accountingMonth,
-      keyword: filters.keyword.trim(), size: 20 }
+      keyword: appliedKeyword.value, size: 20 }
     // 刷新旧核算页的链接时，浏览器可能不发送来源地址。专用补录链接保留单品筛选。
     if (route.path === '/collaboration/tasks' && query.oaFormItemId && query.oaNo
         && route.query.accountingMonth && Object.keys(route.query).length === 3
@@ -745,6 +759,17 @@ async function refreshCurrentSources(listGeneration = generation) {
   await Promise.all([readNext(), readNext()])
 }
 const sourceRefresh = startTechnicalSourceRefresh(() => refreshCurrentSources(), () => !loading.value && !submissionBusy.value && !fixedSubmission.value && !editorTaskId.value && !dispatchVisible.value && !compactTasks.value)
+watch(records, page => {
+  if (!selected.value.length) return
+  const removed = outdatedSelections(selected.value, page, total.value)
+  if (!removed.length) return
+  for (const row of removed) workbenchTable.value.toggleRowSelection(row, false)
+  if (!assignmentBusy.value) {
+    dispatchVisible.value = false
+    returnVisible.value = false
+  }
+  ElMessage.warning(`有 ${removed.length} 款产品的办理范围已变化，已取消对应勾选，请重新核对。`)
+})
 watch(showModuleDetails, expanded => { if (expanded && personalTaskList.value) void sourceRefresh.check() })
 onMounted(() => {
   try { const saved = JSON.parse(sessionStorage.getItem(storageKey.value) || '{}'); for (const key of Object.keys(filters)) if (key in saved) filters[key] = saved[key] }
@@ -752,7 +777,14 @@ onMounted(() => {
   if (scopedOaNo.value || route.params.formId || route.params.taskId) Object.assign(filters, { taskStatus: '', accountingMonth: fixedMonth.value, keyword: '', current: 1 })
   load()
 })
-watch([() => route.query.oaNo, scopedItemId, scopedMonth, () => route.params.formId, () => route.params.taskId, fixedSubmission], () => { resolvedOaNo.value = ''; personalDocuments.value = []; reset() })
+watch([() => route.query.oaNo, scopedItemId, scopedMonth, () => route.params.formId, () => route.params.taskId, fixedSubmission], () => {
+  dispatchVisible.value = false
+  returnVisible.value = false
+  inspectRow.value = null
+  resolvedOaNo.value = ''
+  personalDocuments.value = []
+  reset()
+})
 // Opening or saving in the editor keeps the list hidden. Re-read it once when it becomes visible.
 watch(editorTaskId, (current, previous) => { if (previous && !current) void load() })
 onBeforeUnmount(() => { sourceRefresh.stop(); generation++; persistState() })

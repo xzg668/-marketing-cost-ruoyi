@@ -63,8 +63,15 @@ export function isTechnicalModuleStatusOnly(product, code) {
     && !(code === 'DRAWING_BOM' && module.requirementReasonCode === 'DRAWING_SOURCE_AVAILABLE')
 }
 
+// 草稿编号只说明有保存过的资料。重新核实中的草稿仍需由办理人保存。
+export function hasConfirmedTechnicalInput(module) {
+  return module?.currentVersionId != null
+    && ['READY', 'RETURNED', 'FROZEN', 'SUBMITTED', 'APPROVED'].includes(module.moduleStatus)
+}
+
 export function isCompleteBomCovered(module) {
   return ['TECH_BOM_COVERED', 'TECH_BOM_MATERIALS_AVAILABLE', 'TECH_BOM_RELATIONS_AVAILABLE'].includes(module?.requirementReasonCode)
+    && (!module.required || hasConfirmedTechnicalInput(module))
 }
 
 export function modulePresentation(product, moduleType, taskStatus) {
@@ -349,19 +356,20 @@ export function needsBomPriceCheck(product, editableModules = []) {
   if (technicalBom) sources.push('AUXILIARY')
   const inputs = (product?.modules || []).filter(row => row.required && sources.includes(row.moduleType)
     && !onlyVacuumPower(row.requirementReasonCode))
-  const saved = inputs.every(row => row.currentVersionId != null
-    && ['READY', 'RETURNED', 'FROZEN', 'SUBMITTED', 'APPROVED'].includes(row.moduleStatus))
+  const saved = inputs.every(hasConfirmedTechnicalInput)
   if (price?.sourceReference?.startsWith('TECH_SHARED:')) return false
   // 旧待办改过用料，价格仍停在上次退回。未动用料时不替办理人确认原价。
   if (price?.moduleStatus === 'RETURNED' && price.required) {
     return editableModules.includes('PRICE') && price.currentVersionId != null
       && saved && inputs.some(row => row.moduleStatus === 'READY')
   }
-  if (!['PENDING', 'NOT_REQUIRED', 'EDITING', 'READY'].includes(price?.moduleStatus)
-      || !['PRICE_BOM_NOT_READY', 'MANUFACTURING_PRICE_MISSING', 'TECHNICAL_BOM_PRICE_FAILED',
+  // 本轮无需分派时，价格页可能只能看到上轮送审版本，查价仍按本轮用料。
+  const previousPrice = price?.required === false && ['RETURNED', 'SUBMITTED', 'APPROVED'].includes(price.moduleStatus)
+  if (!previousPrice && !['PENDING', 'NOT_REQUIRED', 'EDITING', 'READY'].includes(price?.moduleStatus)) return false
+  if (!['PRICE_BOM_NOT_READY', 'MANUFACTURING_PRICE_MISSING', 'TECHNICAL_BOM_PRICE_FAILED',
         'TECHNICAL_BOM_PRICE_WAITING'].includes(price.requirementReasonCode)) return false
   // 即使本次只改产品资料，仍可用原先已保存的退回用料恢复失败的查价。
-  if (inputs.some(row => row.moduleStatus === 'RETURNED') || price.requirementReasonCode === 'TECHNICAL_BOM_PRICE_WAITING') {
+  if (technicalBom || inputs.some(row => row.moduleStatus === 'RETURNED') || price.requirementReasonCode === 'TECHNICAL_BOM_PRICE_WAITING') {
     return saved && inputs.some(row => editableModules.includes(row.moduleType)
       && (row.moduleType !== 'DRAWING_BOM' || technicalBom))
   }

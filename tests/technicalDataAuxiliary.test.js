@@ -6,6 +6,19 @@ import { auxiliaryFromCms, auxiliaryAmountText, auxiliaryFromUpload, manualAuxil
 const source = { materialNo: 'REFERENCE-PRODUCT', name: '参考成品', model: 'MODEL', fingerprint: 'abc',
   items: [{ sourceId: 1, subjectCode: '01', subjectName: '清洗类', sourcePeriod: '2026-08', sourceAmount: 10 }] }
 
+test('参考辅料保留表面处理原额并采用服务端扣除烧结基座后的金额，允许净额为零和手工调整', () => {
+  const item = { sourceId: 2, subjectCode: '0202', subjectName: '表面处理类', sourceAmount: 1.426482,
+    surface: { excludedAmount: 1.338326, remainingAmount: 0.088156 } }
+  const form = auxiliaryFromCms({ ...source, items: [item, ...source.items] })
+  assert.equal(form.items[0].sourceAmount, 1.426482)
+  assert.equal(form.items[0].amount, '0.088156')
+  assert.equal(auxiliaryTotal(form.items), '10.088156')
+  form.items[0].amount = '0.071'
+  assert.deepEqual(auxiliaryPayload('REFERENCE', form, 1).items[0], { itemKey: 'CMS:2', amount: '0.071' })
+  item.surface = { excludedAmount: 1.426482, remainingAmount: 0 }
+  assert.equal(auxiliaryFromCms({ ...source, items: [item] }).items[0].amount, '0')
+})
+
 test('TW-11 edits 10 to 12 directly, keeps the original and only sends identity and current amount', () => {
   const form = auxiliaryFromCms(source)
   assert.equal(form.items[0].amount, '10')

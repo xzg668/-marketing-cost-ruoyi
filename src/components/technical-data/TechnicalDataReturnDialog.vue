@@ -411,6 +411,7 @@ watch(() => owner.value?.employeeNo, (next, old) => {
   if (!old || old === next || locked.value || loading.value) return
   for (const row of options.value) row.selected = false
 })
+defineExpose({ busy })
 </script>
 
 <style scoped>

@@ -40,7 +40,7 @@ test('readonly history, another owner and unknown source cannot expose editing',
 
 test('a product owner can open an existing BOM without adding it to the five required steps', () => {
   const steps = ['PACKAGE', 'AUXILIARY', 'SOLDER', 'SALARY', 'NET_LOSS']
-  const deps = { computed, bomGroup, scope: ref(steps), editableScope: ref(steps),
+  const deps = { computed, bomGroup, scope: ref(steps), editableScope: ref(steps), priceSlips: ref(null),
     workflow: ref({ canCorrectMakePartUsage: true }), readOnly: ref(false), props: {} }
   const body = babelParse(source, { sourceType: 'module' }).program.body.filter(node =>
     node.type === 'VariableDeclaration' && ['optionalMakeParts', 'visibleScope', 'visibleEditableScope']
@@ -48,6 +48,10 @@ test('a product owner can open an existing BOM without adding it to the five req
   const view = new Function(...Object.keys(deps), body + ';return {visibleScope, visibleEditableScope}')(...Object.values(deps))
   assert.ok(view.visibleScope.value.includes('BOM'), 'BOM补录应可打开')
   assert.deepEqual(view.visibleEditableScope.value, steps)
+  deps.priceSlips.value = { available: true }
+  assert.ok(view.visibleScope.value.includes('PRICE'), '价格已齐也能上传价格批单')
+  assert.deepEqual(view.visibleEditableScope.value, steps, '选填批单不新增必填步骤')
+  deps.priceSlips.value = null
   for (const props of [{ submissionId: 'saved' }, { productFeeScope: { feeCode: 'AUXILIARY' } }]) {
     Object.assign(deps.props, props)
     deps.workflow.value = { canCorrectMakePartUsage: true }

@@ -23,7 +23,7 @@
               </p>
             </div>
             <div class="product-tools">
-              <el-button v-if="!readOnly && editableScope.some(code => ['DRAWING_BOM','MANUFACTURING','PACKAGE','SOLDER','PRICE'].includes(code))" link type="primary" :disabled="busy || dirty" :loading="loading" @click="checkPrices">检查价格</el-button>
+              <el-button v-if="!readOnly && editableScope.some(code => ['DRAWING_BOM','MANUFACTURING','PACKAGE','SOLDER','PRICE'].includes(code) || code === 'AUXILIARY' && hasCompleteBom(product))" link type="primary" :disabled="busy || dirty" :loading="loading" @click="checkPrices">检查价格</el-button>
               <el-button link type="primary" :disabled="busy" @click="refresh">刷新资料</el-button>
             </div>
           </div>
@@ -62,23 +62,28 @@
                 请先在 BOM 补录中确认原料 {{ pendingScrap.materialCode }} 是否有回收废料。确认后自动检查回收价，已填价格会保留。
               </p>
               <p v-else-if="currentModule?.message && !(formRef?.needsRelationCheck && currentModule.state === 'AVAILABLE') && !rawIssueInForm && (!formRef?.showsPackageCosts || ['ERROR', 'WAITING'].includes(currentModule.state)) && (!formRef?.autoSaveBom || currentModule.state === 'ERROR' || !currentCheck?.bom?.confirmed?.length)" class="current-source" aria-label="当前资料检查">{{ currentModule.message }}</p>
-              <p v-if="editable && !coveredState && !formRef?.autoSaveBom && !formRef?.needsRelationCheck && !formRef?.showsPackageCosts && moduleGuides[activeModule] && !(activeModule === 'PROFILE' && isJjbFeeProfile(product))" class="entry-guide">{{ compressorPriceOnly(product) ? '按一件整机填写固定不含税单价，生效后重新核算。' : moduleGuides[activeModule] }}</p>
+              <p v-if="editable && !coveredState && !formRef?.autoSaveBom && !formRef?.needsRelationCheck && !formRef?.showsPackageCosts && !formRef?.confirmPublic && moduleGuides[activeModule] && !(activeModule === 'PROFILE' && isJjbFeeProfile(product))" class="entry-guide">{{ compressorPriceOnly(product) ? '按一件整机填写固定不含税单价，生效后重新核算。' : moduleGuides[activeModule] }}</p>
               <el-table v-if="validation && !validation.valid" :data="validation.issues" size="small" border>
                 <el-table-column label="板块" width="130"><template #default="{ row }">{{ moduleName(row.moduleType) }}</template></el-table-column>
                 <el-table-column prop="lineNo" label="明细行" width="80" /><el-table-column prop="message" label="问题" />
                 <el-table-column label="操作" width="90"><template #default="{ row }"><el-button link type="primary" @click="selectModule(row.moduleType)">去处理</el-button></template></el-table-column>
               </el-table>
+              <TechnicalPriceSlips v-if="!productFeeScope && (!scope.includes('PRICE') || activeModule === 'PRICE')"
+                ref="priceSlips" :product-id="product.id" :expected-version="product.rowVersion"
+                :version-id="submissionId ? product.latestSubmittedVersionId : undefined"
+                :active="activeModule === 'PRICE'" :read-only="readOnly || trialModule || !!submissionId"
+                :disabled="busy || loading" />
               <el-alert v-if="cmsPower" title="CMS 辅料已含电费" description="无需补录真空炉用电或满炉数。其他资料按原流程提交。" type="success" :closable="false" show-icon />
               <el-alert v-else-if="coveredState" title="已有（来自BOM）" description="本模块材料及用量已随完整BOM提供，无需重复填写。已有待办仍按原流程提交。" type="success" :closable="false" show-icon />
               <component v-else-if="showForm" :is="formComponent" ref="formRef" :key="formKey" v-bind="formProps" @dirty="formDirty" @busy="formBusy" @input="invalidateInputs" @change.capture="queueInputCheck" @focusout="queueInputCheck" @click.capture="queueInputCheck" @saved="afterSave" @open-price="selectModule('PRICE')" />
-              <TechnicalDataEntryPreview v-else-if="readOnly && !submissionId && previewModules.includes(activeModule)" :row="previewRow" :module-type="activeModule" />
-              <el-empty v-else :description="readOnly ? '本板块尚未提交，当前为待处理。' : '请选择本人需要补录的板块。'" />
+              <TechnicalDataEntryPreview v-else-if="!slipsOnly && readOnly && !submissionId && previewModules.includes(activeModule)" :row="previewRow" :module-type="activeModule" />
+              <el-empty v-else-if="!slipsOnly" :description="readOnly ? '本板块尚未提交，当前为待处理。' : '请选择本人需要补录的板块。'" />
             </div>
           </div>
           <details v-if="workflow && !submissionId" class="progress-details"><summary>查看办理进度</summary><TechnicalDataApprovalPanel :task="task" :workflow="workflow" @changed="load" /></details>
         </template>
       </main>
-      <footer v-if="product && (editable || assignedDirectEntry)" class="product-actions">
+      <footer v-if="product && !slipsOnly && (editable || assignedDirectEntry)" class="product-actions">
         <span role="status" class="save-status" :class="{ unsaved: dirty }">{{ dirty ? '当前修改尚未保存' : formRef?.needsRelationCheck ? '待核实制造件关系' : formRef?.autoSaveBom ? (moduleDraftSaved ? 'BOM 已自动保存' : '引用或上传后自动保存') : coveredState ? '' : moduleDraftSaved ? '当前板块草稿已保存' : '当前板块尚未确认' }}</span>
         <div class="action-buttons">
           <el-button v-if="!assignedDirectEntry && activeStep > 0" :disabled="busy" @click="selectModule(visibleEditableScope[activeStep - 1])">上一步</el-button>
@@ -97,7 +102,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { fetchTechnicalDataTask, openTechnicalMaterialGaps, fetchTechnicalDataWorkflow, fetchTechnicalDataDocument, validateTechnicalDataTask, saveAdminTechnicalDataForQuote, checkTechnicalDataBomPrices, previewTechnicalData } from '../../api/technicalDataTasks'
-import { compressorPriceOnly, isDrawingRawAlert, isJjbFeeProfile, TECHNICAL_DATA_MODULES, moduleName as originalModuleName, findModule, canEditTechnicalModule, nextTechnicalModule, needsGalleryDraftReview, needsBomPriceCheck, isCompleteBomCovered } from '../../utils/technicalDataWorkbench'
+import { compressorPriceOnly, isDrawingRawAlert, isJjbFeeProfile, TECHNICAL_DATA_MODULES, moduleName as originalModuleName, findModule, canEditTechnicalModule, nextTechnicalModule, needsGalleryDraftReview, needsBomPriceCheck, isCompleteBomCovered, hasConfirmedTechnicalInput } from '../../utils/technicalDataWorkbench'
 import { currentTechnicalPresentation, startTechnicalSourceRefresh } from '../../utils/technicalDataCurrentSources'
 import { showErrorOnce } from '../../utils/errorHandler'
 import { matchesFeeTask } from '../../utils/quoteProductFeeEntry'
@@ -114,12 +119,14 @@ import TechnicalDataSolderForm from './TechnicalDataSolderForm.vue'
 import TechnicalDataSalaryForm from './TechnicalDataSalaryForm.vue'
 import TechnicalDataNetLossForm from './TechnicalDataNetLossForm.vue'
 import TechnicalDataPriceForm from './TechnicalDataPriceForm.vue'
+import TechnicalPriceSlips from './TechnicalPriceSlips.vue'
 
 
 const props = defineProps({ taskId: { type: [String, Number], required: true }, submissionId: String, adminDirect: Boolean, initialDrawingRevision: String, productFeeScope: Object })
 const emit = defineEmits(['close'])
 const route = useRoute()
-const task = ref(null), workflow = ref(null), loading = ref(false), busy = ref(false), dirty = ref(false)
+const task = ref(null), workflow = ref(null), loading = ref(false), formPending = ref(false), dirty = ref(false)
+const priceSlips = ref(null)
 const activeModule = ref(''), revision = ref(0), formRef = ref(null), validation = ref(null)
 const editorViewport = ref(null)
 watch(activeModule, () => editorViewport.value?.scrollTo(0, 0), { flush: 'post' })
@@ -127,6 +134,7 @@ const currentCheck = ref(null), sourceError = ref('')
 const inputPending = ref(false), checkingSources = ref(false)
 let sourceGeneration = 0, inputCheckTimer = null, lastInputKey = ''
 const confirmationReady = ref(false), confirming = ref(false), refreshError = ref('')
+const busy = computed(() => formPending.value || confirming.value || !!priceSlips.value?.uploading)
 let activePreview = null
 let generation = 0
 const assignedDirectEntry = computed(() => props.adminDirect && !props.submissionId
@@ -165,11 +173,31 @@ const editableScope = computed(() => readOnly.value ? [] : scope.value.filter(co
   || canEditTechnicalModule(workflow.value, code, findModule(product.value, code)?.moduleStatus)))
 const optionalMakeParts = computed(() => workflow.value?.canCorrectMakePartUsage
   && !readOnly.value && !props.submissionId && !props.productFeeScope)
-const visibleScope = computed(() => bomGroup(optionalMakeParts.value ? [...scope.value, 'MANUFACTURING'] : scope.value))
+// 批单只增加可查看的页签，不加入价格草稿、必填步骤或送审范围。
+const visibleScope = computed(() => {
+  const visible = [...scope.value]
+  if (optionalMakeParts.value) visible.push('MANUFACTURING')
+  if (priceSlips.value?.available && !visible.includes('PRICE')) visible.push('PRICE')
+  return bomGroup(visible)
+})
+const slipsOnly = computed(() => activeModule.value === 'PRICE' && !scope.value.includes('PRICE'))
 const visibleEditableScope = computed(() => bomGroup(editableScope.value))
 const activeStep = computed(() => visibleEditableScope.value.indexOf(activeModule.value))
 const nextModule = computed(() => visibleEditableScope.value[activeStep.value + 1])
-const currentMissing = computed(() => props.submissionId ? [] : bomGroup((currentCheck.value?.modules || [])
+// 公共来源恢复或预览通过，不代表本人已经保存本轮必办资料。价格已齐时仍保留财务结论。
+const editorModules = computed(() => (currentCheck.value?.modules || []).map(current => {
+  if (!current.editable || !editableScope.value.includes(current.type)) return current
+  if (current.type === 'NET_LOSS' && formRef.value?.needsPublicConfirmation
+    && (current.state === 'AVAILABLE' || current.reasonCode === 'SAVED_INPUT_INVALID')) {
+    return { ...current, state: 'MISSING', reasonCode: 'SAVED_INPUT_NEEDS_SAVE', message: '请核对下方公共净损失率并保存' }
+  }
+  if (!(current.state === 'INPUT_COMPLETE' || current.state === 'AVAILABLE' && current.type !== 'PRICE')) return current
+  const saved = findModule(product.value, current.type)
+  if (!saved?.required || hasCmsPower(saved) || hasConfirmedTechnicalInput(saved)) return current
+  return { ...current, state: 'MISSING', reasonCode: 'SAVED_INPUT_NEEDS_SAVE',
+    message: `本次任务的${originalModuleName(current.type)}尚未保存，请核对后保存` }
+}))
+const currentMissing = computed(() => props.submissionId ? [] : bomGroup(editorModules.value
   .filter(module => module.state === 'MISSING' && (readOnly.value || editableScope.value.includes(module.type)))
   .map(module => module.type)))
 const pendingScrap = computed(() => !props.submissionId && currentCheck.value?.bom?.scrapGaps?.[0])
@@ -178,7 +206,7 @@ const priceWait = computed(() => {
   if (props.submissionId || readOnly.value || !['UPLOAD', 'REFERENCE'].includes(checked?.bom?.source)) return ''
   return checked.modules?.find(module => module.type === 'PRICE' && module.state === 'WAITING')?.message || ''
 })
-const currentModule = computed(() => props.submissionId ? null : currentCheck.value?.modules?.find(module => module.type === (activeModule.value === 'BOM' ? 'DRAWING_BOM' : activeModule.value)))
+const currentModule = computed(() => props.submissionId ? null : editorModules.value.find(module => module.type === (activeModule.value === 'BOM' ? 'DRAWING_BOM' : activeModule.value)))
 const rawIssueInForm = computed(() => activeModule.value === 'BOM' && editableScope.value.includes('MANUFACTURING')
   && !hasCompleteBom(product.value) && product.value?.supplementContent?.manufacturing?.items?.some(row =>
     isDrawingRawAlert(currentModule.value?.message, row)))
@@ -189,12 +217,13 @@ const coveredState = computed(() => cmsPower.value || isCompleteBomCovered(activ
   && scope.value.filter(isBomModule).length > 0 && scope.value.filter(isBomModule).every(code => isCompleteBomCovered(findModule(product.value, code))))
 const returnedDraft = computed(() => activeState.value?.moduleStatus === 'RETURNED' && activeState.value.currentVersionId != null)
 const moduleDraftSaved = computed(() => {
+  if (formRef.value?.needsPublicConfirmation) return false
   const modules = (activeModule.value === 'BOM' ? editableScope.value.filter(isBomModule) : [activeModule.value])
     .map(code => findModule(product.value, code))
   // 退回时已恢复上次资料。未改动可逐步查看，是否可提交由工作台复核。
+  if (!returnedDraft.value && currentModule.value?.reasonCode === 'SAVED_INPUT_INVALID') return false
   if (activeModule.value === 'PROFILE' && !returnedDraft.value && product.value?.profile?.plateMaterial?.sourceChanged) return false
-  return modules.length > 0 && modules.every(module => isCompleteBomCovered(module) || module?.currentVersionId != null
-    && ['READY', 'EDITING', 'RETURNED'].includes(module.moduleStatus))
+  return modules.length > 0 && modules.every(hasConfirmedTechnicalInput)
 })
 const needsSave = computed(() => !coveredState.value && (dirty.value || formRef.value?.needsRelationCheck || !moduleDraftSaved.value))
 const nextActionLabel = computed(() => {
@@ -214,7 +243,7 @@ function tabNeedsInput(code) {
   return (code === 'BOM' ? BOM_MODULE_CODES : [code]).some(type => {
     const saved = findModule(product.value, type)
     if (!saved?.required || hasCmsPower(saved) || isCompleteBomCovered(saved) || ['FROZEN', 'SUBMITTED', 'APPROVED'].includes(saved.moduleStatus)) return false
-    const current = currentCheck.value?.modules?.find(module => module.type === type)
+    const current = editorModules.value.find(module => module.type === type)
     return current ? current.state === 'MISSING' : ['PENDING', 'EDITING', 'RETURNED'].includes(saved.moduleStatus)
   })
 }
@@ -230,7 +259,7 @@ function canTryModule(code) {
 const manufacturingTrial = computed(() => canTryModule('MANUFACTURING'))
 const trialModule = computed(() => activeModule.value === 'BOM' ? manufacturingTrial.value
   : ['PROFILE', 'AUXILIARY', 'SOLDER', 'PACKAGE', 'NET_LOSS', 'PRICE'].includes(activeModule.value) && canTryModule(activeModule.value))
-const showForm = computed(() => !!formComponent.value && (activeModule.value === 'BOM' || !!activeState.value && (!readOnly.value || trialModule.value || financePackage.value || activeState.value.currentVersionId != null)))
+const showForm = computed(() => !slipsOnly.value && !!formComponent.value && (activeModule.value === 'BOM' || !!activeState.value && (!readOnly.value || trialModule.value || financePackage.value || activeState.value.currentVersionId != null)))
 const forms = { PROFILE: TechnicalDataProfileForm, BOM: TechnicalDataBomForm, PACKAGE: TechnicalDataPackageForm, AUXILIARY: TechnicalDataAuxiliaryForm, SOLDER: TechnicalDataSolderForm, SALARY: TechnicalDataSalaryForm, NET_LOSS: TechnicalDataNetLossForm, PRICE: TechnicalDataPriceForm }
 const formComponent = computed(() => forms[activeModule.value])
 function viewVersion(module) {
@@ -267,12 +296,13 @@ const formKey = computed(() => `${props.taskId}:${activeModule.value}:${props.su
 
 function moduleName(code) { return isBomModule(code) ? 'BOM补录' : originalModuleName(code) }
 function moduleStatus(code) {
+  if (code === 'PRICE' && !scope.value.includes('PRICE') && priceSlips.value?.available) return '价格批单'
   if (code === 'BOM' && optionalMakeParts.value) return '已有用料，可按需修改'
   if (code === 'BOM' && formRef.value?.needsRelationCheck) return '制造件关系待核实'
   const saved = findModule(product.value, code)
   if (!props.submissionId && !['FROZEN', 'SUBMITTED', 'APPROVED'].includes(saved?.moduleStatus) && (inputPending.value || checkingSources.value)) return '待检查'
   if (sourceError.value && !props.submissionId && !['FROZEN', 'SUBMITTED', 'APPROVED'].includes(saved?.moduleStatus)) return '检查失败'
-  const current = !props.submissionId && !['FROZEN', 'SUBMITTED', 'APPROVED'].includes(saved?.moduleStatus) && currentCheck.value?.modules?.find(module => module.type === code)
+  const current = !props.submissionId && !['FROZEN', 'SUBMITTED', 'APPROVED'].includes(saved?.moduleStatus) && editorModules.value.find(module => module.type === code)
   if (code === 'PRICE' && pendingScrap.value && ['AVAILABLE', 'INPUT_COMPLETE'].includes(current?.state)) return '待确认回收废料'
   if (code === 'BOM' && pendingScrap.value) return '回收废料待确认'
   if (current?.reasonCode === 'BOM_SCRAP_REQUIRED') return '回收废料待确认'
@@ -329,7 +359,7 @@ async function load(autoCheck = true, reconcileGaps = false, fresh = false) {
     task.value = visibleTask; workflow.value = state; refreshError.value = ''
     // 通过链接重开时，列表权限可能晚于草稿返回。此处只记录草稿状态，提交仍核实 directEntry。
     confirmationReady.value = (directEntry.value || visibleTask.taskStatus === 'UNASSIGNED') && editableScope.value.length > 0
-      && editableScope.value.every(code => ['READY', 'RETURNED'].includes(findModule(product.value, code)?.moduleStatus))
+      && editableScope.value.every(code => hasConfirmedTechnicalInput(findModule(product.value, code)))
     if (financeOnly && !props.submissionId && !activeModule.value && !route.query.module) activeModule.value = 'PACKAGE'
     if (!visibleScope.value.includes(activeModule.value)) {
       const requested = props.productFeeScope ? 'PROFILE' : isBomModule(route.query.module) ? 'BOM' : route.query.module
@@ -394,7 +424,7 @@ function invalidateInputs() {
 }
 function formDirty(value) { dirty.value = value; if (value) invalidateInputs() }
 function formBusy(value) {
-  busy.value = value
+  formPending.value = value
   if (!value) { queueInputCheck(); return }
   // 切换模块取数和下载原表也会上报忙碌。没有新输入或在途检查时保留上次结果。
   if (!dirty.value && !inputPending.value && !checkingSources.value) return
@@ -403,6 +433,8 @@ function formBusy(value) {
   confirmationReady.value = false
 }
 function queueInputCheck() {
+  // 保存后产品已换版，等待复核时不再展示旧版的待填和查价提示。
+  if (currentCheck.value?.identity?.productVersion < product.value?.rowVersion) inputPending.value = true
   clearTimeout(inputCheckTimer)
   inputCheckTimer = setTimeout(() => {
     if (!busy.value && product.value && !props.submissionId) void refreshSources(false)
@@ -450,6 +482,7 @@ async function reloadCmsSources() {
   }
 }
 async function refresh() {
+  priceSlips.value?.refresh()
   if (!dirty.value && !busy.value && await load(false, true) !== false) {
     if (formRef.value?.refresh) await formRef.value.refresh()
     else revision.value++
@@ -479,11 +512,8 @@ async function afterSave({ next = false, expectedVersion, bom } = {}) {
   }
   if (!task.value) return
   if (!next) { void refreshSources(); return }
-  if (activeModule.value === 'BOM' && editableScope.value.filter(isBomModule).some(code => {
-    const row = findModule(product.value, code)
-    if (row?.moduleStatus === 'RETURNED') return row.currentVersionId == null
-    return !['READY', 'SUBMITTED', 'APPROVED', 'FROZEN'].includes(row?.moduleStatus)
-  })) {
+  if (activeModule.value === 'BOM' && editableScope.value.filter(isBomModule)
+      .some(code => !hasConfirmedTechnicalInput(findModule(product.value, code)))) {
     void refreshSources()
     ElMessage.info('BOM资料已保存，请继续处理本模块中尚未补齐的节点')
     return
@@ -523,6 +553,22 @@ async function afterSave({ next = false, expectedVersion, bom } = {}) {
   await sourceRefresh.check()
   if (!stillCurrent()) return
   if (nextModule.value) { activeModule.value = nextModule.value; return }
+  const unfinished = editableScope.value.find(code => {
+    const row = findModule(product.value, code)
+    if (!row?.required) return false
+    if (!hasConfirmedTechnicalInput(row)) return true
+    return row.moduleStatus === 'READY' && !isCompleteBomCovered(row)
+      && currentCheck.value?.modules?.some(item => item.type === code && item.reasonCode === 'SAVED_INPUT_INVALID')
+  })
+  if (unfinished) {
+    activeModule.value = isBomModule(unfinished) ? 'BOM' : unfinished
+    confirmationReady.value = false
+    validation.value = null
+    lastInputKey = ''
+    queueInputCheck()
+    ElMessage.warning('请先核对并保存' + moduleName(activeModule.value))
+    return
+  }
   try {
     if (directEntry.value) {
       const result = await validateTechnicalDataTask(savedTask)
@@ -548,7 +594,7 @@ async function afterSave({ next = false, expectedVersion, bom } = {}) {
 async function confirmSave() {
   if (!directEntry.value || !assignedDirectEntry.value && !confirmationReady.value
       || loading.value || dirty.value || busy.value || confirming.value || !task.value) return
-  confirming.value = true; busy.value = true
+  confirming.value = true
   try {
     const fee = props.productFeeScope
     const result = fee
@@ -560,7 +606,7 @@ async function confirmSave() {
     ElMessage.success('补录已提交生效，可用于报价核算')
     emit('close')
   } catch (cause) { showErrorOnce(cause, '提交补录失败，已保存的草稿仍保留') }
-  finally { confirming.value = false; busy.value = false }
+  finally { confirming.value = false }
 }
 async function close() { if (await mayLeave()) emit('close') }
 function beforeUnload(event) { if (dirty.value || busy.value) { event.preventDefault(); event.returnValue = '' } }

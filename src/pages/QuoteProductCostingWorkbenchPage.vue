@@ -169,7 +169,7 @@
       </template>
     </el-dialog>
 
-    <AuxiliaryClassificationPanel v-if="!historyViewMode" :oa-no="oaNo" :item-id="itemId" :month="displayedPeriodMonth" :readonly="historyViewMode" :revision="classificationRevision" @classified="refreshWorkbench" />
+    <AuxiliaryClassificationPanel v-if="!historyViewMode" ref="classificationPanel" :oa-no="oaNo" :item-id="itemId" :month="displayedPeriodMonth" :readonly="historyViewMode" :revision="classificationRevision" @classified="refreshWorkbench" />
 
     <DrawingVerificationPanel ref="drawingPanel" v-if="item.id && !item.oemCompressor && !historyViewMode && /^\d{4}-\d{2}$/.test(displayedPeriodMonth)" :oa-no="oaNo" :item-id="itemId"
       :accounting-month="displayedPeriodMonth" :readonly="!quotationWritesAllowed || header.oaWorkflow?.canCost === false || costRunActionLoading || hasRunningCostVersion"
@@ -1182,7 +1182,7 @@
 
             <div v-if="!historyViewMode" class="condition-list">
               <el-tag :type="canStartCostRun ? 'success' : 'warning'" effect="plain">
-                {{ canStartCostRun ? '可以核算' : '暂不可核算' }}
+                {{ auxiliaryClassificationNotice?.label || (canStartCostRun ? '可以核算' : '暂不可核算') }}
               </el-tag>
               <el-tag type="info" effect="plain">
                 核算成功后自动生成正式版本
@@ -1195,7 +1195,7 @@
                 数据质量：{{ displayedCostVersion.dataQualityStatus === 'COMPLETE' ? '完整' : '有警告' }}
               </el-tag>
               <el-tag
-                v-for="reason in costRun.blockingReasons || []"
+                v-for="reason in costRunConditionReasons"
                 :key="reason"
                 type="danger"
                 effect="plain"
@@ -1565,6 +1565,7 @@ async function onDrawingState(workspace) {
 const historyResultLabel = computed(() => (
   route.query.historyResultKind === 'recalculation' ? '报价重新核算结果' : '原报价结果'
 ))
+const classificationPanel = ref(null)
 const classificationRevision = ref(0)
 const loading = ref(false)
 const readingProductBom = ref(false)
@@ -2031,6 +2032,7 @@ const costRunBlockingText = computed(() => {
   if (costRunRepriceLocked.value) {
     return repriceLockMessage
   }
+  if (auxiliaryClassificationNotice.value) return auxiliaryClassificationNotice.value.message
   if (technicalBlockMessage.value) return technicalBlockMessage.value
   if (pendingTechnicalBom.value) return pendingTechnicalBom.value.message
   const reasons = costRun.value.blockingReasons || []
@@ -2060,6 +2062,28 @@ const hasStaleCostVersion = computed(() => costRunVersions.value.some((row) => r
 const approvedBomReady = computed(() => technicalPricePreview.value && checkedCurrentPrices.value
   && costingWorkspace.value.workspaceStatus === 'BOM_READY' && !costRunRepriceLocked.value
   && !currentSuccessVersion.value?.id)
+// 上传辅料的财务归类独立于技术补录，以本单本款当月的归类面板为准。
+const auxiliaryClassificationNotice = computed(() => {
+  const status = classificationPanel.value?.status
+  if (!['PENDING', 'CLASSIFIED'].includes(status) || historyViewMode.value || currentSuccessVersion.value?.id
+      || costRunRepriceLocked.value || materialState.value?.canCost === false || supplement.value?.status !== 'SUBMITTED') return null
+  const workspace = workbench.value.costingWorkspace
+  if (workspace?.lastErrorCode && workspace.lastErrorCode !== 'TECH_DATA_AUXILIARY_CLASSIFICATION_MISSING') return null
+  if (!approvedBomReady.value && !(submittedGapResolved.value && workspace?.workspaceStatus === 'WAIT_TECH_DATA')) return null
+  if (status === 'CLASSIFIED') {
+    // 归类已确认，核算前工作台仍保留上一次的归类缺口。
+    return workspace?.lastErrorCode === 'TECH_DATA_AUXILIARY_CLASSIFICATION_MISSING'
+      ? { label: '待核算', type: 'info', summary: '辅料已归类，待核算', message: '辅料已归类，请点击“核算本产品”重新检查并核算。' }
+      : null
+  }
+  return { label: '待财务归类', type: 'warning', summary: '辅料待财务归类', message: '请由财务在上方“辅料归类”中确认二级科目，再核算本产品。' }
+})
+const costRunConditionReasons = computed(() => {
+  const reasons = costRun.value.blockingReasons || []
+  return auxiliaryClassificationNotice.value
+    ? reasons.filter(reason => reason !== '请先完成技术补录，再生成最终价格')
+    : reasons
+})
 // 首次核算前，正式价格批次尚未创建。步骤提示与页头使用同一次补录试算结果。
 const technicalBomSteps = computed(() => {
   if (historyViewMode.value || hasRunningCostVersion.value || costRunActionLoading.value) return {}
@@ -2073,11 +2097,12 @@ const technicalBomSteps = computed(() => {
     if (!currentPriceSourceGapCount()) steps.PRICE_PREPARE = wait
     return steps
   }
-  if (!approvedBomReady.value) return {}
+  const costStep = auxiliaryClassificationNotice.value
+  if (!approvedBomReady.value) return costStep ? { COST_RUN: costStep } : {}
   return {
     PRICE_SOURCE_SUPPLEMENT: { label: '已齐全', type: 'success' },
     PRICE_PREPARE: { label: '已试算', type: 'success' },
-    COST_RUN: { label: '可核算', type: 'success' },
+    COST_RUN: costStep || { label: '可核算', type: 'success' },
   }
 })
 const currentCostingBlockText = computed(() => acceptedDrawingReady.value || approvedBomReady.value
@@ -2283,6 +2308,7 @@ const costingStatusSummary = computed(() => {
   if (drawingPreparation.value.phase) return drawingPreparation.value.phaseLabel
   if (materialState.value?.canCost === false) return supplement.value?.status === 'WAIT_APPROVAL' ? '待领导审批' : '暂不能核算'
   if (costingWorkspace.value.canRecheckSupplement) return costingWorkspace.value.lastErrorMessage
+  if (auxiliaryClassificationNotice.value) return auxiliaryClassificationNotice.value.summary
   if (acceptedDrawingReady.value || approvedBomReady.value) return '补录资料已生效，可核算本产品'
   if (acceptedDrawing.value && !costRunRepriceLocked.value && isWaitingForBom())
     return drawingMaterialError.value ? '补录资料已生效，取价检查失败' : '补录资料已生效，待核对取价'

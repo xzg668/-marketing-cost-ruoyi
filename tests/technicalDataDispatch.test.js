@@ -446,3 +446,31 @@ test('只查一次时不后台重试，登录过期或权限不足直接停止�
   assert.equal((await endpoint('key-2')).status, 'PENDING')
   assert.equal(calls.length, 1)
 })
+
+for (const status of ['SUCCESS', 'REJECTED', 'PENDING']) {
+  test(`上次分派未确认时换人要先查旧编号，${status} 不得把上次结果当成新分工`, async () => {
+    const first = await mount(async () => ({ oaResult: { status: 'PENDING' } }), [a])
+    const lookups = []
+    const next = await mount(async () => ({ oaResult: { status: 'SUCCESS' } }), [b], 1, [], 'HOUSEHOLD', {}, async id => {
+      lookups.push(id)
+      return { status: lookups.length === 1 ? status : 'SUCCESS', message: '上次分派结果' }
+    })
+    try {
+      await first.state.publish()
+      const [[key, pending]] = first.storage
+      next.storage.set(key, pending)
+      await next.state.publish()
+      assert.equal(next.sent.length, 0)
+      assert.deepEqual(lookups, [first.sent[0].requestId])
+      if (status !== 'SUCCESS') assert.match(next.state.error, /本次修改未发送/)
+      if (status === 'PENDING') {
+        assert.equal(next.storage.get(key), pending)
+        await next.state.lookup()
+        assert.deepEqual(lookups, Array(2).fill(first.sent[0].requestId))
+      }
+      if (status !== 'REJECTED') assert.match(next.events.find(event => event[0] === 'message')[1], /上次分派.*本次修改未发送/)
+      assert.equal(next.storage.size, 0)
+      assert.equal(next.sent.length, 0)
+    } finally { first.app.unmount(); next.app.unmount() }
+  })
+}

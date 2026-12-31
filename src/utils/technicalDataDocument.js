@@ -40,8 +40,11 @@ export function technicalSubmissionMessage(document, userId) {
     })
     if (pending) return (pending.products[0].materialNo || '本产品') + ' 查价未完成。可继续修改，保存后点“检查价格”。'
   }
-  if (Object.keys(document.progress?.issues || {}).length && !['PREPARED', 'SENDING', 'UNKNOWN', 'OA_ACCEPTED'].includes(result?.status)) {
-    return '有产品未通过校验，请按对应产品的提示修改并保存。'
+  if (!['PREPARED', 'SENDING', 'UNKNOWN', 'OA_ACCEPTED'].includes(result?.status)) {
+    // 分派等整款办理提示没有可填写的模块，直接呈现服务端给出的后续操作。
+    const notice = Object.values(document.progress?.pendingInputs || {}).flat().find(input => !input.moduleType && input.message)
+    if (notice) return notice.message
+    if (Object.keys(document.progress?.issues || {}).length) return '有产品未通过校验，请按对应产品的提示修改并保存。'
   }
   if (document.hasAdditions && ['SUCCESS', 'RETURNED'].includes(result?.status)) {
     return document.canSubmit ? '本轮资料已补齐，可以确认提交。未修改的资料沿用原内容。'

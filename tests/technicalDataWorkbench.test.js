@@ -245,7 +245,7 @@ test('填写包装费总额后，已保存或已提交的摘要不再提示子�
 test('继续补录优先纠正可编辑的旧图号，不向价格页发送无效用料，改正后恢复正常检查', () => {
   const row = { parentMaterialNo: '203860045', rawMaterialNo: 'PEVS-1101',
     evidence: { parentDrawingNo: 'PEVS-1101', materialBasis: 'SPEC' } }
-  const part = { moduleType: 'MANUFACTURING', required: true, moduleStatus: 'READY', requirementReasonCode: 'DRAWING_SUPPLY_NEEDED' }
+  const part = { moduleType: 'MANUFACTURING', required: true, moduleStatus: 'READY', currentVersionId: 13, requirementReasonCode: 'DRAWING_SUPPLY_NEEDED' }
   const product = { modules: [part,
     { moduleType: 'PRICE', required: true, moduleStatus: 'PENDING', requirementReasonCode: 'TECHNICAL_BOM_PRICE_FAILED' }],
     supplementContent: { manufacturing: { items: [row] } } }
@@ -319,5 +319,22 @@ test('024 的价格未分派且上次检查失败，只改其他资料也会用�
   product.modules.push({ ...raw, moduleType: 'DRAWING_BOM' }, { ...raw, moduleType: 'AUXILIARY' })
   assert.equal(needsBomPriceCheck(product, ['AUXILIARY']), true)
   product.modules.at(-1).moduleStatus = 'EDITING'
+  assert.equal(needsBomPriceCheck(product, ['AUXILIARY']), false)
+})
+
+test('旧价格只读快照不妨碍本轮已保存的辅料重查，本轮送审中仍然只读', () => {
+  const aux = { moduleType: 'AUXILIARY', required: true, moduleStatus: 'READY', currentVersionId: 399 }
+  const price = { moduleType: 'PRICE', required: false, moduleStatus: 'SUBMITTED', currentVersionId: 416,
+    requirementReasonCode: 'TECHNICAL_BOM_PRICE_FAILED' }
+  const product = { modules: [aux, price], supplementContent: { technicalBom: { mode: 'REFERENCE' } } }
+  assert.equal(needsBomPriceCheck(product, ['AUXILIARY']), true)
+  assert.equal(needsBomPriceCheck(product, ['PROFILE']), false)
+  price.moduleStatus = 'RETURNED'
+  assert.equal(needsBomPriceCheck(product, ['AUXILIARY']), true)
+  aux.moduleStatus = 'EDITING'
+  assert.equal(needsBomPriceCheck(product, ['AUXILIARY']), false)
+  aux.moduleStatus = 'READY'
+  price.moduleStatus = 'SUBMITTED'
+  price.required = true
   assert.equal(needsBomPriceCheck(product, ['AUXILIARY']), false)
 })

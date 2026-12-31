@@ -22,7 +22,7 @@
           <p v-else class="hint">{{ mode === 'MANUAL' ? '新增焊料' : mode === 'UPLOAD' ? '上传焊料表' : '参考焊料' }} · 只读</p>
           <TechnicalMaterialUpload v-if="canEdit && mode === 'UPLOAD'" type="SOLDER" :disabled="busy"
             :has-entries="Boolean(form.items.length)" :import-file="importFile">
-            <template #instructions>按单件产品填写焊料用量，单位为公斤（kg）。</template>
+            <template #instructions>焊料料号、单件用量、单位必填。用量须大于 0，单位填 kg。</template>
           </TechnicalMaterialUpload>
           <template v-if="mode === 'REFERENCE'">
             <TechnicalReferenceSearch v-if="canEdit || previewData" label="焊料" placeholder="参考成品料号 / 型号"

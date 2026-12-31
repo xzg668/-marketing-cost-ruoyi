@@ -1,9 +1,23 @@
 import { computed, reactive, shallowRef, watch } from 'vue'
 import { technicalDataPersonLabel, technicalPersonKey } from '../utils/technicalDataPeople.js'
-import { canDispatchWorkbenchRow } from '../utils/technicalDataWorkbench.js'
+import { canDispatchWorkbenchRow, canReturnRow, workbenchRowKey } from '../utils/technicalDataWorkbench.js'
 
 // 同一料号可能有多行。翻页或刷新清单换了行对象，也按本单、本月的产品明细保留分工。
 const itemKey = row => JSON.stringify([row.oaNo, row.accountingMonth, row.product.oaFormItemId])
+
+// 表格跨页保留的是旧行。只取消已证实不再适用的勾选，未读到的其他页不能推断为已失效。
+export function outdatedSelections(selected, records, total) {
+  const currentRows = new Map(records.map(row => [itemKey(row), row]))
+  return selected.filter(row => {
+    const current = currentRows.get(itemKey(row))
+    if (!current) return records.length === total
+    return workbenchRowKey(current) !== workbenchRowKey(row)
+      || current.redispatchRecipientId !== row.redispatchRecipientId
+      || current.assigneeUserId !== row.assigneeUserId
+      || canDispatchWorkbenchRow(current) !== canDispatchWorkbenchRow(row)
+      || canReturnRow(current) !== canReturnRow(row)
+  })
+}
 
 const needsDispatch = row => row.taskStatus === 'UNASSIGNED' && canDispatchWorkbenchRow(row)
 

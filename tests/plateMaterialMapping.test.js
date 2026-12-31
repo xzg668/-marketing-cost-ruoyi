@@ -1,9 +1,25 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import * as XLSX from 'xlsx'
+import { workbookDefinitions } from '../src/utils/workbookCatalog.js'
+import { createWorkbook } from '../src/utils/workbookTransfer.js'
 import { mappingPayload, canConfirmMappingImport } from '../src/pages/plateMaterialMappingUtils.js'
 
 const options = ['水氟SUS304', '水氟316L', '氟氟SUS304', '氟氟316L', '水水SUS304', '水水316L']
 describe('型号材质维护边界', () => {
+  it('模板和导出保留原表头位置，填写说明明确 B、C 必填及完整材质名称', () => {
+    const template = createWorkbook(XLSX, workbookDefinitions.plate, [], true)
+    const exported = createWorkbook(XLSX, workbookDefinitions.plate, [{ normalizedModel: '0000357', plateMaterial: options[0] }])
+    const headers = ['序号', '产品型号', '产品应用材质']
+    assert.deepEqual(XLSX.utils.sheet_to_json(template.Sheets.提供财务, { header: 1 })[1], headers)
+    assert.deepEqual(XLSX.utils.sheet_to_json(exported.Sheets.提供财务, { header: 1 })[0], headers)
+    assert.equal(exported.Sheets.提供财务.B2.v, '0000357')
+    const guide = XLSX.utils.sheet_to_csv(template.Sheets.填写说明)
+    assert.match(guide, /第 3 行起连续填写/)
+    assert.match(guide, /产品型号,B 列必填/)
+    assert.match(guide, /产品应用材质,C 列必填/)
+    assert.ok(guide.includes(options.join('、')))
+  })
   it('六种完整材质允许保存，缺 L 及空值拒绝', () => {
     for (const plateMaterial of options) assert.equal(mappingPayload({ model: 'B12-8H-V20', plateMaterial }, null, options).plateMaterial, plateMaterial)
     for (const plateMaterial of ['', '水水316', '316L', '水水316L ']) assert.throws(() => mappingPayload({ model: 'B12', plateMaterial }, null, options))

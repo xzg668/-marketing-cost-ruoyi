@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { findModule, isCompleteBomCovered, needsGalleryDraftReview } from '../src/utils/technicalDataWorkbench.js'
+import { findModule, isCompleteBomCovered, hasConfirmedTechnicalInput, needsGalleryDraftReview, moduleName as originalModuleName, TECHNICAL_DATA_MODULES } from '../src/utils/technicalDataWorkbench.js'
+import { bomGroup, BOM_MODULE_CODES } from '../src/utils/technicalBomWorkbench.js'
 import { readFileSync } from 'node:fs'
 import { parse, babelParse } from '@vue/compiler-sfc'
 const ref = value => ({ value })
@@ -24,7 +25,7 @@ function harness(focus, overrides = {}) {
   const calls = [], deps = { sourceRefresh: { check: async () => {} }, generation: 0, loading: ref(false), accessDenied: ref(false), documentError: ref(''), persistState() {},
     route: { params: {} }, productFeeReturn: ref(null), fixedSubmission: ref(''), isEntry: ref(false), scopedOaNo: ref(focus ? 'OA-1' : ''),
     scopedItemId: ref(focus ? '19' : ''), scopedMonth: ref(focus ? '2026-11' : ''), fixedMonth: ref(focus ? '2026-11' : ''),
-    filters: { taskStatus: '', accountingMonth: '2026-10', keyword: '', current: 1 }, completeDispatchList: ref(false),
+    appliedKeyword: ref(''), filters: { taskStatus: '', accountingMonth: '2026-10', keyword: '', current: 1 }, completeDispatchList: ref(false),
     workbenchTable: ref(null), clearPlan() {}, records: ref([]), total: ref(0), summary: ref({}), canViewSupplementOverview: ref(false), selected: ref([]), personalDocuments: ref([]),
     fetchTechnicalDataProducts: async params => { calls.push(params); return { records: [{ product: { oaFormItemId: 19 } }], total: 1, summary: { total: 1 }, canViewSupplementOverview: true } },
     showErrorOnce: failure => { throw failure }, emptySummary: () => ({}), ...overrides }
@@ -89,6 +90,20 @@ test('分派提醒跟随已查询的清单，手动删掉关键词还未查询�
   const focused = harness(true)
   await focused.load()
   assert.equal(focused.deps.completeDispatchList.value, false)
+})
+
+test('翻页与整单检查结束后的自动刷新只沿用已经查询的关键词', async () => {
+  const { deps, calls, load } = harness(false)
+  deps.filters.keyword = '  产品甲  '
+  await load()
+  deps.filters.keyword = '产品乙'
+  deps.filters.current = 2
+  await load(true, true)
+  await load(false, true)
+  assert.deepEqual(calls.map(q => [q.current, q.keyword]), [[1, '产品甲'], [2, '产品甲'], [2, '产品甲']])
+  deps.filters.current = 1
+  await load()
+  assert.equal(calls.at(-1).keyword, '产品乙')
 })
 
 test('翻页保留已勾选的产品和分工，工作台刷新一起清空', async () => {
@@ -161,7 +176,7 @@ function openAssignedEditor({ lookup, reconcile }) {
     editableScope: ref(['AUXILIARY']), product: ref(detail.products[0]),
     findModule: (product, code) => product.modules.find(m => m.moduleType === code),
     visibleScope: ref(['AUXILIARY']), fetchTechnicalDataTask: lookup || (async () => detail),
-    fetchTechnicalDataWorkflow: async () => state, openTechnicalMaterialGaps: reconcile, needsGalleryDraftReview,
+    fetchTechnicalDataWorkflow: async () => state, openTechnicalMaterialGaps: reconcile, needsGalleryDraftReview, hasConfirmedTechnicalInput,
     showErrorOnce: error => errors.push(error) }
   const load = new Function(...Object.keys(deps), `${functions('../src/components/technical-data/TechnicalDataProductEditor.vue', ['load'])}; return load`)(...Object.values(deps))
   return { load, deps, detail, state, errors }
@@ -308,18 +323,57 @@ test('旧图库任务上次已查价，进入本人草稿时仍要核对焊料�
   assert.equal(checks, 1)
 })
 
-test('退回可继续沿用原提交，改过、缺草稿或首次板片材质有变化时要求保存', () => {
+function stepAction(module, active, plateMaterial = {}) {
   const source = parse(readFileSync(new URL('../src/components/technical-data/TechnicalDataProductEditor.vue', import.meta.url), 'utf8')).descriptor.scriptSetup.content
   const decisions = babelParse(source, { sourceType: 'module' }).program.body
     .filter(node => node.declarations?.some(d => ['returnedDraft', 'moduleDraftSaved', 'needsSave', 'nextActionLabel'].includes(d.id.name)))
     .map(node => source.slice(node.start, node.end)).join('\n')
+  const deps = { computed: fn => ({ get value() { return fn() } }), findModule, hasConfirmedTechnicalInput,
+    activeState: ref(module), currentModule: ref(null), activeModule: ref(active), product: ref({ modules: [module], profile: { plateMaterial } }),
+    directEntry: ref(false), editableScope: ref([module.moduleType]), dirty: ref(false), nextModule: ref(null),
+    isBomModule: type => ['DRAWING_BOM', 'MANUFACTURING'].includes(type),
+    coveredState: { get value() { return isCompleteBomCovered(module) } }, formRef: ref({}) }
+  const action = new Function(...Object.keys(deps), decisions + ';return nextActionLabel')(...Object.values(deps))
+  return { action, deps }
+}
+
+test('002 辅料等已失效的 BOM 引用不能藏起输入框，原草稿没有改动也要保存再继续', () => {
+  for (const moduleType of ['AUXILIARY', 'SOLDER', 'PACKAGE']) {
+    const module = { moduleType, required: true, moduleStatus: 'EDITING', currentVersionId: 399,
+      requirementReasonCode: 'TECH_BOM_COVERED', sourceAvailability: 'MISSING' }
+    const { action, deps } = stepAction(module, moduleType)
+    deps.nextModule.value = 'SALARY'
+    assert.equal(isCompleteBomCovered(module), false)
+    assert.equal(action.value, '保存并下一步')
+    module.moduleStatus = 'READY'
+    assert.equal(isCompleteBomCovered(module), true)
+    assert.equal(action.value, '下一步')
+    module.moduleStatus = 'PENDING'
+    module.currentVersionId = null
+    assert.equal(isCompleteBomCovered(module), false)
+    assert.equal(action.value, '保存并下一步')
+  }
+})
+
+test('九个板块有草稿仍在填写中时不能跳过保存，就绪及未改退回资料可以直接继续', () => {
+  for (const type of ['PROFILE','DRAWING_BOM','MANUFACTURING','PACKAGE','AUXILIARY','SOLDER','SALARY','NET_LOSS','PRICE']) {
+    const active = ['DRAWING_BOM','MANUFACTURING'].includes(type) ? 'BOM' : type
+    const module = { moduleType: type, required: true, currentVersionId: 399, moduleStatus: 'EDITING' }
+    const { action, deps } = stepAction(module, active)
+    assert.equal(action.value, '保存并返回列表', type)
+    deps.nextModule.value = 'NEXT'
+    assert.equal(action.value, '保存并下一步', type)
+    for (const status of ['READY','RETURNED']) {
+      module.moduleStatus = status
+      assert.equal(action.value, '下一步', type)
+    }
+  }
+})
+
+test('退回可继续沿用原提交，改过、缺草稿或首次板片材质有变化时要求保存', () => {
   const module = { moduleType: 'PROFILE', moduleStatus: 'RETURNED', currentVersionId: 14 }
   const plateMaterial = { sourceChanged: false }
-  const deps = { computed: fn => ({ get value() { return fn() } }), findModule, isCompleteBomCovered,
-    activeState: ref(module), activeModule: ref('PROFILE'), product: ref({ modules: [module], profile: { plateMaterial } }),
-    directEntry: ref(false), editableScope: ref(['PROFILE']), dirty: ref(false), nextModule: ref(null),
-    coveredState: ref(false), formRef: ref({}) }
-  const action = new Function(...Object.keys(deps), decisions + ';return nextActionLabel')(...Object.values(deps))
+  const { action, deps } = stepAction(module, 'PROFILE', plateMaterial)
   assert.equal(action.value, '检查资料')
   deps.nextModule.value = 'PACKAGE'
   assert.equal(action.value, '下一步')
@@ -360,4 +414,94 @@ test('已派发的图库配方只复查本人未填写的旧要求，技术员�
   assert.equal(check({ currentVersionId: 333 }), false)
   assert.equal(check({ moduleStatus: 'SUBMITTED' }), false)
   assert.equal(check({ requirementReasonCode: 'MANUFACTURING_RAW_MISSING' }), false)
+})
+
+test('来源复核已失效的工资不能仅凭 READY 跳过，未修改的退回资料仍交提交校验核实', () => {
+  const row = { moduleType: 'SALARY', required: true, currentVersionId: 399, moduleStatus: 'READY' }
+  const { action, deps } = stepAction(row, 'SALARY')
+  deps.currentModule.value = { reasonCode: 'SAVED_INPUT_INVALID' }
+  deps.nextModule.value = 'NET_LOSS'
+  assert.equal(action.value, '保存并下一步')
+  row.moduleStatus = 'RETURNED'
+  assert.equal(action.value, '下一步')
+})
+
+test('004 分派后恢复公共来源，本人未保存的必办项仍在当前待填中，已确认和免填项不重复要求', () => {
+  const path = '../src/components/technical-data/TechnicalDataProductEditor.vue'
+  const source = parse(readFileSync(new URL(path, import.meta.url), 'utf8')).descriptor.scriptSetup.content
+  const decisions = babelParse(source, { sourceType: 'module' }).program.body
+    .filter(node => node.declarations?.some(d => ['hasCmsPower', 'editorModules', 'currentMissing', 'currentModule'].includes(d.id.name)))
+    .map(node => source.slice(node.start, node.end)).join('\n')
+  const deps = { computed: fn => ({ get value() { return fn() } }), props: {}, readOnly: ref(false),
+    findModule, hasConfirmedTechnicalInput, isCompleteBomCovered, originalModuleName, bomGroup, BOM_MODULE_CODES,
+    product: ref({}), currentCheck: ref({}), activeModule: ref('AUXILIARY'), editableScope: ref([]), formRef: ref({}) }
+  const view = new Function(...Object.keys(deps), decisions + '\n' + functions(path, ['tabNeedsInput'])
+    + ';return {currentMissing, currentModule, tabNeedsInput}')(...Object.values(deps))
+  for (const { code } of TECHNICAL_DATA_MODULES) {
+    const saved = { moduleType: code, moduleStatus: 'PENDING', required: true }
+    const current = { type: code, editable: true, state: code === 'PRICE' ? 'INPUT_COMPLETE' : 'AVAILABLE' }
+    deps.product.value.modules = [saved]
+    deps.currentCheck.value.modules = [current]
+    deps.activeModule.value = code
+    deps.editableScope.value = [code]
+    const [tab] = bomGroup([code])
+    for (const status of ['PENDING', 'EDITING']) {
+      saved.moduleStatus = status
+      assert.deepEqual(view.currentMissing.value, [tab], code)
+      assert.equal(view.tabNeedsInput(tab), true, code)
+      assert.equal(view.currentModule.value.reasonCode, 'SAVED_INPUT_NEEDS_SAVE')
+      assert.match(view.currentModule.value.message, /保存/)
+      assert.equal(current.reasonCode, undefined, '不改写服务端来源检查结果')
+      saved.currentVersionId = 403
+    }
+    for (const status of ['READY', 'RETURNED', 'FROZEN', 'SUBMITTED', 'APPROVED']) {
+      saved.moduleStatus = status
+      assert.deepEqual(view.currentMissing.value, [], code)
+      assert.equal(view.currentModule.value, current)
+    }
+    if (code === 'NET_LOSS') {
+      saved.moduleStatus = 'READY'
+      deps.formRef.value = { needsPublicConfirmation: true }
+      assert.deepEqual(view.currentMissing.value, [code])
+      assert.equal(view.currentModule.value.reasonCode, 'SAVED_INPUT_NEEDS_SAVE')
+      assert.match(view.currentModule.value.message, /公共净损失率并保存/)
+      current.state = 'ERROR'
+      assert.equal(view.currentModule.value, current)
+      deps.formRef.value = {}
+    }
+    saved.moduleStatus = 'PENDING'
+    for (const state of ['WAITING', 'ERROR', 'NOT_APPLICABLE', 'MISSING']) {
+      current.state = state
+      assert.equal(view.currentModule.value, current)
+    }
+    current.state = 'AVAILABLE'
+    if (code === 'PRICE') assert.equal(view.currentModule.value, current, '已取价或仅待财务比率不提示技术补价')
+    if (code === 'AUXILIARY') {
+      saved.requirementReasonCode = 'CMS_AUXILIARY_WITH_POWER'
+      assert.equal(view.currentModule.value, current)
+      delete saved.requirementReasonCode
+    }
+    saved.required = false
+    assert.equal(view.currentModule.value, current)
+    saved.required = true
+    current.editable = false
+    assert.equal(view.currentModule.value, current)
+    current.editable = true
+    deps.editableScope.value = []
+    assert.equal(view.currentModule.value, current)
+  }
+})
+
+test('保存进入下一项后立即切回，等新版本复核时不显示上一次的保存要求', () => {
+  const inputPending = ref(false), product = ref({ rowVersion: 22 })
+  const deps = { inputPending, product, currentCheck: ref({ identity: { productVersion: 22 } }),
+    inputCheckTimer: null, clearTimeout() {}, setTimeout() {} }
+  const queue = new Function(...Object.keys(deps),
+    functions('../src/components/technical-data/TechnicalDataProductEditor.vue', ['queueInputCheck'])
+    + ';return queueInputCheck')(...Object.values(deps))
+  queue()
+  assert.equal(inputPending.value, false)
+  product.value.rowVersion++
+  queue()
+  assert.equal(inputPending.value, true)
 })

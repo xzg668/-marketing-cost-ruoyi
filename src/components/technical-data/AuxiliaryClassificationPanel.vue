@@ -42,6 +42,7 @@ const state=ref(null),preview=ref(null),file=ref(null),fileInput=ref(null),busy=
 const scope=computed(() => classificationScope(props.oaNo,props.itemId,props.month))
 const canConfirm=computed(() => canConfirmClassification(preview.value,file.value,previewScope.value,scope.value))
 const totals=computed(() => preview.value?.valid ? preview.value.totals : state.value?.totals || [])
+defineExpose({ status: computed(() => state.value?.status) })
 let generation=0
 onBeforeUnmount(() => { generation++ })
 async function load() {

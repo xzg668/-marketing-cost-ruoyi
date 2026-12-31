@@ -51,7 +51,7 @@ test('complete BOM has one detail status and no gallery manufacturing label', ()
   value.product.modules[1] = { ...value.product.modules[1], required: false, moduleStatus: 'NOT_REQUIRED', sourceAvailability: 'AVAILABLE', requirementReasonCode: 'TECH_BOM_MATERIALS_AVAILABLE' }
   assert.deepEqual(bomModuleStates(value).map(state => state.code), ['DRAWING_BOM'])
   for (const moduleType of ['AUXILIARY', 'SOLDER']) {
-    value.product.modules.push({ moduleType, required: true, moduleStatus: 'READY', sourceAvailability: 'MISSING', requirementReasonCode: 'TECH_BOM_COVERED', assigneeUserId: 12 })
+    value.product.modules.push({ moduleType, required: true, moduleStatus: 'READY', currentVersionId: 67, sourceAvailability: 'MISSING', requirementReasonCode: 'TECH_BOM_COVERED', assigneeUserId: 12 })
     assert.equal(modulePresentation(value.product, moduleType).label, '已有（来自BOM）')
     assert.equal(unassignedModulePresentation(value.product, moduleType).label, '已有（来自BOM）')
   }

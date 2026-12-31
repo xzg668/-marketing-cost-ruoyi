@@ -398,6 +398,20 @@ export const previewTechnicalDataSalaryUpload = (productId, file) => {
 export const fetchTechnicalDataPrice = (productId, versionId) =>
   request(`/api/v2/technical-data/products/${id(productId)}/price`, { params: { versionId }, suppressErrorToast: true })
 
+const priceSlipPath = productId => `/api/v2/technical-data/products/${id(productId)}/price/slips`
+export const fetchTechnicalPriceSlips = (productId, versionId) =>
+  request(priceSlipPath(productId), { params: { versionId }, suppressErrorToast: true })
+
+export function uploadTechnicalPriceSlip(productId, file, expectedVersion) {
+  const body = new FormData()
+  body.append('file', file)
+  body.append('expectedVersion', String(expectedVersion))
+  return request(priceSlipPath(productId), { method: 'POST', body, suppressErrorToast: true })
+}
+
+export const downloadTechnicalPriceSlip = (productId, file, versionId) =>
+  downloadTechnicalDataPath(`${priceSlipPath(productId)}/${id(file.sha256)}`, file.fileName, { versionId })
+
 export const fetchTechnicalDataPriceReferences = (productId, searchBy, keyword) =>
   request(`/api/v2/technical-data/products/${id(productId)}/price/references?${new URLSearchParams({ searchBy, keyword })}`, { suppressErrorToast: true })
 

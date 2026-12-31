@@ -39,7 +39,7 @@
             <TechnicalWorkbookActions :show-upload="canEdit || !!previewData" :upload-disabled="!canEdit || busy"
               :download-disabled="busy" :downloading="downloading" :uploading="uploading" @download="download('template')" @choose="fileInput.click()">
               <el-button v-if="savedFile && savedFile.fileSha256 === form.upload?.fileSha256" :disabled="!!previewData || busy" @click="download('file')">导出已保存数据（原表）</el-button>
-              <template #instructions>表内单件工资以分计，合计除以 100 后计入直接人工工资（元／只）。</template>
+              <template #instructions>人员配置和理论节拍须大于 0，小时工资标准可填 0。请保留公式，表内单件工资以分计，合计除以 100 后计入直接人工工资（元／只）。</template>
             </TechnicalWorkbookActions>
             <input ref="fileInputs" type="file" accept=".xlsx" hidden @change="upload" />
             <p v-if="form.upload" class="file-meta">{{ form.upload.fileName }} · {{ form.upload.items.length }} 条有效明细</p>

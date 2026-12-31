@@ -1,7 +1,9 @@
 <template>
   <el-dialog :model-value="true" title="导入板换真空炉用电费用一览表" width="min(800px, 96vw)" top="6vh"
     :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy" @close="emit('close')">
-    <p>请使用「技术提供的满炉数表格」A～AK 列，从第 4 行填写。B 列填完整型号，N 列填满炉数或“无需用电”。</p>
+    <p>请保留「技术提供的满炉数表格」A～AK 列，从第 4 行填写。</p>
+    <p><strong>B 列必填</strong>，每行填一个完整型号，同一型号只填一次。</p>
+    <p><strong>N 列必填</strong>，满炉数填正整数，例如 240。免收时填“无需用电”。</p>
     <p>同型号的满炉数和用电选择对所有年度生效。{{ year }} 年的电费按年度配置计算，导入不会修改年度配置。</p>
     <div class="selection">
       <input ref="picker" hidden type="file" accept=".xlsx" @change="choose" />
